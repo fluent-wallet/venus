@@ -333,6 +333,7 @@
   },
   "tab" : {
     "activity" : "記錄",
+    "dapp" : "DAPP",
     "content" : {
       "depositToken" : "快存入資產吧",
       "noActivity" : "還沒有交易",
@@ -347,6 +348,17 @@
   "tabs" : {
     "mywallet" : "我的錢包",
     "recently" : "最近交易"
+  },
+  "browser" : {
+    "searchMore" : "搜尋更多",
+    "dapps" : {
+      "swappi" : "Conflux eSpace 上首個去中心化交易所，提供快速、低成本的兌換，並可透過流動性提供者（LP）質押賺取收益。",
+      "meson" : "Meson 是 Conflux 生態中使用最廣泛的跨鏈橋。",
+      "wallfreex" : "基於 Uniswap V3 建立的去中心化交易所，提供低滑價兌換。",
+      "dforce" : "無需許可的流動性網路，提供借貸、收益及真實世界資產（RWA）產品。",
+      "abcPool" : "Conflux 最大的 PoS 質押池，提供幣本位收益。",
+      "bitunion" : "基於 Conflux 建立的 PayFi 解決方案，讓數位資產更易於使用與流通。"
+    }
   },
   "tx" : {
     "action" : {

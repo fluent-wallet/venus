@@ -333,6 +333,7 @@
   },
   "tab" : {
     "activity" : "Activity",
+    "dapp" : "DAPP",
     "content" : {
       "depositToken" : "Deposit tokens to your wallet",
       "noActivity" : "No Activity",
@@ -347,6 +348,17 @@
   "tabs" : {
     "mywallet" : "My Wallets",
     "recently" : "Recently"
+  },
+  "browser" : {
+    "searchMore" : "Search More",
+    "dapps" : {
+      "swappi" : "The first DEX on Conflux eSpace, offering fast, low-cost swaps, with LP staking to earn yield.",
+      "meson" : "Meson is the most widely used bridge in the Conflux ecosystem.",
+      "wallfreex" : "A DEX built on Uniswap V3, offering low-slippage swaps.",
+      "dforce" : "A permissionless liquidity network offering lending, yield, and RWA products.",
+      "abcPool" : "Conflux’s largest PoS staking pool, offering coin-based yields.",
+      "bitunion" : "A PayFi solution built on Conflux, designed to make digital assets easier to use and circulate."
+    }
   },
   "tx" : {
     "action" : {
