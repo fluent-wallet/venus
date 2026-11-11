@@ -2,6 +2,7 @@ import { resolveSheetHeight } from '@components/Sheet/sizing';
 import SpeedUp from '@modules/GasFee/SpeedUp';
 import PasswordVerify from '@modules/PasswordVerify';
 import AccountSelector from '@pages/AccountSelector';
+import Browser from '@pages/Browser';
 import { BSIMAvailability } from '@pages/BSIMAvailability';
 import ExternalInputHandler from '@pages/ExternalInputHandler';
 import Home from '@pages/Home';
@@ -64,6 +65,7 @@ import {
   BackupStep3StackName,
   BackupSuccessStackName,
   BiometricsWayStackName,
+  BrowserStackName,
   BSIMAvailabilityStackName,
   ChangeBPinStackName,
   EraseAllWalletStackName,
@@ -172,6 +174,7 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={WelcomeStackName} component={Welcome} options={{ headerShown: false, animation: 'none' }} />
         <RootStack.Screen name={WayToInitWalletStackName} component={WayToInitWallet} options={{ headerShown: false, animation: 'none' }} />
         <RootStack.Screen name={HomeStackName} component={Home} options={{ headerShown: false }} />
+        <RootStack.Screen name={BrowserStackName} component={Browser} options={{ headerShown: false }} />
         <RootStack.Screen name={ChangeBPinStackName} component={ChangeBPin} />
         <RootStack.Screen name={RecoverBsimStackName} component={RecoverBSIM} />
         <RootStack.Screen name={BiometricsWayStackName} component={BiometricsWay} options={{ animation: 'fade' }} />

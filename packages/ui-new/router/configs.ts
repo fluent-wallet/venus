@@ -16,6 +16,7 @@ export const RecoverBsimStackName = 'RecoverBsim';
 export const BiometricsWayStackName = 'Biometrics';
 export const PasswordWayStackName = 'PasswordWay';
 export const HomeStackName = 'Home';
+export const BrowserStackName = 'Browser';
 export const AccountManagementStackName = 'WalletManagement';
 export const AccountSelectorStackName = 'AccountSelector';
 export const AccountSettingStackName = 'AccountSetting';
@@ -70,6 +71,7 @@ export type RootStackParamList = {
   [PasswordWayStackName]?: { type?: 'importExistWallet' | 'createNewWallet' | 'connectBSIM'; value?: string; bsimDeviceId?: string };
   [BiometricsWayStackName]?: { type?: 'importExistWallet' | 'createNewWallet' | 'connectBSIM'; value?: string; bsimDeviceId?: string };
   [HomeStackName]: undefined;
+  [BrowserStackName]: { url?: string } | undefined;
   [AccountManagementStackName]: undefined | { fromAccountSelector: true };
   [AccountSelectorStackName]: undefined;
   [AccountSettingStackName]: { accountId: string };

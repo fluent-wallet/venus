@@ -1,29 +1,18 @@
-import AbcPool from '@assets/images/dapps/abc-pool.webp';
-import Bitunion from '@assets/images/dapps/bitunion.svg';
-import Dforce from '@assets/images/dapps/dforce.svg';
-import Meson from '@assets/images/dapps/meson.webp';
-import Swappi from '@assets/images/dapps/swappi.svg';
-import WallFreeX from '@assets/images/dapps/wallfreex.svg';
 import Button from '@components/Button';
-import Icon from '@components/Icon';
 import Text from '@components/Text';
-import { useTheme } from '@react-navigation/native';
+import { useNavigation, useTheme } from '@react-navigation/native';
+import { BrowserStackName, type StackNavigation } from '@router/configs';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { DappLogo } from './DappLogo';
 import { BUILT_IN_DAPPS, type BuiltInDapp } from './dapps';
 import { HomeTabList } from './HomeTabList';
 import type { HomeTabScrollBinding } from './useHomeTabScroll';
 
-const logos = {
-  swappi: <Swappi />,
-  meson: <Icon source={Meson} width={40} height={40} />,
-  wallfreex: <WallFreeX />,
-  dforce: <Dforce />,
-  'abc-pool': <Icon source={AbcPool} width={40} height={40} />,
-  bitunion: <Bitunion />,
-};
+const ROW_VERTICAL_PADDING = 12;
+const ROW_HORIZONTAL_PADDING = 8;
 
 type HomeDappsRow = { key: string; kind: 'dapp'; dapp: BuiltInDapp } | { key: 'search-more'; kind: 'search-more' };
 
@@ -39,20 +28,29 @@ export const HomeDappsTab: React.FC<{
 }> = ({ scroll, topInset, minimumContentHeight }) => {
   const { colors } = useTheme();
   const { t } = useTranslation();
-  const contentContainerStyle = useMemo(() => ({ paddingTop: topInset + 16, paddingHorizontal: 16 }), [topInset]);
+  const navigation = useNavigation<StackNavigation>();
+  // Keep content positions while moving row spacing into the press targets.
+  const contentContainerStyle = useMemo(() => ({ paddingTop: topInset + 16 - ROW_VERTICAL_PADDING, paddingHorizontal: 16 }), [topInset]);
   const renderContentItem = useCallback(
     (item: HomeDappsRow) => {
       if (item.kind === 'search-more') {
         return (
           <View style={styles.searchMore}>
-            <Button style={styles.searchMoreButton}>{t('browser.searchMore')}</Button>
+            <Button style={styles.searchMoreButton} onPress={() => navigation.navigate(BrowserStackName)}>
+              {t('browser.searchMore')}
+            </Button>
           </View>
         );
       }
 
       return (
-        <View style={styles.row}>
-          <View style={styles.logo}>{logos[item.dapp.id]}</View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={item.dapp.name}
+          onPress={() => navigation.navigate(BrowserStackName, { url: item.dapp.url })}
+          style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.underlay : 'transparent' }]}
+        >
+          <DappLogo id={item.dapp.id} />
           <View style={styles.details}>
             <Text numberOfLines={1} style={[styles.name, { color: colors.textPrimary }]}>
               {item.dapp.name}
@@ -61,10 +59,10 @@ export const HomeDappsTab: React.FC<{
               {t(item.dapp.descriptionKey)}
             </Text>
           </View>
-        </View>
+        </Pressable>
       );
     },
-    [colors.textPrimary, colors.textSecondary, t],
+    [colors.textPrimary, colors.textSecondary, colors.underlay, navigation, t],
   );
 
   return (
@@ -84,14 +82,12 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     gap: 8,
-    minHeight: 40,
-    marginBottom: 28,
-  },
-  logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    overflow: 'hidden',
+    minHeight: 40 + ROW_VERTICAL_PADDING * 2,
+    paddingVertical: ROW_VERTICAL_PADDING,
+    paddingHorizontal: ROW_HORIZONTAL_PADDING,
+    marginHorizontal: -ROW_HORIZONTAL_PADDING,
+    marginBottom: 28 - ROW_VERTICAL_PADDING * 2,
+    borderRadius: 8,
   },
   details: {
     flex: 1,
@@ -108,7 +104,7 @@ const styles = StyleSheet.create({
     fontWeight: '300',
   },
   searchMore: {
-    paddingTop: 12,
+    paddingTop: 12 + ROW_VERTICAL_PADDING,
   },
   searchMoreButton: {
     height: 48,

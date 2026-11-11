@@ -351,6 +351,10 @@
   },
   "browser" : {
     "searchMore" : "Search More",
+    "addressPlaceholder" : "Search or enter DApp website",
+    "historyTitle" : "History",
+    "emptyHistory" : "No history yet.\nYour recent activity will show up here.",
+    "invalidAddress" : "Enter a valid website address.",
     "dapps" : {
       "swappi" : "The first DEX on Conflux eSpace, offering fast, low-cost swaps, with LP staking to earn yield.",
       "meson" : "Meson is the most widely used bridge in the Conflux ecosystem.",

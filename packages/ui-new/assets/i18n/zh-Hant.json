@@ -351,6 +351,10 @@
   },
   "browser" : {
     "searchMore" : "搜尋更多",
+    "addressPlaceholder" : "搜尋或輸入 DApp 網址",
+    "historyTitle" : "瀏覽紀錄",
+    "emptyHistory" : "暫無瀏覽紀錄。\n您最近瀏覽的網站會顯示在這裡。",
+    "invalidAddress" : "請輸入有效的網站網址。",
     "dapps" : {
       "swappi" : "Conflux eSpace 上首個去中心化交易所，提供快速、低成本的兌換，並可透過流動性提供者（LP）質押賺取收益。",
       "meson" : "Meson 是 Conflux 生態中使用最廣泛的跨鏈橋。",
