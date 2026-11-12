@@ -10,6 +10,8 @@ import {
   AccountService,
   AddressValidationService,
   AssetService,
+  type BrowserHistoryItem,
+  BrowserHistoryService,
   type IAccount,
   type IAccountGroup,
   type IActivityTransaction,
@@ -43,6 +45,7 @@ export type { IAccount, INetwork, IAsset, ITransaction, IVault, RecentlyAddress 
 export type { IAccountGroup };
 export type { INftCollection, INftItem, INftItemsPage };
 export type { IActivityTransaction, ITransactionDetail };
+export type { BrowserHistoryItem };
 export { VaultSourceType, VaultType } from '@core/types/vault';
 
 export function setUiServiceContainer(container: Container) {
@@ -143,6 +146,10 @@ export function getEventBus(): import('@core/modules/eventBus').EventBus<CoreEve
 
 export function getKeyValueStorageService(): KeyValueStorageService {
   return getContainer().get(KeyValueStorageService);
+}
+
+export function getBrowserHistoryService(): BrowserHistoryService {
+  return getContainer().get(BrowserHistoryService);
 }
 
 export function getUiPreferencesService(): UiPreferencesService {

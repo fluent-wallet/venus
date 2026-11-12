@@ -2,6 +2,7 @@ import type { Database } from '@core/database';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { inject, injectable } from 'inversify';
+import { BrowserHistoryService } from './BrowserHistoryService';
 
 const DEFAULT_CLEAR_TABLES: TableName[] = [
   TableName.AddressBook,
@@ -23,6 +24,9 @@ export class WalletMaintenanceService {
   @inject(CORE_IDENTIFIERS.DB)
   private readonly database!: Database;
 
+  @inject(BrowserHistoryService)
+  private readonly browserHistory!: BrowserHistoryService;
+
   async clearWalletData(options: { tables?: TableName[] } = {}): Promise<void> {
     const tables = options.tables ?? DEFAULT_CLEAR_TABLES;
 
@@ -40,6 +44,10 @@ export class WalletMaintenanceService {
         await this.database.batch(...deletions);
       }
     });
+
+    if (!options.tables) {
+      await this.browserHistory.clear();
+    }
 
     try {
       await this.database.localStorage.remove('SettleAuthentication');
