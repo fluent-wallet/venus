@@ -26,6 +26,7 @@ import { NftService } from './nft/NftService';
 import { SigningService } from './signing';
 import { SignatureRecordService } from './signing/SignatureRecordService';
 import { BrowserHistoryService } from './storage/BrowserHistoryService';
+import { BrowserTabsService } from './storage/BrowserTabsService';
 import { KeyValueStorageService } from './storage/KeyValueStorageService';
 import { UiPreferencesService } from './storage/UiPreferencesService';
 import { WalletMaintenanceService } from './storage/WalletMaintenanceService';
@@ -56,6 +57,7 @@ export function registerServices(target: Container): void {
   target.bind(HardwareWalletRegistry).toSelf().inSingletonScope();
   target.bind(KeyValueStorageService).toSelf().inSingletonScope();
   target.bind(BrowserHistoryService).toSelf().inSingletonScope();
+  target.bind(BrowserTabsService).toSelf().inSingletonScope();
   target.bind(UiPreferencesService).toSelf().inSingletonScope();
   target.bind(WalletMaintenanceService).toSelf().inSingletonScope();
 }

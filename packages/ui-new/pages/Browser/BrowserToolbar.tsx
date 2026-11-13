@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 type Props = {
+  tabCount: number;
+  onShowTabs: () => void;
   url: string;
   addressInput: string;
   isEditingAddress: boolean;
@@ -18,7 +20,19 @@ type Props = {
   onSubmit: () => void;
 };
 
-export function BrowserToolbar({ url, addressInput, isEditingAddress, invalidAddress, onBack, onEdit, onCancel, onChange, onSubmit }: Props) {
+export function BrowserToolbar({
+  tabCount,
+  onShowTabs,
+  url,
+  addressInput,
+  isEditingAddress,
+  invalidAddress,
+  onBack,
+  onEdit,
+  onCancel,
+  onChange,
+  onSubmit,
+}: Props) {
   const { colors, mode, palette } = useTheme();
   const { t } = useTranslation();
   const placeholderColor = mode === 'dark' ? palette.gray5 : palette.gray4;
@@ -85,6 +99,14 @@ export function BrowserToolbar({ url, addressInput, isEditingAddress, invalidAdd
                 {url || t('browser.addressPlaceholder')}
               </Text>
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('browser.tabsCount', { count: tabCount })}
+              onPress={onShowTabs}
+              style={({ pressed }) => [styles.tabs, { borderColor: colors.borderThird, backgroundColor: pressed ? colors.underlay : 'transparent' }]}
+            >
+              <Text style={[styles.count, { color: colors.textPrimary }]}>{tabCount}</Text>
+            </Pressable>
           </>
         )}
       </View>
@@ -124,12 +146,25 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderWidth: 1,
     borderLeftWidth: 0,
-    borderTopRightRadius: 6,
-    borderBottomRightRadius: 6,
     gap: 4,
   },
   addressText: {
     flex: 1,
+    fontSize: 14,
+    lineHeight: 21,
+    fontWeight: '300',
+  },
+  tabs: {
+    width: 40,
+    minHeight: 40,
+    borderWidth: 1,
+    borderLeftWidth: 0,
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  count: {
     fontSize: 14,
     lineHeight: 21,
     fontWeight: '300',

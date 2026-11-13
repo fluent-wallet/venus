@@ -71,7 +71,7 @@ export type RootStackParamList = {
   [PasswordWayStackName]?: { type?: 'importExistWallet' | 'createNewWallet' | 'connectBSIM'; value?: string; bsimDeviceId?: string };
   [BiometricsWayStackName]?: { type?: 'importExistWallet' | 'createNewWallet' | 'connectBSIM'; value?: string; bsimDeviceId?: string };
   [HomeStackName]: undefined;
-  [BrowserStackName]: { url?: string } | undefined;
+  [BrowserStackName]: { startPage?: boolean } | undefined;
   [AccountManagementStackName]: undefined | { fromAccountSelector: true };
   [AccountSelectorStackName]: undefined;
   [AccountSettingStackName]: { accountId: string };

@@ -64,6 +64,8 @@ export function BrowserListItem({ title, url, icon, onPress, onDelete, onSwipeOp
     <Swipeable
       ref={swipeable}
       containerStyle={styles.row}
+      dragOffsetFromLeft={20}
+      dragOffsetFromRight={-20}
       overshootRight={false}
       onSwipeableWillOpen={() => onSwipeOpen?.(closeRow)}
       renderRightActions={() => (

@@ -15,14 +15,16 @@ type BrowserPage = {
 };
 
 type PendingVisit = {
-  completedPage?: Pick<WebViewNavigation, 'url' | 'title' | 'canGoBack'>;
+  completedPage?: Pick<WebViewNavigation, 'url' | 'title'>;
   pageInfo?: PageIconMessage;
 };
 type Props = {
   initialUrl?: string;
+  recordInitialVisit?: boolean;
   addHistory: (page: Pick<BrowserHistoryItem, 'url' | 'title'>) => Promise<void>;
   updateHistoryIcon: (url: string, iconUrl: string) => Promise<void>;
   onAddressErrorChange: (invalid: boolean) => void;
+  onIconChange: (iconUrl: string | undefined) => void;
 };
 
 function createPage(url: string): BrowserPage {
@@ -33,32 +35,20 @@ function isHistoryChange(event: object): boolean {
   return Platform.OS === 'ios' && 'navigationType' in event;
 }
 
-export function useBrowserPage({ initialUrl, addHistory, updateHistoryIcon, onAddressErrorChange }: Props) {
+export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHistory, updateHistoryIcon, onAddressErrorChange, onIconChange }: Props) {
   const webViewRef = useRef<WebView<unknown>>(null);
   const [page, setPage] = useState<BrowserPage | null>(() => (initialUrl ? createPage(initialUrl) : null));
   const [atTop, setAtTop] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const pendingVisit = useRef<PendingVisit | null>(initialUrl ? {} : null);
+  const pendingVisit = useRef<PendingVisit | null>(initialUrl && recordInitialVisit ? {} : null);
 
   const saveLoadedVisit = useCallback(() => {
     const visit = pendingVisit.current;
     if (!visit?.completedPage || !visit.pageInfo) return;
     pendingVisit.current = null;
-    const { url, title, canGoBack } = visit.completedPage;
+    const { url, title } = visit.completedPage;
     const { iconUrl } = visit.pageInfo;
 
-    setPage((current) =>
-      current
-        ? {
-            ...current,
-            navigationSource: current.navigationSource.uri === url ? current.navigationSource : { uri: url },
-            currentUrl: url,
-            canGoBack,
-            loading: false,
-          }
-        : current,
-    );
-    setRefreshing(false);
     // Android also emits onLoad before a network error; require the document-load script too.
     void addHistory({ url, title }).then(() => (iconUrl ? updateHistoryIcon(url, iconUrl) : undefined));
   }, [addHistory, updateHistoryIcon]);
@@ -71,9 +61,10 @@ export function useBrowserPage({ initialUrl, addHistory, updateHistoryIcon, onAd
         webViewRef.current?.reload();
         return;
       }
+      onIconChange(undefined);
       setPage((current) => (current ? { ...current, navigationSource: { uri: url }, currentUrl: url, loading: true, progress: 0 } : createPage(url)));
     },
-    [page?.currentUrl],
+    [page?.currentUrl, onIconChange],
   );
 
   const goBack = useCallback(() => {
@@ -103,9 +94,10 @@ export function useBrowserPage({ initialUrl, addHistory, updateHistoryIcon, onAd
       if (request.isTopFrame === false || request.url === 'about:blank') return true;
       const supported = isWebUrl(request.url);
       onAddressErrorChange(!supported);
+      if (supported && page?.currentUrl && new URL(request.url).origin !== new URL(page.currentUrl).origin) onIconChange(undefined);
       return supported;
     },
-    [onAddressErrorChange],
+    [onAddressErrorChange, onIconChange, page?.currentUrl],
   );
 
   const handleNavigation = useCallback((state: WebViewNavigation) => {
@@ -119,8 +111,8 @@ export function useBrowserPage({ initialUrl, addHistory, updateHistoryIcon, onAd
       if (!visit || !isWebUrl(nativeEvent.url)) return;
       // iOS emits finish events for History API changes before the document is loaded.
       if (isHistoryChange(nativeEvent) && nativeEvent.loading) return;
-      const { url, title, canGoBack } = nativeEvent;
-      visit.completedPage = { url, title, canGoBack };
+      const { url, title } = nativeEvent;
+      visit.completedPage = { url, title };
       if (isHistoryChange(nativeEvent)) webViewRef.current?.injectJavaScript(pageIconScript);
       saveLoadedVisit();
     },
@@ -129,14 +121,15 @@ export function useBrowserPage({ initialUrl, addHistory, updateHistoryIcon, onAd
 
   const handleMessage: NonNullable<WebViewProps['onMessage']> = useCallback(
     ({ nativeEvent }) => {
-      const visit = pendingVisit.current;
-      if (!visit) return;
       const response = readPageIconMessage(nativeEvent.data);
       if (!response) return;
+      onIconChange(response.iconUrl ?? undefined);
+      const visit = pendingVisit.current;
+      if (!visit) return;
       visit.pageInfo = response;
       saveLoadedVisit();
     },
-    [saveLoadedVisit],
+    [saveLoadedVisit, onIconChange],
   );
 
   const handleError: NonNullable<WebViewProps['onError']> = useCallback(({ nativeEvent }) => {

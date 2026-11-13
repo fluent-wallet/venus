@@ -350,6 +350,11 @@
     "recently" : "最近交易"
   },
   "browser" : {
+    "openTabs" : "已開啟的分頁",
+    "newTab" : "新分頁",
+    "closeTab" : "關閉分頁",
+    "tabsCount" : "{{count}} 個分頁",
+    "tabLimit" : "最多可開啟 {{count}} 個分頁，請先關閉一個分頁再繼續。",
     "searchMore" : "搜尋更多",
     "addressPlaceholder" : "搜尋或輸入 DApp 網址",
     "historyTitle" : "瀏覽紀錄",

@@ -9,23 +9,20 @@ import { StyleSheet, View } from 'react-native';
 import type { BuiltInDapp } from './dapps';
 
 const logos = {
-  swappi: <Swappi />,
-  meson: <Icon source={Meson} width={40} height={40} />,
-  wallfreex: <WallFreeX />,
-  dforce: <Dforce />,
-  'abc-pool': <Icon source={AbcPool} width={40} height={40} />,
-  bitunion: <Bitunion />,
+  swappi: (size: number) => <Swappi width={size} height={size} />,
+  meson: (size: number) => <Icon source={Meson} width={size} height={size} />,
+  wallfreex: (size: number) => <WallFreeX width={size} height={size} />,
+  dforce: (size: number) => <Dforce width={size} height={size} />,
+  'abc-pool': (size: number) => <Icon source={AbcPool} width={size} height={size} />,
+  bitunion: (size: number) => <Bitunion width={size} height={size} />,
 };
 
-export function DappLogo({ id }: { id: BuiltInDapp['id'] }) {
-  return <View style={styles.logo}>{logos[id]}</View>;
+export function DappLogo({ id, size = 40 }: { id: BuiltInDapp['id']; size?: number }) {
+  return <View style={[styles.logo, { width: size, height: size, borderRadius: size / 2 }]}>{logos[id](size)}</View>;
 }
 
 const styles = StyleSheet.create({
   logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
     overflow: 'hidden',
   },
 });

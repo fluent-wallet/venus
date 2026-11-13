@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { Container } from 'inversify';
 import { BrowserHistoryService } from './BrowserHistoryService';
+import { BrowserTabsService } from './BrowserTabsService';
 import { KeyValueStorageService } from './KeyValueStorageService';
 import { WalletMaintenanceService } from './WalletMaintenanceService';
 
@@ -19,6 +20,7 @@ function createServices() {
   const container = new Container();
   container.bind(KeyValueStorageService).toConstantValue(storage as unknown as KeyValueStorageService);
   container.bind(BrowserHistoryService).toSelf().inSingletonScope();
+  container.bind(BrowserTabsService).toSelf().inSingletonScope();
   return { service: container.get(BrowserHistoryService), container, storage };
 }
 
@@ -76,11 +78,15 @@ describe('BrowserHistoryService', () => {
       localStorage: storage,
     });
     await service.add({ url: 'https://example.com/', title: 'Example' });
+    const tabs = container.get(BrowserTabsService);
+    await tabs.save({ tabs: [{ id: 'first', url: 'https://example.com/' }], activeTabId: 'first' });
     const maintenance = container.get(WalletMaintenanceService);
 
     await maintenance.clearWalletData({ tables: [] });
     expect(await service.list()).toHaveLength(1);
+    expect((await tabs.get()).tabs).toHaveLength(1);
     await maintenance.clearWalletData();
     await expect(service.list()).resolves.toEqual([]);
+    await expect(tabs.get()).resolves.toEqual({ tabs: [], activeTabId: null });
   });
 });

@@ -3,6 +3,7 @@ import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { inject, injectable } from 'inversify';
 import { BrowserHistoryService } from './BrowserHistoryService';
+import { BrowserTabsService } from './BrowserTabsService';
 
 const DEFAULT_CLEAR_TABLES: TableName[] = [
   TableName.AddressBook,
@@ -27,6 +28,9 @@ export class WalletMaintenanceService {
   @inject(BrowserHistoryService)
   private readonly browserHistory!: BrowserHistoryService;
 
+  @inject(BrowserTabsService)
+  private readonly browserTabs!: BrowserTabsService;
+
   async clearWalletData(options: { tables?: TableName[] } = {}): Promise<void> {
     const tables = options.tables ?? DEFAULT_CLEAR_TABLES;
 
@@ -47,6 +51,7 @@ export class WalletMaintenanceService {
 
     if (!options.tables) {
       await this.browserHistory.clear();
+      await this.browserTabs.clear();
     }
 
     try {

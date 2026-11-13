@@ -12,6 +12,9 @@ import {
   AssetService,
   type BrowserHistoryItem,
   BrowserHistoryService,
+  type BrowserTab,
+  BrowserTabsService,
+  type BrowserTabsState,
   type IAccount,
   type IAccountGroup,
   type IActivityTransaction,
@@ -46,6 +49,7 @@ export type { IAccountGroup };
 export type { INftCollection, INftItem, INftItemsPage };
 export type { IActivityTransaction, ITransactionDetail };
 export type { BrowserHistoryItem };
+export type { BrowserTab, BrowserTabsState };
 export { VaultSourceType, VaultType } from '@core/types/vault';
 
 export function setUiServiceContainer(container: Container) {
@@ -150,6 +154,10 @@ export function getKeyValueStorageService(): KeyValueStorageService {
 
 export function getBrowserHistoryService(): BrowserHistoryService {
   return getContainer().get(BrowserHistoryService);
+}
+
+export function getBrowserTabsService(): BrowserTabsService {
+  return getContainer().get(BrowserTabsService);
 }
 
 export function getUiPreferencesService(): UiPreferencesService {

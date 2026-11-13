@@ -2,6 +2,7 @@ import Button from '@components/Button';
 import Text from '@components/Text';
 import { useNavigation, useTheme } from '@react-navigation/native';
 import { BrowserStackName, type StackNavigation } from '@router/configs';
+import { useBrowserTabs } from '@service/browserTabs';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +30,18 @@ export const HomeDappsTab: React.FC<{
   const { colors } = useTheme();
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigation>();
+  const { createTab } = useBrowserTabs();
+  const openBrowser = useCallback(
+    async (url?: string) => {
+      if (!url) {
+        navigation.navigate(BrowserStackName, { startPage: true });
+        return;
+      }
+      const tabId = await createTab(url, { recordInitialVisit: true });
+      if (tabId) navigation.navigate(BrowserStackName);
+    },
+    [createTab, navigation],
+  );
   // Keep content positions while moving row spacing into the press targets.
   const contentContainerStyle = useMemo(() => ({ paddingTop: topInset + 16 - ROW_VERTICAL_PADDING, paddingHorizontal: 16 }), [topInset]);
   const renderContentItem = useCallback(
@@ -36,7 +49,7 @@ export const HomeDappsTab: React.FC<{
       if (item.kind === 'search-more') {
         return (
           <View style={styles.searchMore}>
-            <Button style={styles.searchMoreButton} onPress={() => navigation.navigate(BrowserStackName)}>
+            <Button style={styles.searchMoreButton} onPress={() => openBrowser()}>
               {t('browser.searchMore')}
             </Button>
           </View>
@@ -47,7 +60,7 @@ export const HomeDappsTab: React.FC<{
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={item.dapp.name}
-          onPress={() => navigation.navigate(BrowserStackName, { url: item.dapp.url })}
+          onPress={() => openBrowser(item.dapp.url)}
           style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.underlay : 'transparent' }]}
         >
           <DappLogo id={item.dapp.id} />
@@ -62,7 +75,7 @@ export const HomeDappsTab: React.FC<{
         </Pressable>
       );
     },
-    [colors.textPrimary, colors.textSecondary, colors.underlay, navigation, t],
+    [colors.textPrimary, colors.textSecondary, colors.underlay, openBrowser, t],
   );
 
   return (

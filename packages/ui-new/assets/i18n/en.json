@@ -350,6 +350,11 @@
     "recently" : "Recently"
   },
   "browser" : {
+    "openTabs" : "Open tabs",
+    "newTab" : "New tab",
+    "closeTab" : "Close tab",
+    "tabsCount" : "{{count}} tabs",
+    "tabLimit" : "You can open up to {{count}} tabs. Close a tab to continue.",
     "searchMore" : "Search More",
     "addressPlaceholder" : "Search or enter DApp website",
     "historyTitle" : "History",
