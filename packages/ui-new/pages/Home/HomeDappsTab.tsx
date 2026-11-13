@@ -2,11 +2,13 @@ import Button from '@components/Button';
 import Text from '@components/Text';
 import { useNavigation, useTheme } from '@react-navigation/native';
 import { BrowserStackName, type StackNavigation } from '@router/configs';
-import { useBrowserTabs } from '@service/browserTabs';
+import { BROWSER_TAB_LIMIT, useBrowserTabs } from '@service/browserTabs';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
+import ExternalWebsiteWarning from '../Browser/ExternalWebsiteWarning';
+import { useExternalWebsiteWarning } from '../Browser/useExternalWebsiteWarning';
 import { DappLogo } from './DappLogo';
 import { BUILT_IN_DAPPS, type BuiltInDapp } from './dapps';
 import { HomeTabList } from './HomeTabList';
@@ -30,17 +32,29 @@ export const HomeDappsTab: React.FC<{
   const { colors } = useTheme();
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigation>();
-  const { createTab } = useBrowserTabs();
+  const { tabs, createTab } = useBrowserTabs();
+  const openWebsite = useCallback(
+    async (url: string) => {
+      const tabId = await createTab(url, { recordInitialVisit: true });
+      if (tabId) navigation.navigate(BrowserStackName);
+    },
+    [createTab, navigation],
+  );
+  const { pendingUrl, requestVisit, confirmVisit, cancelVisit, isReadingPreference } = useExternalWebsiteWarning(openWebsite);
   const openBrowser = useCallback(
     async (url?: string) => {
       if (!url) {
         navigation.navigate(BrowserStackName, { startPage: true });
         return;
       }
-      const tabId = await createTab(url, { recordInitialVisit: true });
-      if (tabId) navigation.navigate(BrowserStackName);
+      if (tabs.length >= BROWSER_TAB_LIMIT) {
+        // Let the tab service show its existing limit message before asking for confirmation.
+        await createTab(url);
+        return;
+      }
+      await requestVisit(url);
     },
-    [createTab, navigation],
+    [createTab, navigation, requestVisit, tabs.length],
   );
   // Keep content positions while moving row spacing into the press targets.
   const contentContainerStyle = useMemo(() => ({ paddingTop: topInset + 16 - ROW_VERTICAL_PADDING, paddingHorizontal: 16 }), [topInset]);
@@ -60,6 +74,7 @@ export const HomeDappsTab: React.FC<{
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={item.dapp.name}
+          accessibilityState={{ busy: isReadingPreference }}
           onPress={() => openBrowser(item.dapp.url)}
           style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.underlay : 'transparent' }]}
         >
@@ -75,19 +90,22 @@ export const HomeDappsTab: React.FC<{
         </Pressable>
       );
     },
-    [colors.textPrimary, colors.textSecondary, colors.underlay, openBrowser, t],
+    [colors.textPrimary, colors.textSecondary, colors.underlay, isReadingPreference, openBrowser, t],
   );
 
   return (
-    <HomeTabList
-      scroll={scroll}
-      contentRows={contentRows}
-      renderContentItem={renderContentItem}
-      topInset={topInset}
-      minimumContentHeight={minimumContentHeight}
-      contentContainerStyle={contentContainerStyle}
-      getItemType={(item) => item.kind}
-    />
+    <>
+      <HomeTabList
+        scroll={scroll}
+        contentRows={contentRows}
+        renderContentItem={renderContentItem}
+        topInset={topInset}
+        minimumContentHeight={minimumContentHeight}
+        contentContainerStyle={contentContainerStyle}
+        getItemType={(item) => item.kind}
+      />
+      <ExternalWebsiteWarning url={pendingUrl} onConfirm={confirmVisit} onCancel={cancelVisit} />
+    </>
   );
 };
 

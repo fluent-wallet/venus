@@ -1,5 +1,6 @@
 import { usePreventRemove, useTheme } from '@react-navigation/native';
 import { useBrowserHistory } from '@service/browserHistory';
+import { BROWSER_TAB_LIMIT } from '@service/browserTabs';
 import type { BrowserTab as SavedBrowserTab } from '@service/core';
 import { type ComponentRef, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, RefreshControl, StyleSheet, View } from 'react-native';
@@ -10,7 +11,9 @@ import { BUILT_IN_DAPPS } from '../Home/dapps';
 import { BrowserStartPage } from './BrowserStartPage';
 import { BrowserToolbar } from './BrowserToolbar';
 import { getUrlFromInput, isWebUrl } from './browserAddress';
+import ExternalWebsiteWarning from './ExternalWebsiteWarning';
 import { useBrowserPage } from './useBrowserPage';
+import { useExternalWebsiteWarning } from './useExternalWebsiteWarning';
 
 // Route scheme checks through our callback instead of WebView's automatic Linking fallback.
 const originWhitelist = ['*'];
@@ -133,17 +136,29 @@ export function BrowserTab({
     },
     [cancelEditing, navigateToUrl, onOpenFromStart, tabId],
   );
+  const { pendingUrl, requestVisit, confirmVisit, cancelVisit } = useExternalWebsiteWarning(openPage);
+
+  const requestOpenPage = useCallback(
+    (url: string) => {
+      if (!tabId && tabCount >= BROWSER_TAB_LIMIT) {
+        onOpenFromStart(url);
+        return;
+      }
+      void requestVisit(url);
+    },
+    [onOpenFromStart, requestVisit, tabCount, tabId],
+  );
 
   const submitAddress = useCallback(() => {
     const url = getUrlFromInput(addressInput);
     if (url) {
-      openPage(url);
+      requestOpenPage(url);
       return;
     }
     if (!query || !hasMatches) {
       setInvalidAddress(true);
     }
-  }, [addressInput, openPage, query, hasMatches]);
+  }, [addressInput, requestOpenPage, query, hasMatches]);
 
   const goBack = useCallback(() => {
     if (isEditingAddress) {
@@ -238,12 +253,13 @@ export function BrowserTab({
               searching={query.length > 0}
               dapps={searchResults.dapps}
               history={searchResults.history}
-              onOpen={openPage}
+              onOpen={requestOpenPage}
               onDelete={removeHistory}
             />
           </View>
         )}
       </View>
+      <ExternalWebsiteWarning url={pendingUrl} isVisible={isInteractive} onConfirm={confirmVisit} onCancel={cancelVisit} />
     </KeyboardAvoidingView>
   );
 }

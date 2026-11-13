@@ -360,6 +360,16 @@
     "historyTitle" : "History",
     "emptyHistory" : "No history yet.\nYour recent activity will show up here.",
     "invalidAddress" : "Enter a valid website address.",
+    "externalWebsite" : {
+      "title" : "Visit an External Website",
+      "description" : "BIM Wallet supports direct access to DApp official websites and on-chain interactions. Please be sure to verify that the DApp website is authentic to keep your wallet safe. Continuing the visit implies agreement to the <notice>risk notice</notice>.",
+      "dontRemind" : "Don't remind me again",
+      "riskNotice" : "Risk Notice",
+      "agree" : "I Agree",
+      "terms" : "When you use or invest through a third-party platform via BIM Wallet, you must comply with the terms of that platform. Any information you provide to the third-party platform will also be subject to its privacy and security policies.",
+      "disclaimer" : "Unless expressly stated otherwise in writing, the BIM Wallet App and its affiliates (collectively, “BIM Wallet”) are not affiliated with any third-party platform. BIM Wallet shall not be liable for any loss, damage, or other consequence arising directly or indirectly from your use of a third-party platform. BIM Wallet does not endorse, review, or approve any third-party platform or its content, products, or services, nor does it make any warranties, representations, or commitments regarding them.",
+      "risks" : "Before connecting to or using a third-party platform, you should conduct your own due diligence and carefully review the relevant project’s background, terms, and risks. Third-party platforms and the activities they offer may involve significant risks and could result in the partial or total loss of your assets. Such risks include, but are not limited to, smart contract risk, oracle risk, market risk, liquidity risk, technical risk, and regulatory risk."
+    },
     "dapps" : {
       "swappi" : "The first DEX on Conflux eSpace, offering fast, low-cost swaps, with LP staking to earn yield.",
       "meson" : "Meson is the most widely used bridge in the Conflux ecosystem.",
