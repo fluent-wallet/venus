@@ -23,9 +23,11 @@ export function useBrowserHistory() {
     [queryClient],
   );
 
-  const addHistory = useCallback((page: Pick<BrowserHistoryItem, 'url' | 'title'>) => updateHistory(() => service.add(page)), [service, updateHistory]);
-  const updateHistoryIcon = useCallback((url: string, iconUrl: string) => updateHistory(() => service.updateIcon(url, iconUrl)), [service, updateHistory]);
+  const addHistory = useCallback(
+    (page: Pick<BrowserHistoryItem, 'url' | 'title' | 'iconUrl'>) => updateHistory(() => service.add(page)),
+    [service, updateHistory],
+  );
   const removeHistory = useCallback((url: string) => updateHistory(() => service.remove(url)), [service, updateHistory]);
 
-  return { history: query.data ?? EMPTY_HISTORY, addHistory, updateHistoryIcon, removeHistory };
+  return { history: query.data ?? EMPTY_HISTORY, addHistory, removeHistory };
 }

@@ -2,7 +2,7 @@ import Button from '@components/Button';
 import Text from '@components/Text';
 import { useNavigation, useTheme } from '@react-navigation/native';
 import { BrowserStackName, type StackNavigation } from '@router/configs';
-import { BROWSER_TAB_LIMIT, useBrowserTabs } from '@service/browserTabs';
+import { useBrowserTabs } from '@service/browserTabs';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,7 +32,7 @@ export const HomeDappsTab: React.FC<{
   const { colors } = useTheme();
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigation>();
-  const { tabs, createTab } = useBrowserTabs();
+  const { checkTabCapacity, createTab } = useBrowserTabs();
   const openWebsite = useCallback(
     async (url: string) => {
       const tabId = await createTab(url, { recordInitialVisit: true });
@@ -47,14 +47,10 @@ export const HomeDappsTab: React.FC<{
         navigation.navigate(BrowserStackName, { startPage: true });
         return;
       }
-      if (tabs.length >= BROWSER_TAB_LIMIT) {
-        // Let the tab service show its existing limit message before asking for confirmation.
-        await createTab(url);
-        return;
-      }
+      if (!checkTabCapacity()) return;
       await requestVisit(url);
     },
-    [createTab, navigation, requestVisit, tabs.length],
+    [checkTabCapacity, navigation, requestVisit],
   );
   // Keep content positions while moving row spacing into the press targets.
   const contentContainerStyle = useMemo(() => ({ paddingTop: topInset + 16 - ROW_VERTICAL_PADDING, paddingHorizontal: 16 }), [topInset]);

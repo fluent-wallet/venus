@@ -21,8 +21,7 @@ type PendingVisit = {
 type Props = {
   initialUrl?: string;
   recordInitialVisit?: boolean;
-  addHistory: (page: Pick<BrowserHistoryItem, 'url' | 'title'>) => Promise<void>;
-  updateHistoryIcon: (url: string, iconUrl: string) => Promise<void>;
+  addHistory: (page: Pick<BrowserHistoryItem, 'url' | 'title' | 'iconUrl'>) => Promise<void>;
   onAddressErrorChange: (invalid: boolean) => void;
   onIconChange: (iconUrl: string | undefined) => void;
 };
@@ -35,7 +34,7 @@ function isHistoryChange(event: object): boolean {
   return Platform.OS === 'ios' && 'navigationType' in event;
 }
 
-export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHistory, updateHistoryIcon, onAddressErrorChange, onIconChange }: Props) {
+export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHistory, onAddressErrorChange, onIconChange }: Props) {
   const webViewRef = useRef<WebView<unknown>>(null);
   const [page, setPage] = useState<BrowserPage | null>(() => (initialUrl ? createPage(initialUrl) : null));
   const [atTop, setAtTop] = useState(true);
@@ -50,8 +49,8 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     const { iconUrl } = visit.pageInfo;
 
     // Android also emits onLoad before a network error; require the document-load script too.
-    void addHistory({ url, title }).then(() => (iconUrl ? updateHistoryIcon(url, iconUrl) : undefined));
-  }, [addHistory, updateHistoryIcon]);
+    void addHistory({ url, title, iconUrl: iconUrl ?? undefined });
+  }, [addHistory]);
 
   const openPage = useCallback(
     (url: string) => {

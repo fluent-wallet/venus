@@ -8,7 +8,18 @@ import { BrowserTabsPage } from './BrowserTabsPage';
 
 export default function Browser({ route, navigation }: StackScreenProps<typeof BrowserStackName>) {
   const { colors } = useTheme();
-  const { tabs, activeTabId, pendingInitialVisitIds = [], isReady, createTab, consumeInitialVisit, selectTab, updateTab, closeTab } = useBrowserTabs();
+  const {
+    tabs,
+    activeTabId,
+    pendingInitialVisitIds = [],
+    isReady,
+    checkTabCapacity,
+    createTab,
+    consumeInitialVisit,
+    selectTab,
+    updateTab,
+    closeTab,
+  } = useBrowserTabs();
   const [showTabs, setShowTabs] = useState(false);
   const [showStartPage, setShowStartPage] = useState(route.params?.startPage ?? false);
   const [recentTabIds, setRecentTabIds] = useState<string[]>([]);
@@ -101,6 +112,7 @@ export default function Browser({ route, navigation }: StackScreenProps<typeof B
             recordInitialVisit={!!tab && pendingInitialVisitIds.includes(tab.id)}
             onInitialVisitStarted={consumeInitialVisit}
             tabCount={tabs.length}
+            checkTabCapacity={checkTabCapacity}
             isActive={(tab?.id ?? 'start') === currentViewId}
             isInteractive={(tab?.id ?? 'start') === currentViewId && !showTabs}
             onExit={exitBrowser}

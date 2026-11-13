@@ -1,6 +1,5 @@
 import { usePreventRemove, useTheme } from '@react-navigation/native';
 import { useBrowserHistory } from '@service/browserHistory';
-import { BROWSER_TAB_LIMIT } from '@service/browserTabs';
 import type { BrowserTab as SavedBrowserTab } from '@service/core';
 import { type ComponentRef, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, RefreshControl, StyleSheet, View } from 'react-native';
@@ -29,12 +28,13 @@ type Props = {
   recordInitialVisit: boolean;
   onInitialVisitStarted: (id: string) => void;
   tabCount: number;
+  checkTabCapacity: () => boolean;
   isActive: boolean;
   isInteractive: boolean;
   onExit: () => void;
   onShowTabs: () => void;
   onNewWindow: (url: string) => void;
-  onOpenFromStart: (url: string) => void;
+  onOpenFromStart: (url: string) => Promise<void>;
   onUpdateTab: (id: string, changes: Partial<Pick<SavedBrowserTab, 'url' | 'iconUrl' | 'previewUri'>>) => void;
 };
 
@@ -44,6 +44,7 @@ export function BrowserTab({
   recordInitialVisit,
   onInitialVisitStarted,
   tabCount,
+  checkTabCapacity,
   isActive,
   isInteractive,
   onExit,
@@ -54,7 +55,7 @@ export function BrowserTab({
 }: Props) {
   const { colors, mode } = useTheme();
   const insets = useSafeAreaInsets();
-  const { history, addHistory, updateHistoryIcon, removeHistory } = useBrowserHistory();
+  const { history, addHistory, removeHistory } = useBrowserHistory();
   const contentRef = useRef<ComponentRef<typeof View>>(null);
   const [isEditingAddress, setIsEditingAddress] = useState(false);
   const [addressInput, setAddressInput] = useState('');
@@ -83,7 +84,6 @@ export function BrowserTab({
     initialUrl: tab?.url ?? undefined,
     recordInitialVisit,
     addHistory,
-    updateHistoryIcon,
     onAddressErrorChange: setInvalidAddress,
     onIconChange: updateIcon,
   });
@@ -131,8 +131,8 @@ export function BrowserTab({
   const openPage = useCallback(
     (url: string) => {
       cancelEditing();
-      if (tabId) navigateToUrl(url);
-      else onOpenFromStart(url);
+      if (tabId) return navigateToUrl(url);
+      return onOpenFromStart(url);
     },
     [cancelEditing, navigateToUrl, onOpenFromStart, tabId],
   );
@@ -140,13 +140,10 @@ export function BrowserTab({
 
   const requestOpenPage = useCallback(
     (url: string) => {
-      if (!tabId && tabCount >= BROWSER_TAB_LIMIT) {
-        onOpenFromStart(url);
-        return;
-      }
+      if (!tabId && !checkTabCapacity()) return;
       void requestVisit(url);
     },
-    [onOpenFromStart, requestVisit, tabCount, tabId],
+    [checkTabCapacity, requestVisit, tabId],
   );
 
   const submitAddress = useCallback(() => {

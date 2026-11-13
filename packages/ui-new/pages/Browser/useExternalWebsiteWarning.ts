@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { Keyboard } from 'react-native';
 
 export function useExternalWebsiteWarning(onVisit: (url: string) => void | Promise<void>) {
-  const { data: warningEnabled, isSuccess, isPending, error, refetch } = useExternalWebsiteWarningPreference();
+  const { data: warningEnabled, isSuccess, isPending, refetch } = useExternalWebsiteWarningPreference();
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const requestVisit = useCallback(
     async (url: string) => {
@@ -39,6 +39,5 @@ export function useExternalWebsiteWarning(onVisit: (url: string) => void | Promi
     confirmVisit,
     cancelVisit,
     isReadingPreference: isPending,
-    error,
   };
 }

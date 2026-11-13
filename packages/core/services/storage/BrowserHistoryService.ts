@@ -23,15 +23,12 @@ export class BrowserHistoryService {
     return (await this.storage.get<BrowserHistoryItem[]>(HISTORY_KEY)) ?? [];
   }
 
-  add({ url, title }: Pick<BrowserHistoryItem, 'url' | 'title'>): Promise<BrowserHistoryItem[]> {
+  add({ url, title, iconUrl }: Pick<BrowserHistoryItem, 'url' | 'title' | 'iconUrl'>): Promise<BrowserHistoryItem[]> {
     return this.update((history) => {
       const previous = history.find((item) => item.url === url);
-      return [{ ...previous, url, title, visitedAt: Date.now() }, ...history.filter((item) => item.url !== url)].slice(0, HISTORY_LIMIT);
+      const visit = { url, title, visitedAt: Date.now(), iconUrl: iconUrl ?? previous?.iconUrl };
+      return [visit, ...history.filter((item) => item.url !== url)].slice(0, HISTORY_LIMIT);
     });
-  }
-
-  updateIcon(url: string, iconUrl: string): Promise<BrowserHistoryItem[]> {
-    return this.update((history) => history.map((item) => (item.url === url ? { ...item, iconUrl } : item)));
   }
 
   remove(url: string): Promise<BrowserHistoryItem[]> {
@@ -43,7 +40,7 @@ export class BrowserHistoryService {
   }
 
   private update(change: (history: BrowserHistoryItem[]) => BrowserHistoryItem[]): Promise<BrowserHistoryItem[]> {
-    // Serialize read-modify-write operations so visits and icon updates cannot overwrite each other.
+    // Serialize read-modify-write operations so visits and deletions cannot overwrite each other.
     const update = this.pendingUpdate.then(async () => {
       const history = (await this.storage.get<BrowserHistoryItem[]>(HISTORY_KEY)) ?? [];
       const next = change(history);

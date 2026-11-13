@@ -8,17 +8,22 @@ import { type BrowserTab, type BrowserTabsState, getBrowserTabsService } from '.
 
 type BrowserTabsCache = BrowserTabsState & { pendingInitialVisitIds?: string[] };
 
-export const BROWSER_TAB_LIMIT = 10;
+const BROWSER_TAB_LIMIT = 10;
 export const MOUNTED_BROWSER_TAB_LIMIT = 5;
 export const getBrowserTabsKey = () => ['browser', 'tabs'] as const;
 const EMPTY_TABS: BrowserTabsCache = { tabs: [], activeTabId: null };
+const browserTabsQueryOptions = {
+  queryKey: getBrowserTabsKey(),
+  queryFn: () => getBrowserTabsService().get(),
+  staleTime: Infinity,
+  gcTime: Infinity,
+};
 
 export function useBrowserTabs() {
   const service = getBrowserTabsService();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const queryOptions = { queryKey: getBrowserTabsKey(), queryFn: () => service.get(), staleTime: Infinity, gcTime: Infinity };
-  const query = useQuery<BrowserTabsCache>(queryOptions);
+  const query = useQuery<BrowserTabsCache>(browserTabsQueryOptions);
 
   const update = useCallback(
     (change: (state: BrowserTabsCache) => BrowserTabsCache) => {
@@ -32,16 +37,19 @@ export function useBrowserTabs() {
     [queryClient, service],
   );
 
+  const checkTabCapacity = useCallback(() => {
+    const tabCount = queryClient.getQueryData<BrowserTabsCache>(getBrowserTabsKey())?.tabs.length ?? 0;
+    if (tabCount < BROWSER_TAB_LIMIT) return true;
+    showMessage({ type: 'warning', message: t('browser.tabLimit', { count: BROWSER_TAB_LIMIT }) });
+    return false;
+  }, [queryClient, t]);
+
   const createTab = useCallback(
     async (url: string | null = null, options: { recordInitialVisit?: boolean } = {}) => {
       if (!queryClient.getQueryData<BrowserTabsCache>(getBrowserTabsKey())) {
-        await queryClient.ensureQueryData({ queryKey: getBrowserTabsKey(), queryFn: () => service.get(), staleTime: Infinity, gcTime: Infinity });
+        await queryClient.ensureQueryData(browserTabsQueryOptions);
       }
-      const state = queryClient.getQueryData<BrowserTabsCache>(getBrowserTabsKey()) ?? EMPTY_TABS;
-      if (state.tabs.length >= BROWSER_TAB_LIMIT) {
-        showMessage({ type: 'warning', message: t('browser.tabLimit', { count: BROWSER_TAB_LIMIT }) });
-        return null;
-      }
+      if (!checkTabCapacity()) return null;
       const id = uuid.v4();
       update((current) => ({
         ...current,
@@ -51,7 +59,7 @@ export function useBrowserTabs() {
       }));
       return id;
     },
-    [queryClient, service, t, update],
+    [checkTabCapacity, queryClient, update],
   );
 
   const consumeInitialVisit = useCallback(
@@ -100,5 +108,5 @@ export function useBrowserTabs() {
     [update],
   );
 
-  return { ...(query.data ?? EMPTY_TABS), isReady: query.isSuccess, createTab, consumeInitialVisit, selectTab, updateTab, closeTab };
+  return { ...(query.data ?? EMPTY_TABS), isReady: query.isSuccess, checkTabCapacity, createTab, consumeInitialVisit, selectTab, updateTab, closeTab };
 }

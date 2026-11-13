@@ -47,6 +47,7 @@ it('waits for the first read but creates immediately from cached tab data', asyn
       await firstCreate;
     });
     await waitFor(() => expect(hook.result.current.tabs).toHaveLength(2));
+    expect(hook.result.current.checkTabCapacity()).toBe(true);
 
     let cachedCreate: Promise<string | null> | undefined;
     act(() => {
@@ -168,13 +169,14 @@ it('releases a preview returned after its tab was closed without saving it', asy
   }
 });
 
-it('keeps all existing tabs and shows the agreed message when creating beyond ten tabs', async () => {
+it('checks capacity and rejects creation beyond ten tabs without changing existing tabs', async () => {
   const tabs = Array.from({ length: 10 }, (_, index) => ({ id: String(index), url: `https://example.com/${index}` }));
   const service = createService({ tabs, activeTabId: '0' });
   const client = createTestQueryClient();
   const hook = renderHook(() => useBrowserTabs(), { wrapper: createWrapper(client) });
   try {
     await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+    expect(hook.result.current.checkTabCapacity()).toBe(false);
     await act(async () => {
       expect(await hook.result.current.createTab()).toBeNull();
     });

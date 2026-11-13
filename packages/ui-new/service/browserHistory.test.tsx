@@ -33,12 +33,14 @@ describe('browser history cache', () => {
     const read = new Promise<unknown[]>((resolve) => {
       finishRead = resolve;
     });
-    const item = { url: 'https://example.com/', title: 'Example', visitedAt: 1 };
+    const visit = { url: 'https://example.com/', title: 'Example', iconUrl: 'https://example.com/icon.png' };
+    const item = { ...visit, visitedAt: 1 };
     const service = { list: jest.fn(() => read), add: jest.fn().mockResolvedValue([item]) };
     (getBrowserHistoryService as jest.Mock).mockReturnValue(service);
     const { result, unmount } = renderHook(() => useBrowserHistory(), { wrapper: createWrapper(queryClient) });
     try {
-      await act(async () => result.current.addHistory({ url: item.url, title: item.title }));
+      await act(async () => result.current.addHistory(visit));
+      expect(service.add).toHaveBeenCalledWith(visit);
       await act(async () => {
         finishRead([]);
       });

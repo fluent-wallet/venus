@@ -31,7 +31,7 @@ describe('BrowserHistoryService', () => {
       await service.add({ url: `https://example.com/#/page-${index}`, title: `Page ${index}` });
     }
     const url = 'https://example.com/#/page-5';
-    await service.updateIcon(url, 'https://example.com/icon.svg');
+    await service.add({ url, title: 'Page 5', iconUrl: 'https://example.com/icon.svg' });
     await service.add({ url, title: 'Updated title' });
 
     const history = await service.list();
@@ -47,26 +47,17 @@ describe('BrowserHistoryService', () => {
     const first = 'https://first.example/';
     const second = 'https://second.example/';
     await Promise.all([
-      service.add({ url: first, title: 'First' }),
+      service.add({ url: first, title: 'First', iconUrl: 'https://first.example/old-icon.png' }),
       service.add({ url: second, title: 'Second' }),
-      service.updateIcon(first, 'https://first.example/icon.png'),
+      service.add({ url: first, title: 'Updated first', iconUrl: 'https://first.example/icon.png' }),
       service.remove(second),
     ]);
-    expect(await service.list()).toEqual([expect.objectContaining({ url: first, iconUrl: 'https://first.example/icon.png' })]);
+    expect(await service.list()).toEqual([expect.objectContaining({ url: first, title: 'Updated first', iconUrl: 'https://first.example/icon.png' })]);
 
     storage.set.mockRejectedValueOnce(new Error('Write failed'));
     await expect(service.add({ url: 'https://failed.example/', title: 'Failed' })).rejects.toThrow('Write failed');
     await service.add({ url: second, title: 'Second' });
     expect((await service.list()).map((item) => item.url)).toEqual([second, first]);
-  });
-
-  it('does not restore a deleted history entry when its delayed icon arrives', async () => {
-    const { service } = createServices();
-    const url = 'https://example.com/';
-    await service.add({ url, title: 'Example' });
-    await service.remove(url);
-    await service.updateIcon(url, 'https://example.com/icon.svg');
-    await expect(service.list()).resolves.toEqual([]);
   });
 
   it('clears history with all wallet data and preserves partial cleanup behavior', async () => {

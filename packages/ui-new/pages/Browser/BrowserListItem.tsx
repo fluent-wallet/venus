@@ -15,6 +15,11 @@ type Props = {
   onSwipeOpen?: (closeRow: () => void) => void;
 };
 
+function formatDisplayUrl(address: string): string {
+  const parsedUrl = new URL(address);
+  return parsedUrl.href.replace(`${parsedUrl.protocol}//`, '');
+}
+
 export function BrowserListItem({ title, url, icon, onPress, onDelete, onSwipeOpen }: Props) {
   const { colors, palette } = useTheme();
   const { t } = useTranslation();
@@ -26,10 +31,6 @@ export function BrowserListItem({ title, url, icon, onPress, onDelete, onSwipeOp
     closeRow();
     onDelete?.();
   }, [closeRow, onDelete]);
-  const formatDisplayUrl = useCallback((address: string) => {
-    const parsedUrl = new URL(address);
-    return parsedUrl.href.replace(`${parsedUrl.protocol}//`, '');
-  }, []);
 
   const content = (
     <Pressable
