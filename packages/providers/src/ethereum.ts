@@ -13,9 +13,8 @@ import type {
   RequestArguments,
 } from './types';
 
-export function createEthereumProvider({ request: sendRequest }: EthereumProviderOptions): EthereumProviderController {
-  let state: EthereumProviderState = { connected: false, chainId: null, accounts: [] };
-  let initialized = false;
+export function createEthereumProvider({ initialState, request: sendRequest }: EthereumProviderOptions): EthereumProviderController {
+  let state: EthereumProviderState = { ...initialState, accounts: [...initialState.accounts] };
   const events = createProviderEvents<EthereumProvider, EthereumProviderEvents>(() => provider);
 
   async function request(args: RequestArguments): Promise<unknown> {
@@ -96,9 +95,7 @@ export function createEthereumProvider({ request: sendRequest }: EthereumProvide
 
   function updateState(nextState: EthereumProviderState, disconnectError?: ProviderRpcError): void {
     const previous = state;
-    const wasInitialized = initialized;
     state = { ...nextState, accounts: [...nextState.accounts] };
-    initialized = true;
 
     // The caller supplies a validated snapshot; publish it before page listeners run.
     if (nextState.connected && !previous.connected) {
@@ -106,13 +103,10 @@ export function createEthereumProvider({ request: sendRequest }: EthereumProvide
     } else if (!nextState.connected && previous.connected) {
       events.emit('disconnect', disconnectError ?? new RpcError(1013, 'The provider is disconnected.'));
     }
-    if (wasInitialized && nextState.chainId !== null && nextState.chainId !== previous.chainId) {
+    if (nextState.chainId !== null && nextState.chainId !== previous.chainId) {
       events.emit('chainChanged', nextState.chainId);
     }
-    if (
-      wasInitialized &&
-      (state.accounts.length !== previous.accounts.length || state.accounts.some((account, index) => account !== previous.accounts[index]))
-    ) {
+    if (state.accounts.length !== previous.accounts.length || state.accounts.some((account, index) => account !== previous.accounts[index])) {
       events.emit('accountsChanged', [...state.accounts]);
     }
   }

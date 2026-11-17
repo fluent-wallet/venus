@@ -2,8 +2,10 @@ import { expect, it, vi } from 'vitest';
 import { createEthereumProvider } from '../src/ethereum';
 import type { EthereumProvider } from '../src/types';
 
+const initialState = { connected: true, chainId: '0x1', accounts: [] } as const;
+
 it('removes the last duplicate listener and preserves callback context and chaining', () => {
-  const { provider } = createEthereumProvider({ request: async () => null });
+  const { provider } = createEthereumProvider({ initialState, request: async () => null });
   const calls: string[] = [];
   function listener(this: EthereumProvider, chainId: string) {
     expect(this).toBe(provider);
@@ -25,7 +27,7 @@ it('removes the last duplicate listener and preserves callback context and chain
 it('finishes the listener snapshot and reports listener failures asynchronously', () => {
   vi.useFakeTimers();
   try {
-    const { provider } = createEthereumProvider({ request: async () => null });
+    const { provider } = createEthereumProvider({ initialState, request: async () => null });
     const error = new Error('Listener failed');
     const calls: string[] = [];
     const last = () => calls.push('last');

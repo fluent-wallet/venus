@@ -4,14 +4,16 @@ import { createEthereumProvider } from '../src/ethereum';
 import { RpcError } from '../src/shared';
 import type { JsonRpcCallback, JsonRpcFailure, JsonRpcSuccess } from '../src/types';
 
+const initialState = { connected: false, chainId: null, accounts: [] } as const;
+
 function callbackResult(invoke: (callback: JsonRpcCallback) => void): Promise<[unknown, JsonRpcSuccess | JsonRpcFailure]> {
   return new Promise((resolve) => invoke((error, response) => resolve([error, response])));
 }
 
 it('provides Fluent metadata and keeps requests, state, and listeners isolated from Ethereum', async () => {
   const request = vi.fn().mockResolvedValue([]);
-  const conflux = createConfluxProvider({ request });
-  const ethereum = createEthereumProvider({ request: async () => 'ethereum' });
+  const conflux = createConfluxProvider({ initialState, request });
+  const ethereum = createEthereumProvider({ initialState: { connected: true, chainId: '0x1', accounts: [] }, request: async () => 'ethereum' });
   await conflux.provider.enable();
   expect(request).toHaveBeenLastCalledWith({ method: 'wallet_requestAccounts' });
   expect(conflux.provider).toMatchObject({ isMetaMask: true, isFluent: true });
@@ -36,7 +38,7 @@ it('provides Fluent metadata and keeps requests, state, and listeners isolated f
 
 it('fills nullish legacy ids and distinguishes RPC failures from transport exceptions', async () => {
   const request = vi.fn().mockResolvedValue('0x405');
-  const { provider } = createConfluxProvider({ request });
+  const { provider } = createConfluxProvider({ initialState, request });
   const payload = Object.freeze({ id: 0, method: 'cfx_chainId' });
   expect(await callbackResult((callback) => provider.send(payload, callback))).toEqual([null, { id: 0, jsonrpc: '2.0', result: '0x405' }]);
   await expect(provider.send('cfx_chainId')).resolves.toMatchObject({ id: expect.any(Number), result: '0x405' });

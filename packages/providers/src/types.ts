@@ -1,5 +1,3 @@
-export type ProviderProtocol = 'ethereum' | 'conflux';
-
 export interface RequestArguments {
   readonly method: string;
   readonly params?: readonly unknown[] | object;
@@ -69,6 +67,7 @@ export interface EthereumProvider {
 }
 
 export interface EthereumProviderOptions {
+  readonly initialState: EthereumProviderState;
   readonly request: (args: RequestArguments) => Promise<unknown>;
 }
 
@@ -111,6 +110,7 @@ export interface ConfluxProvider {
 }
 
 export interface ConfluxProviderOptions {
+  readonly initialState: ConfluxProviderState;
   readonly request: (args: RequestArguments) => Promise<unknown>;
 }
 
@@ -134,4 +134,17 @@ export interface EIP6963ProviderInfo {
 export interface EIP6963ProviderDetail {
   readonly info: EIP6963ProviderInfo;
   readonly provider: EthereumProvider;
+}
+
+export interface RequestBridgeRequest extends RequestArguments {
+  readonly id: number;
+  readonly jsonrpc: '2.0';
+}
+
+export type RequestBridgeResponse = (JsonRpcSuccess | JsonRpcFailure) & { readonly id: number };
+
+export interface RequestBridge {
+  request(args: RequestArguments): Promise<unknown>;
+  handleResponse(response: RequestBridgeResponse): void;
+  close(reason?: unknown): void;
 }

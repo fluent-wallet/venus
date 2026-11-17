@@ -13,9 +13,8 @@ import type {
   RequestArguments,
 } from './types';
 
-export function createConfluxProvider({ request: sendRequest }: ConfluxProviderOptions): ConfluxProviderController {
-  let state: ConfluxProviderState = { connected: false, chainId: null, accounts: [] };
-  let initialized = false;
+export function createConfluxProvider({ initialState, request: sendRequest }: ConfluxProviderOptions): ConfluxProviderController {
+  let state: ConfluxProviderState = { ...initialState, accounts: [...initialState.accounts] };
   let nextLegacyId = 1;
   const events = createProviderEvents<ConfluxProvider, ConfluxProviderEvents>(() => provider);
 
@@ -103,9 +102,7 @@ export function createConfluxProvider({ request: sendRequest }: ConfluxProviderO
 
   function updateState(nextState: ConfluxProviderState, disconnectError?: ProviderRpcError): void {
     const previous = state;
-    const wasInitialized = initialized;
     state = { ...nextState, accounts: [...nextState.accounts] };
-    initialized = true;
 
     // The caller supplies a validated snapshot; publish it before page listeners run.
     if (nextState.connected && !previous.connected) {
@@ -113,13 +110,10 @@ export function createConfluxProvider({ request: sendRequest }: ConfluxProviderO
     } else if (!nextState.connected && previous.connected) {
       events.emit('disconnect', disconnectError ?? new RpcError(1013, 'The provider is disconnected.'));
     }
-    if (wasInitialized && nextState.chainId !== null && nextState.chainId !== previous.chainId) {
+    if (nextState.chainId !== null && nextState.chainId !== previous.chainId) {
       events.emit('chainChanged', nextState.chainId);
     }
-    if (
-      wasInitialized &&
-      (state.accounts.length !== previous.accounts.length || state.accounts.some((account, index) => account !== previous.accounts[index]))
-    ) {
+    if (state.accounts.length !== previous.accounts.length || state.accounts.some((account, index) => account !== previous.accounts[index])) {
       events.emit('accountsChanged', [...state.accounts]);
     }
   }

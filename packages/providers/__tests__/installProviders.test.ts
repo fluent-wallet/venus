@@ -10,8 +10,8 @@ function createWindow(): Window & InstalledProviders & { fluent: InstalledProvid
 
 function createProviders(): InstalledProviders {
   return {
-    ethereum: createEthereumProvider({ request: async () => null }).provider,
-    conflux: createConfluxProvider({ request: async () => null }).provider,
+    ethereum: createEthereumProvider({ initialState: { connected: true, chainId: '0x1', accounts: [] }, request: async () => null }).provider,
+    conflux: createConfluxProvider({ initialState: { connected: true, chainId: '0x405', accounts: [] }, request: async () => null }).provider,
   };
 }
 
@@ -25,6 +25,8 @@ it('installs both protocols and announces Ethereum before and after a discovery 
   expect(target.ethereum).toBe(providers.ethereum);
   expect(target.conflux).toBe(providers.conflux);
   expect(target.fluent).toBe(target.conflux);
+  expect(target.ethereum.chainId).toBe('0x1');
+  expect(target.conflux.chainId).toBe('0x405');
   expect(announcements).toHaveLength(1);
   const [detail] = announcements;
   expect(detail.provider).toBe(target.ethereum);
