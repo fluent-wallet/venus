@@ -40,6 +40,9 @@ jobs:
       - name: install dependencies
         run: yarn install --immutable
 
+      - name: Build providers
+        run: yarn providers:build
+
       - name: Update versions
         run: |
           BUILD_NUMBER=$(git rev-list --count HEAD)

@@ -1,0 +1,33 @@
+{
+  "name": "@venus/providers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./dist/inpage.js"
+  ],
+  "exports": {
+    "./inpage": "./dist/inpage.js",
+    "./injected-script": {
+      "types": "./dist/injected-script.d.ts",
+      "default": "./dist/injected-script.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc --project tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.vite.json"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "~6.0.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

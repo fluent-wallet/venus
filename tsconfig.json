@@ -39,5 +39,6 @@
       "@service/*": ["./packages/ui-new/service/*"]
     }
   },
-  "include": ["packages"]
+  "include": ["packages"],
+  "exclude": ["packages/providers"]
 }

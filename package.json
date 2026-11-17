@@ -2,17 +2,23 @@
   "name": "venus",
   "version": "3.1.0",
   "private": true,
+  "workspaces": [
+    "packages/providers"
+  ],
   "scripts": {
     "prepare": "husky",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "android": "yarn providers:build && expo run:android",
+    "ios": "yarn providers:build && expo run:ios",
     "lint": "biome check --fix",
     "format": "biome format --write",
-    "start": "expo start --dev-client",
+    "start": "yarn providers:build && expo start --dev-client",
     "test": "jest",
     "pod:install": "command -v pod && (cd ios/ && pod install --verbose && cd ..) || echo \"Skipping pod install\"",
     "postinstall": "yarn patchPackage",
     "patchPackage": "patch-package",
+    "providers:build": "yarn workspace @venus/providers build",
+    "providers:test": "yarn workspace @venus/providers test",
+    "providers:typecheck": "yarn workspace @venus/providers typecheck",
     "prebuild": "expo prebuild --clean"
   },
   "lint-staged": {
@@ -45,6 +51,7 @@
     "@scure/bip39": "^2.0.1",
     "@shopify/flash-list": "2.3.2",
     "@tanstack/react-query": "^5.90.11",
+    "@venus/providers": "workspace:*",
     "@walletconnect/core": "^2.17.1",
     "@walletconnect/react-native-compat": "^2.17.1",
     "bip39": "^3.1.0",

@@ -5,5 +5,6 @@ module.exports = {
   ],
 
   collectCoverageFrom: ["packages/core/**/*.{ts,tsx}"],
+  testPathIgnorePatterns: ["/node_modules/", "<rootDir>/packages/providers/"],
   coveragePathIgnorePatterns: ["/node_modules/", "/__tests__/"],
 };
