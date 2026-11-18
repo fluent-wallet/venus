@@ -17,11 +17,10 @@ function createProviders(): InstalledProviders {
 
 it('installs both protocols and announces Ethereum before and after a discovery request', () => {
   const target = createWindow();
-  const providers = createProviders();
   const announcements: EIP6963ProviderDetail[] = [];
   target.addEventListener('eip6963:announceProvider', (event) => announcements.push((event as CustomEvent<EIP6963ProviderDetail>).detail));
 
-  installProviders(providers, target);
+  const providers = installProviders(createProviders, target);
   expect(target.ethereum).toBe(providers.ethereum);
   expect(target.conflux).toBe(providers.conflux);
   expect(target.fluent).toBe(target.conflux);
@@ -46,16 +45,17 @@ it('installs both protocols and announces Ethereum before and after a discovery 
 
 it('preserves providers, listeners, and UUID on repeat installation while isolating documents', () => {
   const target = createWindow();
-  const original = createProviders();
+  const createForDocument = vi.fn(createProviders);
+  const installation = installProviders(createForDocument, target);
   const listener = vi.fn();
-  original.ethereum.on('accountsChanged', listener);
-  const installation = installProviders(original, target);
+  installation.ethereum.on('accountsChanged', listener);
   const announce = vi.fn();
   target.addEventListener('eip6963:announceProvider', announce);
 
-  expect(installProviders(createProviders(), target)).toBe(installation);
-  expect(target.ethereum).toBe(original.ethereum);
-  expect(target.conflux).toBe(original.conflux);
+  expect(installProviders(createForDocument, target)).toBe(installation);
+  expect(createForDocument).toHaveBeenCalledOnce();
+  expect(target.ethereum).toBe(installation.ethereum);
+  expect(target.conflux).toBe(installation.conflux);
   expect(announce).not.toHaveBeenCalled();
   target.ethereum.emit('accountsChanged', ['0xtest']);
   expect(listener).toHaveBeenCalledWith(['0xtest']);
@@ -65,7 +65,7 @@ it('preserves providers, listeners, and UUID on repeat installation while isolat
   const otherTarget = createWindow();
   const otherAnnounce = vi.fn();
   otherTarget.addEventListener('eip6963:announceProvider', otherAnnounce);
-  installProviders(createProviders(), otherTarget);
+  installProviders(createProviders, otherTarget);
   expect(otherTarget.ethereum).not.toBe(target.ethereum);
   expect(otherAnnounce.mock.calls[0][0].detail.info.uuid).not.toBe(announce.mock.calls[0][0].detail.info.uuid);
 });

@@ -22,7 +22,7 @@ export function createRequestBridge(send: (request: RequestBridgeRequest) => voi
         }
       });
     },
-    // The WebView adapter validates responses before delivering them here.
+    // The caller validates responses before passing them to the bridge.
     handleResponse(response) {
       const request = pending.get(response.id);
       if (!request) return;

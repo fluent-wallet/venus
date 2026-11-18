@@ -3,12 +3,13 @@ import type { EIP6963ProviderDetail, InstalledProviders } from './types';
 
 // Keep the installation when the injected script is evaluated again in the same document.
 const installationKey = Symbol.for('io.bimwallet.providers');
+type ProviderInstallation = InstalledProviders & { readonly documentId: string };
 
 type ProviderWindow = Window & {
   ethereum?: InstalledProviders['ethereum'];
   conflux?: InstalledProviders['conflux'];
   fluent?: InstalledProviders['conflux'];
-  [installationKey]?: InstalledProviders;
+  [installationKey]?: ProviderInstallation;
 };
 
 function createUuid(crypto: Crypto): string {
@@ -19,16 +20,17 @@ function createUuid(crypto: Crypto): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function installProviders(providers: InstalledProviders, target: Window = window): InstalledProviders {
+export function installProviders(createProviders: (documentId: string) => InstalledProviders, target: Window = window): InstalledProviders {
   const providerWindow = target as ProviderWindow;
   const installed = providerWindow[installationKey];
   if (installed) return installed;
 
-  const { ethereum, conflux } = providers;
-  const installation = Object.freeze({ ethereum, conflux });
+  const documentId = createUuid(target.crypto);
+  const { ethereum, conflux } = createProviders(documentId);
+  const installation = Object.freeze({ ethereum, conflux, documentId });
   const detail: EIP6963ProviderDetail = Object.freeze({
     info: Object.freeze({
-      uuid: createUuid(target.crypto),
+      uuid: documentId,
       name: 'BIM Wallet',
       icon: walletIcon,
       rdns: 'io.bimwallet',

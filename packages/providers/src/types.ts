@@ -148,3 +148,24 @@ export interface RequestBridge {
   handleResponse(response: RequestBridgeResponse): void;
   close(reason?: unknown): void;
 }
+
+export interface ProviderInitialState {
+  readonly ethereum: EthereumProviderState;
+  readonly conflux: ConfluxProviderState;
+}
+
+interface ProviderMessageTarget {
+  readonly documentId: string;
+  readonly provider: keyof ProviderInitialState;
+}
+
+export interface ProviderRequestMessage extends ProviderMessageTarget {
+  readonly type: 'bim-wallet:request';
+  readonly request: RequestBridgeRequest;
+}
+
+export type ProviderMessage = ProviderMessageTarget &
+  (
+    | { readonly type: 'bim-wallet:response'; readonly response: RequestBridgeResponse }
+    | { readonly type: 'bim-wallet:state'; readonly state: EthereumProviderState | ConfluxProviderState }
+  );
