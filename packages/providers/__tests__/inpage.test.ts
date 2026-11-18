@@ -20,23 +20,27 @@ async function loadScriptModule(): Promise<typeof import('../src/injected-script
 }
 
 it('runs the bundled script with initial state and routes replies to the original provider', async () => {
-  const { createProviderScript } = await loadScriptModule();
+  const { createProviderMessageScript, createProviderScript } = await loadScriptModule();
   const location = new URL('http://dapp.test/');
   const requests: ProviderRequestMessage[] = [];
   const target = new EventTarget();
+  const postMessage = vi.fn((data: ProviderMessage, origin: string) => {
+    target.dispatchEvent(Object.assign(new Event('message'), { source: target, origin, data }));
+  });
   const window = Object.assign(target, {
     top: target,
     crypto,
     location,
+    postMessage,
     ReactNativeWebView: { postMessage: (data: string) => requests.push(JSON.parse(data)) },
   }) as unknown as Window & InstalledProviders & { fluent: InstalledProviders['conflux'] };
   const context = createContext({ window, CustomEvent, setTimeout });
-  const deliver = (data: ProviderMessage) => {
-    window.dispatchEvent(Object.assign(new Event('message'), { source: window, origin: location.origin, data }));
+  const deliver = (data: ProviderMessage, origin = location.origin) => {
+    runInContext(createProviderMessageScript(data, origin), context);
   };
-  const reply = (message: ProviderRequestMessage, result: string) => {
+  const reply = (message: ProviderRequestMessage, result: string, origin = location.origin) => {
     const { documentId, provider, request } = message;
-    deliver({ type: 'bim-wallet:response', documentId, provider, response: { id: request.id, jsonrpc: '2.0', result } });
+    deliver({ type: 'bim-wallet:response', documentId, provider, response: { id: request.id, jsonrpc: '2.0', result } }, origin);
   };
 
   const script = createProviderScript({
@@ -62,6 +66,8 @@ it('runs the bundled script with initial state and routes replies to the origina
 
   const [ethereumRequest, confluxRequest] = requests;
   reply({ ...ethereumRequest, documentId: 'previous-document' }, '0x2');
+  reply(ethereumRequest, '0x2', 'http://other.test');
+  expect(postMessage).not.toHaveBeenCalled();
   reply(confluxRequest, '0x405');
   reply(ethereumRequest, '0x1');
   await expect(Promise.all([ethereumResult, confluxResult])).resolves.toEqual(['0x1', '0x405']);

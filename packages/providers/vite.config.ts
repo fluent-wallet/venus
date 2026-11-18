@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin, transformWithOxc } from 'vite';
+import { installationKeyName } from './src/installationKey.ts';
 
 function injectedScript(): Plugin {
   return {
@@ -20,7 +21,7 @@ function injectedScript(): Plugin {
       this.emitFile({
         type: 'asset',
         fileName: 'injected-script.js',
-        source: `export const providerScript = ${JSON.stringify(entry.code)};\n${code}`,
+        source: `const installationKeyName = ${JSON.stringify(installationKeyName)};\nexport const providerScript = ${JSON.stringify(entry.code)};\n${code}`,
       });
     },
   };

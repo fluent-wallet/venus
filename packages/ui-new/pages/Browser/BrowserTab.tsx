@@ -188,6 +188,7 @@ export function BrowserTab({
       ref={webViewRef}
       source={page.navigationSource}
       injectedJavaScript={injectedJavaScript}
+      webviewDebuggingEnabled={__DEV__}
       onOpenWindow={({ nativeEvent }) => {
         if (isWebUrl(nativeEvent.targetUrl)) onNewWindow(nativeEvent.targetUrl);
         else setInvalidAddress(true);

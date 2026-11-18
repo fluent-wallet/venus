@@ -1,8 +1,9 @@
 import walletIcon from './assets/bim-wallet.webp?inline';
+import { installationKeyName } from './installationKey';
 import type { EIP6963ProviderDetail, InstalledProviders } from './types';
 
 // Keep the installation when the injected script is evaluated again in the same document.
-const installationKey = Symbol.for('io.bimwallet.providers');
+const installationKey = Symbol.for(installationKeyName);
 type ProviderInstallation = InstalledProviders & { readonly documentId: string };
 
 type ProviderWindow = Window & {

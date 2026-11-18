@@ -6,6 +6,7 @@
     "declaration": false,
     "emitDeclarationOnly": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "rootDir": "."
   },
   "include": ["vite.config.ts", "vitest.config.ts", "__tests__/**/*.ts"]
