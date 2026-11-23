@@ -3,9 +3,15 @@ import type { Network } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
+import { Networks, NetworkType } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import type { INetwork, NetworkEndpointEntry } from './types';
+
+const defaultChainIds: Record<NetworkType, string> = {
+  [NetworkType.Conflux]: Networks['Conflux Mainnet'].chainId,
+  [NetworkType.Ethereum]: Networks['Ethereum Mainnet'].chainId,
+};
 
 @injectable()
 export class NetworkService {
@@ -84,6 +90,19 @@ export class NetworkService {
     }
   }
 
+  async getDefaultNetwork(networkType: NetworkType): Promise<INetwork | null> {
+    const network = await this.getNetworkByChain(networkType, defaultChainIds[networkType]);
+    return network?.endpoint ? network : null;
+  }
+
+  async getNetworkByChain(networkType: NetworkType, chainId: string): Promise<INetwork | null> {
+    const networks = await this.database
+      .get<Network>(TableName.Network)
+      .query(Q.where('network_type', networkType), Q.where('chain_identification', chainId))
+      .fetch();
+    return networks.length === 1 ? this.toInterface(networks[0]) : null;
+  }
+
   private async getSelectedNetworkModel(): Promise<Network | null> {
     const networks = await this.database.get<Network>(TableName.Network).query(Q.where('selected', true)).fetch();
 
@@ -113,9 +132,10 @@ export class NetworkService {
     const network = await this.findNetworkOrThrow(networkId);
     await network.updateEndpoint(endpoint);
 
+    const updated = this.toInterface(network);
+    this.eventBus?.emit('network/endpoint-changed', { network: updated });
     if (network.selected) {
-      const current = await this.getCurrentNetwork();
-      this.eventBus?.emit('network/current-changed', { network: current });
+      this.eventBus?.emit('network/current-changed', { network: updated });
     }
   }
 

@@ -27,6 +27,7 @@ type AssetsSyncSnapshot = {
 export type CoreEventMap = {
   'account/current-changed': { account: IAccount };
   'network/current-changed': { network: INetwork };
+  'network/endpoint-changed': { network: INetwork };
 
   'signature/changed': {
     addressId: string;

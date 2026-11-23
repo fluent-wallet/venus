@@ -33,6 +33,7 @@ import type { WalletKitTypes } from '@reown/walletkit';
 import { buildApprovedNamespaces, getSdkError, parseUri } from '@walletconnect/utils';
 import { validate as isEvmAddress } from 'ox/Address';
 import type { ExternalRequestSnapshot, ExternalRequestsService, JsonValue } from '../externalRequests';
+import type { WalletConnectQueries } from './WalletConnectQueries';
 
 // White-list for session_request methods.
 const SUPPORTED_SESSION_REQUEST_METHODS = [
@@ -48,6 +49,14 @@ const isSupportedSessionRequestMethod = (value: unknown): value is SupportedSess
   if (typeof value !== 'string') return false;
   return (SUPPORTED_SESSION_REQUEST_METHODS as readonly string[]).includes(value);
 };
+
+function toWalletConnectChainId(chainId: string): string | null {
+  try {
+    return `eip155:${BigInt(chainId).toString(10)}`;
+  } catch {
+    return null;
+  }
+}
 
 export type WalletConnectSessionSnapshot = {
   topic: string;
@@ -76,7 +85,7 @@ export type WalletConnectServiceOptions = {
   closeTransportOnStop: boolean;
 
   /**
-   * Optional allowlist for supported EVM chains (WalletConnect `eip155:<netId>` strings).
+   * Optional allowlist for supported EVM chains (WalletConnect `eip155:<chainId>` strings).
    * When provided, session proposals that require chains outside this list will be rejected.
    */
   allowedEip155Chains?: string[];
@@ -87,6 +96,7 @@ export type WalletConnectServiceOptions = {
   signingService: SigningService;
   transactionService?: TransactionService;
   signatureRecordService?: SignatureRecordService;
+  rpcQueries?: WalletConnectQueries;
 };
 
 export class WalletConnectService {
@@ -103,6 +113,7 @@ export class WalletConnectService {
   private readonly signingService: SigningService;
   private readonly transactionService?: TransactionService;
   private readonly signatureRecordService?: SignatureRecordService;
+  private readonly rpcQueries?: WalletConnectQueries;
 
   private client: Client | null = null;
   private sessions: WalletConnectSessionSnapshot[] = [];
@@ -125,6 +136,7 @@ export class WalletConnectService {
     this.signingService = options.signingService;
     this.transactionService = options.transactionService;
     this.signatureRecordService = options.signatureRecordService;
+    this.rpcQueries = options.rpcQueries;
   }
 
   private readonly onSessionDelete = (event: WalletKitTypes.SessionDelete) => {
@@ -189,6 +201,7 @@ export class WalletConnectService {
           this.sessions = [];
           this.seenProposalIds.clear();
           this.seenSessionRequestKeys.clear();
+          this.rpcQueries?.stop();
           this.started = false;
         }
 
@@ -215,6 +228,7 @@ export class WalletConnectService {
       }
     }
 
+    this.rpcQueries?.stop();
     if (!this.client) {
       this.started = false;
       this.sessions = [];
@@ -299,6 +313,7 @@ export class WalletConnectService {
 
     try {
       await client.disconnectSession({ topic, reason: getSdkError('USER_DISCONNECTED') });
+      this.rpcQueries?.closeSession(topic);
 
       if (!this.started || this.client !== client) {
         return;
@@ -314,6 +329,7 @@ export class WalletConnectService {
   private async handleSessionDelete(event: WalletKitTypes.SessionDelete): Promise<void> {
     if (!this.started) return;
 
+    this.rpcQueries?.closeSession(event.topic);
     await this.refreshSessions();
 
     this.eventBus.emit('wallet-connect/sessions-changed', {
@@ -450,7 +466,7 @@ export class WalletConnectService {
             proposal,
             proposalNumericId,
             supportedChains: supportedChains.supported,
-            requiredMethods: methods,
+            requestedMethods: methods,
             requiredEvents: events,
           });
         },
@@ -468,7 +484,7 @@ export class WalletConnectService {
     proposal: WalletKitTypes.SessionProposal;
     proposalNumericId: number;
     supportedChains: string[];
-    requiredMethods: string[];
+    requestedMethods: string[];
     requiredEvents: string[];
   }): Promise<void> {
     try {
@@ -491,18 +507,19 @@ export class WalletConnectService {
         throw new CoreError({ code: WC_APPROVE_SESSION_FAILED, message: 'Missing EVM hex address.' });
       }
 
+      const supportedMethods = params.requestedMethods.filter((method) => isSupportedSessionRequestMethod(method) || this.rpcQueries?.supportsMethod(method));
       const supportedNamespaces = {
         eip155: {
           chains: params.supportedChains,
           accounts: params.supportedChains.map((chain) => `${chain}:${address}`),
-          methods: params.requiredMethods,
+          methods: supportedMethods,
           events: params.requiredEvents,
         },
       };
 
       const approvedNamespaces = buildApprovedNamespaces({
         proposal: params.proposal.params,
-        supportedNamespaces: supportedNamespaces,
+        supportedNamespaces,
       });
 
       await params.client.approveSession({
@@ -536,6 +553,10 @@ export class WalletConnectService {
     const method = rpc?.method;
     const rpcParams = rpc?.params;
 
+    if (typeof chainId === 'string' && typeof method === 'string') {
+      const query = { topic, id, chainId, method, params: rpcParams };
+      if (this.rpcQueries?.tryHandle(client, query)) return;
+    }
     if (typeof chainId !== 'string' || !chainId.startsWith('eip155:')) {
       await this.safeRespondSessionRequestError({ client, topic, id, code: 4902, message: 'Unrecognized chain ID.' });
       return;
@@ -549,9 +570,9 @@ export class WalletConnectService {
       let currentAddress: string | null = null;
       try {
         const currentNetwork = await this.networkService.getCurrentNetwork();
-        const expectedChainId = `eip155:${currentNetwork.netId}`;
+        const expectedChainId = toWalletConnectChainId(currentNetwork.chainId);
 
-        if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== chainId) {
+        if (currentNetwork.networkType !== NetworkType.Ethereum || !expectedChainId || expectedChainId !== chainId) {
           await this.safeRespondSessionRequestError({ client, topic, id, code: 4902, message: 'network is not match' });
           return;
         }
@@ -668,9 +689,9 @@ export class WalletConnectService {
       }
 
       const currentNetwork = await this.networkService.getCurrentNetwork();
-      const expectedChainId = `eip155:${currentNetwork.netId}`;
+      const expectedChainId = toWalletConnectChainId(currentNetwork.chainId);
 
-      if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== params.chainId) {
+      if (currentNetwork.networkType !== NetworkType.Ethereum || !expectedChainId || expectedChainId !== params.chainId) {
         this.logger.warn('WalletConnectService:session-request:chain-mismatch', {
           requestChainId: params.chainId,
           expectedChainId,
@@ -958,7 +979,12 @@ export class WalletConnectService {
     }
 
     const networks = await this.networkService.getAllNetworks();
-    const supportedByWallet = new Set(networks.filter((n) => n.networkType === NetworkType.Ethereum).map((n) => `eip155:${n.netId}`));
+    const supportedByWallet = new Set(
+      networks
+        .filter((n) => n.networkType === NetworkType.Ethereum)
+        .map((n) => toWalletConnectChainId(n.chainId))
+        .filter((chainId): chainId is string => chainId !== null),
+    );
     const supported =
       Array.isArray(this.allowedEip155Chains) && this.allowedEip155Chains.length > 0
         ? new Set(this.allowedEip155Chains.filter((chain) => supportedByWallet.has(chain)))

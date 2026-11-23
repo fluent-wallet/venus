@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 
 import { ChainRegistry } from '@core/chains';
+import { EndpointManager } from '@core/chains/EndpointManager';
 import type { Asset } from '@core/database/models/Asset';
 import { AssetSource, AssetType } from '@core/database/models/Asset';
 import type { AssetRule } from '@core/database/models/AssetRule';
@@ -8,8 +9,9 @@ import type { Network } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { EventBusModule } from '@core/modules/eventBus';
 import { ModuleManager } from '@core/runtime/ModuleManager';
+import { NetworkService } from '@core/services/network';
 import { createPassthroughTestCryptoTool, createSilentLogger, mockDatabase } from '@core/testUtils/mocks';
-import { DEFAULT_CFX_HDPATH, DEFAULT_ETH_HDPATH, Networks } from '@core/utils/consts';
+import { DEFAULT_CFX_HDPATH, DEFAULT_ETH_HDPATH, Networks, NetworkType } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import { Container } from 'inversify';
 import { AuthModule } from '../auth';
@@ -79,13 +81,24 @@ describe('DbBootstrapModule', () => {
     }
 
     const chainRegistry = container.get(ChainRegistry);
-    const expectedProviders = new Set(Object.values(Networks).map((def) => `${def.networkType}:${def.chainId.toLowerCase()}`));
-    expect(chainRegistry.size).toBe(expectedProviders.size);
+    expect(chainRegistry.size).toBe(Object.keys(Networks).length);
 
     for (const def of Object.values(Networks)) {
       expect(chainRegistry.has(def.chainId, def.networkType)).toBe(true);
     }
 
+    const networkService = container.get(NetworkService);
+    const ethereum = await networkService.getNetworkByChain(NetworkType.Ethereum, '0x1');
+    const conflux = await networkService.getNetworkByChain(NetworkType.Conflux, '0x1');
+    if (!ethereum || !conflux) throw new Error('Expected both networks with chain ID 0x1 to be seeded.');
+
+    const endpointManager = container.get(EndpointManager);
+    const endpoint = 'https://rpc.example/updated';
+    await networkService.updateEndpoint(ethereum.id, endpoint);
+    expect(endpointManager.getEndpoint(ethereum.id)).toBe(endpoint);
+    expect(endpointManager.getEndpoint(conflux.id)).toBe(conflux.endpoint);
+
     await manager.stop();
+    expect(chainRegistry.size).toBe(0);
   });
 });

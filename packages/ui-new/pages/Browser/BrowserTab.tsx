@@ -77,6 +77,7 @@ export function BrowserTab({
     openPage: navigateToUrl,
     goBack: goBackInPage,
     refreshPage,
+    documentStartScript,
     injectedJavaScript,
     webViewHandlers,
     handleScroll,
@@ -182,11 +183,12 @@ export function BrowserTab({
 
   const webViewStyle = useMemo(() => [styles.webView, { backgroundColor: colors.bgPrimary }], [colors.bgPrimary]);
 
-  const webView = page && (
+  const webView = page && documentStartScript && (
     <WebView<unknown>
       {...webViewHandlers}
       ref={webViewRef}
       source={page.navigationSource}
+      injectedJavaScriptBeforeContentLoaded={documentStartScript}
       injectedJavaScript={injectedJavaScript}
       webviewDebuggingEnabled={__DEV__}
       onOpenWindow={({ nativeEvent }) => {

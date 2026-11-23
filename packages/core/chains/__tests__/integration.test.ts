@@ -113,7 +113,6 @@ describe('chain integration', () => {
     expect(registry.get(CONFLUX_OPTIONS.chainId, NetworkType.Conflux)).toBe(conflux);
     expect(registry.get(ETHEREUM_OPTIONS.chainId, NetworkType.Ethereum)).toBe(ethereum);
     expect(registry.getByType(NetworkType.Conflux)).toHaveLength(1);
-    expect(registry.has('0x1')).toBe(true);
   });
   it('runs full Conflux flow: build → estimate → sign → broadcast', async () => {
     const endpointManager = createEndpointManager();

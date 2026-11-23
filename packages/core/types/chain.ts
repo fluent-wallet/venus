@@ -39,6 +39,7 @@ export type FungibleAssetBalanceRequest =
 export interface IChainProvider<TUnsignedTransaction extends UnsignedTransaction = UnsignedTransaction, TFeeEstimate extends FeeEstimate = FeeEstimate> {
   readonly chainId: string;
   readonly networkType: ChainType;
+  readonly networkId: string;
   readonly rpc: IChainRpc;
 
   deriveAddress(publicKey: Hex, params?: unknown): string;
@@ -69,9 +70,9 @@ export type ConfluxChainProviderLike = IChainProvider<ConfluxUnsignedTransaction
  */
 export interface IChainRegistry {
   register(provider: AnyChainProvider): void;
-  get<TProvider extends AnyChainProvider = AnyChainProvider>(chainId: string, networkType?: ChainType): TProvider | undefined;
+  get<TProvider extends AnyChainProvider = AnyChainProvider>(chainId: string, networkType: ChainType): TProvider | undefined;
   getByType<TProvider extends AnyChainProvider = AnyChainProvider>(chainType: ChainType): TProvider[];
-  has(chainId: string, networkType?: ChainType): boolean;
+  has(chainId: string, networkType: ChainType): boolean;
   getAll(): AnyChainProvider[];
 }
 

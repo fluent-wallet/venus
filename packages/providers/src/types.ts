@@ -146,7 +146,7 @@ export type RequestBridgeResponse = (JsonRpcSuccess | JsonRpcFailure) & { readon
 export interface RequestBridge {
   request(args: RequestArguments): Promise<unknown>;
   handleResponse(response: RequestBridgeResponse): void;
-  close(reason?: unknown): void;
+  cancelPending(): void;
 }
 
 export interface ProviderInitialState {
@@ -161,8 +161,15 @@ interface ProviderMessageTarget {
 
 export interface ProviderRequestMessage extends ProviderMessageTarget {
   readonly type: 'bim-wallet:request';
+  readonly origin: string;
   readonly request: RequestBridgeRequest;
 }
+
+export type ProviderDocumentMessage = {
+  readonly type: 'bim-wallet:document-opened';
+  readonly documentId: string;
+  readonly origin: string;
+};
 
 export type ProviderMessage = ProviderMessageTarget &
   (

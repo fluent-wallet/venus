@@ -1,4 +1,5 @@
 import type { BrowserHistoryItem } from '@service/core';
+import { useDappProvider } from '@service/dappProvider';
 import { useCallback, useRef, useState } from 'react';
 import { type NativeScrollEvent, type NativeSyntheticEvent, Platform } from 'react-native';
 import type WebView from 'react-native-webview';
@@ -40,6 +41,12 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
   const [atTop, setAtTop] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const pendingVisit = useRef<PendingVisit | null>(initialUrl && recordInitialVisit ? {} : null);
+  const {
+    documentStartScript,
+    handleMessage: handleProviderMessage,
+    handleNavigation: handleProviderNavigation,
+    closeDocument,
+  } = useDappProvider(page !== null, webViewRef);
 
   const saveLoadedVisit = useCallback(() => {
     const visit = pendingVisit.current;
@@ -56,6 +63,7 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     (url: string) => {
       pendingVisit.current = {};
       if (page?.currentUrl === url) {
+        closeDocument();
         setPage((current) => (current ? { ...current, loading: true, progress: 0 } : current));
         webViewRef.current?.reload();
         return;
@@ -63,7 +71,7 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
       onIconChange(undefined);
       setPage((current) => (current ? { ...current, navigationSource: { uri: url }, currentUrl: url, loading: true, progress: 0 } : createPage(url)));
     },
-    [page?.currentUrl, onIconChange],
+    [page?.currentUrl, closeDocument, onIconChange],
   );
 
   const goBack = useCallback(() => {
@@ -71,18 +79,20 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     if (page?.canGoBack) {
       webViewRef.current?.goBack();
     } else {
+      closeDocument();
       setPage(null);
       setAtTop(true);
       setRefreshing(false);
     }
-  }, [page?.canGoBack]);
+  }, [page?.canGoBack, closeDocument]);
 
   const refreshPage = useCallback(() => {
+    closeDocument();
     onAddressErrorChange(false);
     setPage((current) => (current ? { ...current, loading: true, progress: 0 } : current));
     setRefreshing(true);
     webViewRef.current?.reload();
-  }, [onAddressErrorChange]);
+  }, [closeDocument, onAddressErrorChange]);
 
   const handleLoadStart: NonNullable<WebViewProps['onLoadStart']> = useCallback(() => {
     setPage((current) => (current ? { ...current, loading: true, progress: 0 } : current));
@@ -99,10 +109,14 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     [onAddressErrorChange, onIconChange, page?.currentUrl],
   );
 
-  const handleNavigation = useCallback((state: WebViewNavigation) => {
-    if (!isWebUrl(state.url)) return;
-    setPage((current) => (current ? { ...current, currentUrl: state.url, canGoBack: state.canGoBack } : current));
-  }, []);
+  const handleNavigation = useCallback(
+    ({ url, canGoBack }: WebViewNavigation) => {
+      if (!isWebUrl(url)) return;
+      handleProviderNavigation(new URL(url).origin);
+      setPage((current) => (current ? { ...current, currentUrl: url, canGoBack } : current));
+    },
+    [handleProviderNavigation],
+  );
 
   const handleLoad: NonNullable<WebViewProps['onLoad']> = useCallback(
     ({ nativeEvent }) => {
@@ -120,22 +134,36 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
 
   const handleMessage: NonNullable<WebViewProps['onMessage']> = useCallback(
     ({ nativeEvent }) => {
-      const response = readPageIconMessage(nativeEvent.data);
-      if (!response) return;
+      if (typeof nativeEvent.data !== 'string') return;
+      let message: unknown;
+      try {
+        message = JSON.parse(nativeEvent.data);
+      } catch {
+        return;
+      }
+      const response = readPageIconMessage(message);
+      if (!response) {
+        void handleProviderMessage(message, nativeEvent);
+        return;
+      }
       onIconChange(response.iconUrl ?? undefined);
       const visit = pendingVisit.current;
       if (!visit) return;
       visit.pageInfo = response;
       saveLoadedVisit();
     },
-    [saveLoadedVisit, onIconChange],
+    [handleProviderMessage, saveLoadedVisit, onIconChange],
   );
 
-  const handleError: NonNullable<WebViewProps['onError']> = useCallback(({ nativeEvent }) => {
-    pendingVisit.current = null;
-    setPage((current) => (current ? { ...current, canGoBack: nativeEvent.canGoBack } : current));
-    setAtTop(true);
-  }, []);
+  const handleError: NonNullable<WebViewProps['onError']> = useCallback(
+    ({ nativeEvent }) => {
+      closeDocument();
+      pendingVisit.current = null;
+      setPage((current) => (current ? { ...current, canGoBack: nativeEvent.canGoBack } : current));
+      setAtTop(true);
+    },
+    [closeDocument],
+  );
 
   const handleHttpError: NonNullable<WebViewProps['onHttpError']> = useCallback(() => {
     pendingVisit.current = null;
@@ -169,6 +197,7 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     openPage,
     goBack,
     refreshPage,
+    documentStartScript,
     injectedJavaScript: pageIconScript,
     webViewHandlers: {
       onShouldStartLoadWithRequest: shouldStartLoad,
@@ -180,6 +209,8 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
       onHttpError: handleHttpError,
       onLoadEnd: handleLoadEnd,
       onLoadProgress: handleProgress,
+      onContentProcessDidTerminate: closeDocument,
+      onRenderProcessGone: closeDocument,
     },
     handleScroll,
   };

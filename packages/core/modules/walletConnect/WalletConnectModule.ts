@@ -10,7 +10,9 @@ import { WalletKit, type WalletKitTypes } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
 import type { CoreEventMap, EventBus } from '../eventBus';
 import type { ExternalRequestsService } from '../externalRequests';
+import { ExternalRpcService } from '../externalRpc/ExternalRpcService';
 import { AUTH_MODULE_ID, EVENT_BUS_MODULE_ID, EXTERNAL_REQUESTS_MODULE_ID, SERVICES_MODULE_ID, WALLET_CONNECT_MODULE_ID } from '../ids';
+import { WalletConnectQueries } from './WalletConnectQueries';
 import { WalletConnectService } from './WalletConnectService';
 
 const readWalletConnectConfig = (context: RuntimeContext): Required<Pick<WalletConnectRuntimeConfig, 'projectId' | 'metadata'>> => {
@@ -70,6 +72,7 @@ export const WalletConnectModule: RuntimeModule = {
         signingService,
         transactionService,
         signatureRecordService,
+        rpcQueries: new WalletConnectQueries(networkService, container.get(ExternalRpcService), context.logger),
       }),
     );
   },

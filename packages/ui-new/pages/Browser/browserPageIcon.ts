@@ -18,13 +18,8 @@ export const pageIconScript = `(() => {
     window.ReactNativeWebView.postMessage(JSON.stringify(message));
   })(); true;`;
 
-export function readPageIconMessage(data: string): PageIconMessage | null {
-  try {
-    const message: unknown = JSON.parse(data);
-    if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'browser-page-icon') return null;
-    const iconUrl = 'iconUrl' in message && typeof message.iconUrl === 'string' && isWebUrl(message.iconUrl) ? message.iconUrl : null;
-    return { iconUrl };
-  } catch {
-    return null;
-  }
+export function readPageIconMessage(message: unknown): PageIconMessage | null {
+  if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'browser-page-icon') return null;
+  const iconUrl = 'iconUrl' in message && typeof message.iconUrl === 'string' && isWebUrl(message.iconUrl) ? message.iconUrl : null;
+  return { iconUrl };
 }

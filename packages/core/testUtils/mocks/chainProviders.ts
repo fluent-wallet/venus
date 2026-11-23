@@ -103,6 +103,7 @@ const createThrowingRpc = (): IChainRpc => {
 export class StubChainProvider implements IChainProvider {
   readonly chainId: string;
   readonly networkType: NetworkType;
+  readonly networkId: string;
   readonly rpc: IChainRpc;
 
   private nativeBalances = new Map<string, Hex>();
@@ -112,10 +113,12 @@ export class StubChainProvider implements IChainProvider {
   constructor(opts: {
     chainId: string;
     networkType: NetworkType;
+    networkId?: string;
     rpc?: IChainRpc;
   }) {
     this.chainId = opts.chainId;
     this.networkType = opts.networkType;
+    this.networkId = opts.networkId ?? 'test-network';
     this.rpc = opts.rpc ?? createThrowingRpc();
   }
 

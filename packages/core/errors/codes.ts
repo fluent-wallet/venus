@@ -16,11 +16,14 @@ export const EXTREQ_REQUEST_CANCELED = 'EXTREQ_REQUEST_CANCELED' as const;
 
 export const CHAIN_RPC_HTTP_ERROR = 'CHAIN_RPC_HTTP_ERROR' as const;
 export const CHAIN_RPC_TIMEOUT = 'CHAIN_RPC_TIMEOUT' as const;
-export const CHAIN_RPC_ABORTED = 'CHAIN_RPC_ABORTED' as const;
 export const CHAIN_RPC_INVALID_RESPONSE = 'CHAIN_RPC_INVALID_RESPONSE' as const;
 export const CHAIN_RPC_ERROR_RESPONSE = 'CHAIN_RPC_ERROR_RESPONSE' as const;
 
 export const CHAIN_PROVIDER_NOT_FOUND = 'CHAIN_PROVIDER_NOT_FOUND' as const;
+
+export const EXTERNAL_RPC_METHOD_NOT_FOUND = 'EXTERNAL_RPC_METHOD_NOT_FOUND' as const;
+export const EXTERNAL_RPC_INVALID_PARAMS = 'EXTERNAL_RPC_INVALID_PARAMS' as const;
+export const EXTERNAL_RPC_QUERY_FAILED = 'EXTERNAL_RPC_QUERY_FAILED' as const;
 
 export const TX_INVALID_PARAMS = 'TX_INVALID_PARAMS' as const;
 export const TX_SIGN_UNSUPPORTED_NETWORK = 'TX_SIGN_UNSUPPORTED_NETWORK' as const;
@@ -60,12 +63,7 @@ export type EventErrorCode = typeof EVENT_PAYLOAD_NOT_SERIALIZABLE;
 
 export type ChainErrorCode = typeof CHAIN_PROVIDER_NOT_FOUND;
 
-export type ChainRpcErrorCode =
-  | typeof CHAIN_RPC_HTTP_ERROR
-  | typeof CHAIN_RPC_TIMEOUT
-  | typeof CHAIN_RPC_ABORTED
-  | typeof CHAIN_RPC_INVALID_RESPONSE
-  | typeof CHAIN_RPC_ERROR_RESPONSE;
+export type ChainRpcErrorCode = typeof CHAIN_RPC_HTTP_ERROR | typeof CHAIN_RPC_TIMEOUT | typeof CHAIN_RPC_INVALID_RESPONSE | typeof CHAIN_RPC_ERROR_RESPONSE;
 
 export type TransactionErrorCode =
   | typeof TX_INVALID_PARAMS

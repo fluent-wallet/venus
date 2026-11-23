@@ -4,12 +4,9 @@ import type { RequestBridge, RequestBridgeRequest } from './types';
 export function createRequestBridge(send: (request: RequestBridgeRequest) => void): RequestBridge {
   const pending = new Map<number, { resolve: (result: unknown) => void; reject: (reason: unknown) => void }>();
   let nextId = 1;
-  let closed = false;
-  let closeReason: unknown;
 
   return {
     request(args) {
-      if (closed) return Promise.reject(closeReason);
       return new Promise((resolve, reject) => {
         const id = nextId++;
         // Register first because send may deliver a response synchronously.
@@ -34,10 +31,8 @@ export function createRequestBridge(send: (request: RequestBridgeRequest) => voi
         request.resolve(response.result);
       }
     },
-    close(reason: unknown = new RpcError(4900, 'The provider connection is closed.')) {
-      if (closed) return;
-      closed = true;
-      closeReason = reason;
+    cancelPending() {
+      const reason = new RpcError(4900, 'The provider connection is closed.');
       for (const request of pending.values()) request.reject(reason);
       pending.clear();
     },

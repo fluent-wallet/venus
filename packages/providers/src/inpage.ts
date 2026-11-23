@@ -3,7 +3,7 @@ import { createEthereumProvider } from './ethereum';
 import { installProviders } from './installProviders';
 import { readProviderMessage } from './messages';
 import { createRequestBridge } from './requestBridge';
-import type { ProviderInitialState, ProviderRequestMessage, RequestBridgeRequest } from './types';
+import type { ProviderDocumentMessage, ProviderInitialState, ProviderRequestMessage, RequestBridgeRequest } from './types';
 
 type WebViewWindow = Window & { ReactNativeWebView?: { postMessage(data: string): void } };
 
@@ -14,9 +14,14 @@ export function installInpage(initialState: ProviderInitialState): void {
   if (!webView || (protocol !== 'http:' && protocol !== 'https:')) return;
 
   installProviders((documentId) => {
+    const postMessage = webView.postMessage.bind(webView);
+    const openDocument = () => {
+      const message: ProviderDocumentMessage = { type: 'bim-wallet:document-opened', origin, documentId };
+      postMessage(JSON.stringify(message));
+    };
     const sendRequest = (provider: keyof ProviderInitialState, request: RequestBridgeRequest) => {
-      const message: ProviderRequestMessage = { type: 'bim-wallet:request', documentId, provider, request };
-      webView.postMessage(JSON.stringify(message));
+      const message: ProviderRequestMessage = { type: 'bim-wallet:request', documentId, origin, provider, request };
+      postMessage(JSON.stringify(message));
     };
 
     const ethereumRequests = createRequestBridge((request) => sendRequest('ethereum', request));
@@ -38,12 +43,15 @@ export function installInpage(initialState: ProviderInitialState): void {
       else handler.updateState(message.state);
     });
 
-    window.addEventListener('pagehide', ({ persisted }) => {
-      if (persisted) return;
-      ethereumRequests.close();
-      confluxRequests.close();
+    window.addEventListener('pagehide', () => {
+      ethereumRequests.cancelPending();
+      confluxRequests.cancelPending();
+    });
+    window.addEventListener('pageshow', ({ persisted }) => {
+      if (persisted) openDocument();
     });
 
+    openDocument();
     return { ethereum: ethereum.provider, conflux: conflux.provider };
   });
 }

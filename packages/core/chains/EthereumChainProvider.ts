@@ -53,11 +53,11 @@ const EVM_NATIVE_TOKEN_PLACEHOLDER = '0x0000000000000000000000000000000000000000
 export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransaction, EvmFeeEstimate> {
   readonly chainId: string;
   readonly networkType = NetworkType.Ethereum;
+  readonly networkId: string;
 
   private readonly numericChainId: number;
 
   private readonly endpointManager: EndpointManager;
-  private readonly networkId: string;
 
   private cachedEndpoint: string | null = null;
   private cachedProvider: EthersProvider | null = null;

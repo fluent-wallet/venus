@@ -6,6 +6,7 @@ import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { seedNetwork } from '@core/testUtils/fixtures';
+import { NetworkType } from '@core/utils/consts';
 import { Container } from 'inversify';
 import { NetworkService } from './NetworkService';
 import type { INetwork } from './types';
@@ -65,6 +66,15 @@ describe('NetworkService', () => {
     expect(secondRecord).toBeDefined();
     expect(firstRecord!.selected).toBe(false);
     expect(secondRecord!.selected).toBe(true);
+  });
+
+  it('uses each protocol mainnet as its default when a testnet is selected', async () => {
+    const { network: ethereum } = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    const { network: conflux } = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
+    await seedNetwork(database, { definitionKey: 'Conflux Testnet', selected: true });
+
+    await expect(service.getDefaultNetwork(NetworkType.Ethereum)).resolves.toMatchObject({ id: ethereum.id });
+    await expect(service.getDefaultNetwork(NetworkType.Conflux)).resolves.toMatchObject({ id: conflux.id });
   });
 
   it('auto selects a fallback network when none is selected', async () => {

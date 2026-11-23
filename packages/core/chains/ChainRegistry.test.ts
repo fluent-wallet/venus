@@ -87,6 +87,7 @@ const stubProvider = (overrides: Partial<IChainProvider> & { chainId?: string; n
   return {
     chainId,
     networkType,
+    networkId: overrides.networkId ?? 'test-network',
     deriveAddress: overrides.deriveAddress ?? (() => '0x'),
     validateAddress: overrides.validateAddress ?? (() => true),
     prepareUnsignedTransaction: overrides.prepareUnsignedTransaction ?? (async (tx) => tx),
@@ -135,14 +136,6 @@ describe('ChainRegistry', () => {
     expect(() => registry.register(stubProvider({ chainId: '0x1', networkType: NetworkType.Conflux }))).toThrow('Chain already registered: Conflux (0x1)');
   });
 
-  it('warns about ambiguous lookup when networkType omitted', () => {
-    const registry = new ChainRegistry();
-    registry.register(stubProvider({ chainId: '0x1', networkType: NetworkType.Conflux }));
-    registry.register(stubProvider({ chainId: '0x1', networkType: NetworkType.Ethereum }));
-
-    expect(() => registry.get('0x1')).toThrow('Multiple providers found for chainId 0x1');
-  });
-
   it('returns undefined when provider missing', () => {
     const registry = new ChainRegistry();
     expect(registry.get('0x2', NetworkType.Conflux)).toBeUndefined();
@@ -161,7 +154,6 @@ describe('ChainRegistry', () => {
     const registry = new ChainRegistry();
     registry.register(stubProvider({ chainId: '0x1', networkType: NetworkType.Ethereum }));
 
-    expect(registry.has('0x1')).toBe(true);
     expect(registry.has('0x1', NetworkType.Ethereum)).toBe(true);
     expect(registry.has('0x1', NetworkType.Conflux)).toBe(false);
   });

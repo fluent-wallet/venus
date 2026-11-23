@@ -51,10 +51,10 @@ type ConfluxRpcClient = {
 export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTransaction, ConfluxFeeEstimate> {
   readonly chainId: string;
   readonly networkType = NetworkType.Conflux;
+  readonly networkId: string;
   readonly netId: number;
 
   private readonly endpointManager: EndpointManager;
-  private readonly networkId: string;
 
   private cachedEndpoint: string | null = null;
   private cachedCfx: Conflux | null = null;

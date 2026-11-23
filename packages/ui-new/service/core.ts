@@ -1,6 +1,7 @@
 import { CORE_IDENTIFIERS } from '@core/di';
 import { AssetsSyncService } from '@core/modules/assetsSync';
 import type { AuthService } from '@core/modules/auth';
+import { DappProviderService } from '@core/modules/dappProvider/DappProviderService';
 import type { CoreEventMap } from '@core/modules/eventBus';
 import type { ExternalRequestsService } from '@core/modules/externalRequests';
 import { WalletConnectService } from '@core/modules/walletConnect';
@@ -134,6 +135,10 @@ export function getExternalRequestsService(): ExternalRequestsService {
 
 export function getWalletConnectService(): WalletConnectService {
   return getContainer().get(WalletConnectService);
+}
+
+export function getDappProviderService(): DappProviderService {
+  return getContainer().get(DappProviderService);
 }
 
 export function getRuntimeConfig(): RuntimeConfig {

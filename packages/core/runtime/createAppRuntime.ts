@@ -4,6 +4,7 @@ import defaultDatabase from '@core/database';
 import { AssetsSyncModule } from '@core/modules/assetsSync';
 import { AuthModule } from '@core/modules/auth';
 import { CryptoToolServer, createCryptoToolModule } from '@core/modules/crypto';
+import { DappProviderModule } from '@core/modules/dappProvider/DappProviderModule';
 import { createDbModule, DbBootstrapModule } from '@core/modules/db';
 import { EventBusModule } from '@core/modules/eventBus';
 import { ExternalRequestsModule } from '@core/modules/externalRequests';
@@ -35,6 +36,7 @@ export function createAppRuntime(options: CreateAppRuntimeOptions): ModuleManage
     WalletConnectModule,
 
     ServicesModule,
+    DappProviderModule,
 
     // Receive-assets sync keeps the local ERC20 list in sync for supported EVM networks.
     ReceiveAssetsSyncModule,

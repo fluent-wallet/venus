@@ -3,10 +3,15 @@ import 'reflect-metadata';
 import { SignType } from '@core/database/models/Signature/type';
 import { type CoreEventMap, type EventBus, InMemoryEventBus } from '@core/modules/eventBus';
 import { ExternalRequestsService } from '@core/modules/externalRequests';
+import { ExternalRpcService } from '@core/modules/externalRpc/ExternalRpcService';
+import { NodeRpcError } from '@core/rpc/NodeRpcError';
 import type { Logger, RuntimeScheduler } from '@core/runtime/types';
+import type { INetwork } from '@core/services/network';
 import { createSilentLogger } from '@core/testUtils/mocks';
-import { NetworkType } from '@core/types/chain';
+import type { IChainRegistry } from '@core/types';
+import { ChainType, NetworkType } from '@core/utils/consts';
 import type { WalletKitTypes } from '@reown/walletkit';
+import { WalletConnectQueries } from './WalletConnectQueries';
 import { WalletConnectService } from './WalletConnectService';
 
 type MockWalletKitClient = {
@@ -134,6 +139,27 @@ const makeProposal = (params: { id: number; chains: string[]; url?: string }) =>
     verifyContext: { verified: { origin: params.url ?? 'https://dapp.example' } },
   } as any;
 };
+
+const createNetwork = (overrides: Partial<INetwork>): INetwork => ({
+  id: 'network',
+  name: 'Network',
+  endpoint: 'https://rpc.example/',
+  endpointsList: [],
+  netId: 1,
+  chainId: '0x1',
+  gasBuffer: 1,
+  networkType: NetworkType.Ethereum,
+  chainType: ChainType.Mainnet,
+  icon: null,
+  scanUrl: null,
+  selected: true,
+  builtin: true,
+  ...overrides,
+});
+
+const ethereumNetwork = createNetwork({ id: 'ethereum', chainId: '0x1', netId: 1 });
+const confluxNetwork = createNetwork({ id: 'conflux', chainId: '0x1', netId: 1, networkType: NetworkType.Conflux });
+
 describe('WalletConnectService', () => {
   let eventBus: EventBus<CoreEventMap>;
   let logger: Logger;
@@ -238,7 +264,122 @@ describe('WalletConnectService', () => {
     await service.stop();
   });
 
-  it('turns session_proposal into ExternalRequests and approves via WC SDK', async () => {
+  it('answers queries on their approved session chain and drops replies after session deletion', async () => {
+    const approved = session('t1', 'https://dapp.example');
+    approved.namespaces.eip155.chains.push('eip155:1030');
+    approved.namespaces.eip155.accounts.push('eip155:1030:0x0000000000000000000000000000000000000001');
+    approved.namespaces.eip155.methods.push('eth_blockNumber');
+    let activeSessions: Record<string, ReturnType<typeof session>> = { t1: approved };
+    const { client, respondSessionRequest } = createMockClient({ getActiveSessions: () => activeSessions });
+    const getNetworkByChain = jest.fn(
+      async (networkType: NetworkType, chainId: string): Promise<INetwork> =>
+        createNetwork({
+          id: `network-${BigInt(chainId).toString(10)}`,
+          chainId,
+          netId: Number(BigInt(chainId)),
+          networkType,
+        }),
+    );
+    const mainnetRequest = jest.fn(async (): Promise<unknown> => '0xa123');
+    const espaceRequest = jest.fn(async () => '0xc789');
+    const get = jest.fn((chainId: string) => ({
+      networkId: `network-${BigInt(chainId).toString(10)}`,
+      rpc: { request: chainId === ethereumNetwork.chainId ? mainnetRequest : espaceRequest },
+    }));
+    const externalRpc = new ExternalRpcService({ get: get as unknown as IChainRegistry['get'] });
+    const getCurrentNetwork = jest.fn();
+    const externalRequest = jest.fn();
+    const service = new WalletConnectService({
+      eventBus,
+      logger,
+      clientFactory: async () => client as any,
+      closeTransportOnStop: false,
+      signingService,
+      networkService: { getCurrentNetwork } as any,
+      externalRequests: { request: externalRequest } as any,
+      rpcQueries: new WalletConnectQueries({ getNetworkByChain }, externalRpc, logger),
+    });
+    const send = (id: number, chainId: string, method = 'eth_blockNumber', params: unknown = []) =>
+      client.__emit('session_request', { topic: 't1', id, params: { chainId, request: { method, params } } });
+
+    await service.start();
+    try {
+      send(1, 'eip155:1');
+      send(1, 'eip155:1');
+      send(2, 'eip155:1030');
+      send(3, 'eip155:71');
+      send(4, 'eip155:1', 'eth_getBalance');
+      send(5, 'eip155:1', 'eth_blockNumber', 12);
+      await flushPromises();
+      expect(respondSessionRequest).toHaveBeenCalledTimes(5);
+      for (const response of [
+        { id: 1, result: '0xa123' },
+        { id: 2, result: '0xc789' },
+        { id: 3, error: expect.objectContaining({ code: 4902 }) },
+        { id: 4, error: expect.objectContaining({ code: 4200 }) },
+        { id: 5, error: expect.objectContaining({ code: -32602 }) },
+      ]) {
+        expect(respondSessionRequest).toHaveBeenCalledWith({ topic: 't1', response: { jsonrpc: '2.0', ...response } });
+      }
+      expect(mainnetRequest).toHaveBeenCalledTimes(1);
+      expect(espaceRequest).toHaveBeenCalledTimes(1);
+      expect(getCurrentNetwork).not.toHaveBeenCalled();
+      expect(externalRequest).not.toHaveBeenCalled();
+
+      const rpcError = { code: -32602, message: 'Unexpected parameter', data: { index: 0 } };
+      mainnetRequest.mockRejectedValueOnce(new NodeRpcError(rpcError));
+      send(6, 'eip155:1', 'eth_blockNumber', [12]);
+      await flushPromises();
+      expect(respondSessionRequest).toHaveBeenLastCalledWith({ topic: 't1', response: { id: 6, jsonrpc: '2.0', error: rpcError } });
+
+      const deferMainnetRequest = () => {
+        let complete!: (result: string) => void;
+        mainnetRequest.mockReturnValueOnce(
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+        );
+        return complete;
+      };
+      const completeRevoked = deferMainnetRequest();
+      send(7, 'eip155:1');
+      await flushPromises();
+      approved.namespaces.eip155.methods.pop();
+      completeRevoked('0xdead');
+      await flushPromises();
+      expect(respondSessionRequest).toHaveBeenLastCalledWith({
+        topic: 't1',
+        response: { id: 7, jsonrpc: '2.0', error: expect.objectContaining({ code: 4200 }) },
+      });
+
+      approved.namespaces.eip155.methods.push('eth_blockNumber');
+      const complete = deferMainnetRequest();
+      send(8, 'eip155:1');
+      await flushPromises();
+      activeSessions = {};
+      client.__emit('session_delete', { id: 9, topic: 't1' });
+      activeSessions = { t1: approved };
+      complete('0xbeef');
+      await flushPromises();
+      expect(respondSessionRequest).toHaveBeenCalledTimes(7);
+      expect(getNetworkByChain).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it.each([
+    {
+      requiredMethods: ['personal_sign', 'eth_chainId'],
+      optionalMethods: ['eth_blockNumber'],
+      approvedMethods: ['personal_sign', 'eth_chainId'],
+    },
+    {
+      requiredMethods: [],
+      optionalMethods: ['personal_sign', 'eth_blockNumber', 'eth_subscribe'],
+      approvedMethods: ['personal_sign', 'eth_blockNumber'],
+    },
+  ])('approves supported proposal methods $approvedMethods', async ({ requiredMethods, optionalMethods, approvedMethods }) => {
     const logger: Logger = {
       debug: jest.fn(),
       info: jest.fn(),
@@ -259,8 +400,9 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum }),
+      getAllNetworks: async () => [ethereumNetwork],
+      getCurrentNetwork: async () => ethereumNetwork,
+      getNetworkByChain: async () => ethereumNetwork,
     } as any;
 
     const accountService = {
@@ -279,11 +421,16 @@ describe('WalletConnectService', () => {
       networkService,
       accountService,
       signingService,
+      rpcQueries: new WalletConnectQueries(networkService, new ExternalRpcService({ get: () => undefined }), logger),
     } as any);
 
     await service.start();
 
-    client.__emit('session_proposal', makeProposal({ id: 123, chains: ['eip155:1'] }));
+    const chains = ['eip155:1'];
+    const proposal = makeProposal({ id: 123, chains });
+    proposal.params.requiredNamespaces = requiredMethods.length ? { eip155: { chains, methods: requiredMethods, events: [] } } : {};
+    proposal.params.optionalNamespaces = { eip155: { chains, methods: optionalMethods, events: [] } };
+    client.__emit('session_proposal', proposal);
     await flushPromises();
 
     expect(requested).toHaveLength(1);
@@ -292,8 +439,11 @@ describe('WalletConnectService', () => {
     externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
-    expect(approveSession).toHaveBeenCalledTimes(1);
-    expect(rejectSession).toHaveBeenCalledTimes(0);
+    expect(approveSession).toHaveBeenCalledWith({
+      id: 123,
+      namespaces: { eip155: expect.objectContaining({ methods: approvedMethods }) },
+    });
+    expect(rejectSession).not.toHaveBeenCalled();
 
     await service.stop();
   });
@@ -331,7 +481,7 @@ describe('WalletConnectService', () => {
       closeTransportOnStop: false,
       externalRequests,
       signingService,
-      networkService: { getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum, netId: 1 }) } as any,
+      networkService: { getCurrentNetwork: async () => ethereumNetwork } as any,
       accountService: { getCurrentAccount: async () => ({ id: 'a1', currentAddressId: 'addr1', address: '0x00' }) } as any,
     });
 
@@ -367,8 +517,8 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const networkService = {
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum }),
+      getAllNetworks: async () => [ethereumNetwork],
+      getCurrentNetwork: async () => ethereumNetwork,
     } as any;
 
     const accountService = {
@@ -421,8 +571,8 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum }),
+      getAllNetworks: async () => [ethereumNetwork],
+      getCurrentNetwork: async () => ethereumNetwork,
     } as any;
 
     const accountService = {
@@ -476,8 +626,8 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Conflux }),
+      getAllNetworks: async () => [ethereumNetwork],
+      getCurrentNetwork: async () => confluxNetwork,
     } as any;
 
     const accountService = {
@@ -533,8 +683,8 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum, netId: 1 }),
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
+      getCurrentNetwork: async () => ethereumNetwork,
+      getAllNetworks: async () => [ethereumNetwork],
     } as unknown as any;
 
     const accountService = {
@@ -703,8 +853,8 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum, netId: 1 }),
-      getAllNetworks: async () => [{ networkType: NetworkType.Ethereum, netId: 1 }],
+      getCurrentNetwork: async () => ethereumNetwork,
+      getAllNetworks: async () => [ethereumNetwork],
     } as unknown as any;
 
     const accountService = {
@@ -767,7 +917,7 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum, netId: 1 }),
+      getCurrentNetwork: async () => ethereumNetwork,
     } as unknown as any;
 
     const accountService = {
@@ -860,7 +1010,7 @@ describe('WalletConnectService', () => {
     });
 
     const networkService = {
-      getCurrentNetwork: async () => ({ networkType: NetworkType.Ethereum, netId: 1 }),
+      getCurrentNetwork: async () => ethereumNetwork,
     } as unknown as any;
 
     const accountService = {

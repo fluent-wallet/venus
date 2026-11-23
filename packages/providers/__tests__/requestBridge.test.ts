@@ -47,18 +47,14 @@ it('accepts synchronous responses and preserves RPC errors and send exceptions',
   await expect(bridge.request({ method: 'transport_failure' })).rejects.toBe(cause);
 });
 
-it('rejects outstanding and future requests when closed and ignores late responses', async () => {
+it('rejects pending requests on cancellation and can handle new requests', async () => {
   const send = vi.fn<(request: RequestBridgeRequest) => void>();
   const bridge = createRequestBridge(send);
   const requests = [bridge.request({ method: 'first' }), bridge.request({ method: 'second' })];
-  const reason = new RpcError(4900, 'Connection closed');
-  bridge.close(reason);
-  const results = await Promise.allSettled(requests);
-  expect(results).toEqual([
-    { status: 'rejected', reason },
-    { status: 'rejected', reason },
-  ]);
+  bridge.cancelPending();
+  await Promise.all(requests.map((request) => expect(request).rejects.toMatchObject({ code: 4900 })));
+  const nextRequest = bridge.request({ method: 'third' });
   bridge.handleResponse({ id: send.mock.calls[0][0].id, jsonrpc: '2.0', result: 'late response' });
-  await expect(bridge.request({ method: 'third' })).rejects.toBe(reason);
-  expect(send).toHaveBeenCalledTimes(2);
+  bridge.handleResponse({ id: send.mock.calls[2][0].id, jsonrpc: '2.0', result: '0x1' });
+  await expect(nextRequest).resolves.toBe('0x1');
 });

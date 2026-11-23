@@ -17,9 +17,8 @@ export function createProviderMessageScript(message: ProviderMessage, targetOrig
   return `(() => {
 const origin = ${JSON.stringify(targetOrigin)};
 if (window.location.origin !== origin) return;
-const message = JSON.parse(${JSON.stringify(messageJson)});
 const installation = window[Symbol.for(${JSON.stringify(installationKeyName)})];
-if (installation?.documentId !== message.documentId) return;
-window.postMessage(message, origin);
+if (installation?.documentId !== ${JSON.stringify(message.documentId)}) return;
+window.postMessage(JSON.parse(${JSON.stringify(messageJson)}), origin);
 })(); true;`;
 }
