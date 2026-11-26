@@ -1,3 +1,5 @@
+import { buildDerivationPath } from '@core/hardware/bsim/utils/accountUtils';
+import { parseUncompressedPublicKey } from '@core/hardware/bsim/utils/hexUtils';
 import { canonicalizeSecp256k1SignatureS } from '@core/utils/secp256k1';
 import type { Plugin } from '@core/WalletCore/Plugins';
 import type { ITxEvm } from '@core/WalletCore/Plugins/Transaction/types';
@@ -35,7 +37,7 @@ import {
   TransportErrorCode,
 } from 'react-native-bsim';
 import { catchError, defer, firstValueFrom, from, retry, Subject, takeUntil, throwError, timeout, timer } from 'rxjs';
-import { BSIM_ERRORS, BSIM_SUPPORT_ACCOUNT_LIMIT, BSIMErrorEndTimeout, isCardNotCertification } from './BSIMSDK';
+import { BSIM_ERRORS, BSIM_SUPPORT_ACCOUNT_LIMIT, BSIMErrorEndTimeout } from './BSIMSDK';
 
 const ETHEREUM_COIN_TYPE = COIN_TYPE_CONFIG.ETHEREUM.index;
 
@@ -413,7 +415,13 @@ export class BSIMPluginClass implements Plugin {
     return list
       .filter((item) => item.index > 0)
       .filter(isEthereumPublicKey)
-      .map((item) => ({ hexAddress: item.address, index: item.index, coinType: item.coinType }))
+      .map((item) => ({
+        hexAddress: item.address,
+        index: item.index,
+        coinType: item.coinType,
+        publicKey: parseUncompressedPublicKey(item.key),
+        derivationPath: buildDerivationPath(item.index),
+      }))
       .sort((itemA, itemB) => itemA.index - itemB.index)
       .map((item, index) => ({ ...item, index }));
   };
@@ -427,7 +435,7 @@ export class BSIMPluginClass implements Plugin {
       const BSIMKey = list.at(-1);
       if (!BSIMKey) throw new Error('create new BSIM account failed');
 
-      return { hexAddress: BSIMKey.hexAddress, index: BSIMKey.index };
+      return { hexAddress: BSIMKey.hexAddress, index: BSIMKey.index, publicKey: BSIMKey.publicKey, derivationPath: BSIMKey.derivationPath };
     } catch (error: any) {
       if (error instanceof BSIMError) {
         const errorMsg = BSIM_ERRORS[error.code.toUpperCase()] || error.message;
@@ -449,23 +457,8 @@ export class BSIMPluginClass implements Plugin {
   };
 
   public connectBSIM = async () => {
-    try {
-      const list = await this.getBSIMList();
-      if (list?.length > 0) {
-        return list.slice(0, 1);
-      } else {
-        const created = await this.createNewBSIMAccount();
-        return [created];
-      }
-    } catch (error: unknown) {
-      if (error instanceof BSIMError && isCardNotCertification(error)) {
-        // in recovery mode need to create new account
-        const created = await this.createNewBSIMAccount();
-        return [created];
-      }
-
-      throw error;
-    }
+    const list = await this.getBSIMList();
+    return list.slice(0, 1);
   };
 
   private async verifyBpinGracefully(): Promise<void> {

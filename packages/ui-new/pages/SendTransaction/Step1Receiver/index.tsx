@@ -14,7 +14,7 @@ import RecipientScannerSheet from '@pages/ExternalInputHandler/RecipientScannerS
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useTheme } from '@react-navigation/native';
 import { type SendTransactionStep1StackName, SendTransactionStep2StackName, type StackScreenProps } from '@router/configs';
-import { useAccounts, useCurrentAddress } from '@service/account';
+import { useAccountsWithAddresses, useCurrentAddress } from '@service/account';
 import { isContractAddress, isValidAddress } from '@service/address';
 import { useCurrentNetwork } from '@service/network';
 import { useRecentlyAddressesOfAddress } from '@service/transaction';
@@ -40,7 +40,7 @@ const SendTransactionStep1Receiver: React.FC<StackScreenProps<typeof SendTransac
   const { data: currentAddress } = useCurrentAddress();
   const currentAddressId = currentAddress?.id ?? '';
 
-  const { data: accounts = [] } = useAccounts();
+  const { data: accounts = [] } = useAccountsWithAddresses();
   const { data: recentlyAddresses = [] } = useRecentlyAddressesOfAddress(currentAddressId, 20);
 
   const [receiver, setReceiver] = useState('');

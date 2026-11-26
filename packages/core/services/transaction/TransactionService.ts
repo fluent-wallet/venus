@@ -5,6 +5,7 @@ import type { Address } from '@core/database/models/Address';
 import type { App } from '@core/database/models/App';
 import type { Asset } from '@core/database/models/Asset';
 import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import { SignType } from '@core/database/models/Signature/type';
 import type { Tx } from '@core/database/models/Tx';
 import {
@@ -44,6 +45,7 @@ import {
   type AssetTypeValue,
   type ChainType,
   type EvmChainProviderLike,
+  type EvmRpcTransactionRequest,
   type EvmUnsignedTransaction,
   type FeeEstimate,
   type HardwareOperationError,
@@ -66,7 +68,6 @@ import { Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import * as OxHex from 'ox/Hex';
 import * as OxValue from 'ox/Value';
-import type { EvmRpcTransactionRequest } from './dappTypes';
 import { resolveTransactionMethod } from './methodResolver';
 import type {
   GasPricingEstimate,
@@ -158,7 +159,7 @@ export class TransactionService {
     const network = await this.getNetwork(address);
     const chainProvider = this.getChainProvider(network);
 
-    const from = tx.from ?? (await address.getValue());
+    const from = tx.from ?? address.address;
     const to = tx.to;
     const data = tx.data ?? '0x';
     const value = tx.value ?? '0x0';
@@ -237,8 +238,7 @@ export class TransactionService {
     }
 
     const address = await this.findAddress(params.addressId);
-    const network = await address.network.fetch();
-    const networkConfig = Object.values(Networks).find((item) => item.netId === network.netId);
+    const networkConfig = Object.values(Networks).find((item) => item.caip2ChainId === address.caip2ChainId);
     const scanOpenApi = networkConfig && 'scanOpenAPI' in networkConfig ? networkConfig.scanOpenAPI : undefined;
     if (!scanOpenApi) {
       return parsed;
@@ -328,7 +328,7 @@ export class TransactionService {
     const network = await this.getNetwork(address);
     const chainProvider = this.getChainProvider(network);
 
-    const from = await address.getValue();
+    const from = address.address;
 
     // build tx params
     const txParams = this.buildTransactionParams(input, from, network);
@@ -474,7 +474,7 @@ export class TransactionService {
       });
     }
 
-    const currentAddressValue = (await address.getValue()).toLowerCase();
+    const currentAddressValue = address.address.toLowerCase();
     if (input.request.from.toLowerCase() !== currentAddressValue) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -511,7 +511,7 @@ export class TransactionService {
       });
     }
 
-    const currentAddressValue = (await address.getValue()).toLowerCase();
+    const currentAddressValue = address.address.toLowerCase();
     if (input.request.from.toLowerCase() !== currentAddressValue) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -565,10 +565,6 @@ export class TransactionService {
         signedTx = await chainProvider.signTransaction(unsignedTx, signer, { signal: input.signal });
       }
     } catch (error) {
-      if (signer.type === 'hardware' && error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') {
-        throw error;
-      }
-
       if (signer.type === 'hardware') {
         if (input.signal?.aborted) {
           this.eventBus?.emit('hardware-sign/aborted', {
@@ -586,6 +582,8 @@ export class TransactionService {
             error: this.toHardwareOperationError(error),
           });
         }
+
+        if (error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') throw error;
       }
 
       if (error instanceof CoreError) throw error;
@@ -673,8 +671,7 @@ export class TransactionService {
     if (!tx) return null;
 
     const [address, payload, extra] = await Promise.all([tx.address.fetch(), tx.txPayload.fetch(), tx.txExtra.fetch()]);
-    const [network, account] = await Promise.all([address.network.fetch(), address.account.fetch()]);
-    if (!network) return null;
+    const [network, account] = await Promise.all([this.getNetwork(address), address.account.fetch()]);
     const state = this.buildState(tx.status, tx.executedStatus ?? null);
 
     const accountGroup = await account.accountGroup.fetch();
@@ -699,7 +696,7 @@ export class TransactionService {
       sendAction: extra.sendAction ?? null,
       assetType,
       payload: {
-        from: (await this.resolvePayloadFrom(address, payload)) ?? '',
+        from: payload.from ?? address.address,
         to: payload.to ?? '',
         value: payload.value ?? '0x0',
         data: (payload.data ?? '0x') as Hex,
@@ -731,7 +728,7 @@ export class TransactionService {
       });
     }
 
-    const from = payload.from ?? (await address.getValue());
+    const from = payload.from ?? address.address;
 
     const effectiveAction: SpeedUpAction = extra.sendAction === SPEED_UP_ACTION.Cancel ? SPEED_UP_ACTION.Cancel : input.action;
 
@@ -897,15 +894,15 @@ export class TransactionService {
   }
 
   private async getNetwork(address: Address): Promise<Network> {
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
     if (!network) {
-      throw new Error('[TransactionService] Address has no associated network.');
+      throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
     }
     return network;
   }
 
   private getChainProvider<TProvider extends IChainProvider = IChainProvider>(network: Network): TProvider {
-    const provider = this.chainRegistry.get<TProvider>(network.chainId, network.networkType);
+    const provider = this.chainRegistry.getByCaip2ChainId<TProvider>(network.caip2ChainId);
     if (!provider) {
       throw new CoreError({
         code: CHAIN_PROVIDER_NOT_FOUND,
@@ -1034,7 +1031,7 @@ export class TransactionService {
     const payload: any = unsignedTx.payload ?? {};
     const txMethod = resolveTransactionMethod({ payload, assetType });
 
-    const network = await address.network.fetch();
+    const network = await this.getNetwork(address);
     const status = await this.resolveInitialTxStatus({
       address,
       network,
@@ -1140,7 +1137,7 @@ export class TransactionService {
 
     const payload = unsignedTx.payload ?? {};
     const txMethod = resolveTransactionMethod({ payload });
-    const network = await address.network.fetch();
+    const network = await this.getNetwork(address);
     const txApp = await this.resolveTxAppRecord(app);
     const status = await this.resolveInitialTxStatus({
       address,
@@ -1175,13 +1172,11 @@ export class TransactionService {
       record.from = payload.from ?? null;
       record.to = payload.to ?? null;
       record.gasPrice = payload.gasPrice ?? null;
-      record.gasLimit = payload.gasLimit ?? (payload.gas as string | undefined) ?? null;
-      record.storageLimit = payload.storageLimit ?? null;
+      record.gasLimit = payload.gasLimit ?? null;
       record.data = payload.data ?? null;
       record.value = payload.value ?? null;
       record.nonce = typeof payload.nonce === 'number' ? payload.nonce : null;
       record.chainId = payload.chainId ?? null;
-      record.epochHeight = payload.epochHeight != null ? String(payload.epochHeight) : null;
     });
 
     const txExtra = this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
@@ -1275,9 +1270,12 @@ export class TransactionService {
     }
 
     const ownerAddress = await this.findAddress(addressId);
-    const ownerAddressValue = await ownerAddress.getValue();
-    const ownerVariants = this.buildAddressVariants(ownerAddress, ownerAddressValue);
-    const [localAddressLookup, txs] = await Promise.all([this.buildLocalAddressLookup(), this.createTxQuery(addressId, 'all').fetch()]);
+    const ownerAddressValue = ownerAddress.address;
+    const chain = this.chainRegistry.getByCaip2ChainId(ownerAddress.caip2ChainId);
+    if (!chain) throw new Error(`Chain ${ownerAddress.caip2ChainId} is not registered.`);
+
+    const ownerComparisonKey = chain.getAddressComparisonKey(ownerAddressValue);
+    const [localAddressLookup, txs] = await Promise.all([this.buildLocalAddressLookup(chain), this.createTxQuery(addressId, 'all').fetch()]);
     const [payloadMap, assetTypeMap] = await Promise.all([this.buildTxPayloadMap(txs), this.buildTxAssetTypeMap(txs)]);
 
     const peers = new Map<string, RecentlyAddress>();
@@ -1287,7 +1285,15 @@ export class TransactionService {
         continue;
       }
 
-      const peer = this.resolvePeerAddress(tx, payload, assetTypeMap.get(tx.asset.id) ?? null, ownerAddressValue, ownerVariants, localAddressLookup);
+      const peer = this.resolvePeerAddress(
+        tx,
+        payload,
+        assetTypeMap.get(tx.asset.id) ?? null,
+        ownerAddressValue,
+        ownerComparisonKey,
+        localAddressLookup,
+        chain,
+      );
       if (!peer) {
         continue;
       }
@@ -1299,9 +1305,9 @@ export class TransactionService {
         lastUsedAt: peer.lastUsedAt,
       };
 
-      const existing = peers.get(peer.valueNormalized);
+      const existing = peers.get(peer.comparisonKey);
       if (!existing || snapshot.lastUsedAt > existing.lastUsedAt) {
-        peers.set(peer.valueNormalized, snapshot);
+        peers.set(peer.comparisonKey, snapshot);
       }
     }
 
@@ -1345,33 +1351,11 @@ export class TransactionService {
     return txs;
   }
 
-  // build address variants
-  private buildAddressVariants(address: Address, networkValue: string): Set<string> {
-    const variants = new Set<string>();
-    variants.add(networkValue.toLowerCase());
-    variants.add(address.hex.toLowerCase());
-    variants.add(address.base32.toLowerCase());
-    return variants;
-  }
-
-  // build local address lookup
-  private async buildLocalAddressLookup(): Promise<Map<string, string>> {
-    const addresses = await this.database.get<Address>(TableName.Address).query().fetch();
-    const networkIds = Array.from(new Set(addresses.map((item) => item.network.id).filter((id): id is string => typeof id === 'string' && id.length > 0)));
-    const networks = networkIds.length
-      ? await this.database
-          .get<Network>(TableName.Network)
-          .query(Q.where('id', Q.oneOf(networkIds)))
-          .fetch()
-      : [];
-    const networkTypeById = new Map(networks.map((network) => [network.id, network.networkType]));
-
+  private async buildLocalAddressLookup(chain: IChainProvider): Promise<Map<string, string>> {
+    const addresses = await this.database.get<Address>(TableName.Address).query(Q.where('caip2_chain_id', chain.caip2ChainId)).fetch();
     const values = new Map<string, string>();
-    for (const item of addresses) {
-      const preferredValue = networkTypeById.get(item.network.id) === NetworkType.Conflux ? item.base32 : item.hex;
-      if (item.hex) values.set(item.hex.toLowerCase(), preferredValue);
-      if (item.base32) values.set(item.base32.toLowerCase(), preferredValue);
-      values.set(preferredValue.toLowerCase(), preferredValue);
+    for (const address of addresses) {
+      values.set(chain.getAddressComparisonKey(address.address), address.address);
     }
     return values;
   }
@@ -1417,9 +1401,10 @@ export class TransactionService {
     payload: TxPayload,
     assetType: AssetTypeValue | null,
     ownerAddressValue: string,
-    ownerVariants: Set<string>,
+    ownerComparisonKey: string,
     localAddressLookup: Map<string, string>,
-  ): { addressValue: string; valueNormalized: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
+    chain: IChainProvider,
+  ): { addressValue: string; comparisonKey: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
     const display = this.deriveDisplay({
       method: tx.method,
       payload,
@@ -1432,16 +1417,16 @@ export class TransactionService {
 
     const displayFrom = display.from ?? payload.from ?? ownerAddressValue;
     const displayTo = display.to ?? null;
-    const lowerCaseFrom = this.toLowerCaseAddress(displayFrom);
-    const lowerCaseTo = this.toLowerCaseAddress(displayTo);
+    const fromKey = chain.getAddressComparisonKey(displayFrom);
+    const toKey = displayTo ? chain.getAddressComparisonKey(displayTo) : null;
     const lastUsedAt = tx.sendAt?.getTime() ?? tx.createdAt.getTime();
 
-    if (lowerCaseFrom && ownerVariants.has(lowerCaseFrom)) {
-      return this.buildRecentlyPeerSnapshot(displayTo, 'outbound', localAddressLookup, lastUsedAt);
+    if (ownerComparisonKey === fromKey) {
+      return this.buildRecentlyPeerSnapshot(displayTo, 'outbound', localAddressLookup, lastUsedAt, chain);
     }
 
-    if (lowerCaseTo && ownerVariants.has(lowerCaseTo)) {
-      return this.buildRecentlyPeerSnapshot(displayFrom, 'inbound', localAddressLookup, lastUsedAt);
+    if (toKey && ownerComparisonKey === toKey) {
+      return this.buildRecentlyPeerSnapshot(displayFrom, 'inbound', localAddressLookup, lastUsedAt, chain);
     }
 
     return null;
@@ -1452,17 +1437,18 @@ export class TransactionService {
     direction: 'inbound' | 'outbound',
     localAddressLookup: Map<string, string>,
     lastUsedAt: number,
-  ): { addressValue: string; valueNormalized: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
+    chain: IChainProvider,
+  ): { addressValue: string; comparisonKey: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
     if (!peerValue) {
       return null;
     }
 
-    const localAddressValue = localAddressLookup.get(peerValue.toLowerCase());
+    const localAddressValue = localAddressLookup.get(chain.getAddressComparisonKey(peerValue));
     const canonicalValue = localAddressValue ?? peerValue;
 
     return {
       addressValue: canonicalValue,
-      valueNormalized: canonicalValue.toLowerCase(),
+      comparisonKey: chain.getAddressComparisonKey(canonicalValue),
       direction,
       isLocalAccount: !!localAddressValue,
       lastUsedAt,
@@ -1487,10 +1473,6 @@ export class TransactionService {
     const reason = typeof reasonCandidate === 'string' ? reasonCandidate : undefined;
 
     return { code, message, reason, details };
-  }
-
-  private toLowerCaseAddress(value?: string | null): string | null {
-    return value ? value.toLowerCase() : null;
   }
 
   private getPendingCountLimit(): number {
@@ -1824,7 +1806,7 @@ export class TransactionService {
     }
 
     const chainProvider = this.getChainProvider(network);
-    const fromValue = from ?? (await address.getValue());
+    const fromValue = from ?? address.address;
     const waiting = await this.isWaitingLike(chainProvider, fromValue, nonce);
     return waiting ? DbTxStatus.WAITTING : DbTxStatus.PENDING;
   }
@@ -1930,7 +1912,7 @@ export class TransactionService {
     }
 
     const storedPayloads = await Promise.all(rows.map((tx) => tx.txPayload.fetch()));
-    const matchedRows = rows.filter((tx, index) => this.hasEquivalentStoredPayload(storedPayloads[index], pendingPayload));
+    const matchedRows = rows.filter((_, index) => this.hasEquivalentStoredPayload(storedPayloads[index], pendingPayload));
     if (matchedRows.length === 0) {
       return null;
     }
@@ -1971,8 +1953,7 @@ export class TransactionService {
     const originExtra = await originTx.txExtra.fetch();
     const originAsset = await originTx.asset.fetch().catch(() => null);
     const originApp = await originTx.app.fetch().catch(() => null);
-    const network = await address.network.fetch();
-    if (!network) throw new Error('[TransactionService] Address has no associated network.');
+    const network = await this.getNetwork(address);
 
     const payload: any = unsignedTx.payload ?? {};
     const assets = await network.assets.fetch();
@@ -2023,8 +2004,7 @@ export class TransactionService {
     });
 
     const chainProvider = this.getChainProvider(network);
-    const waiting =
-      typeof payload.nonce === 'number' ? await this.isWaitingLike(chainProvider, payload.from ?? (await address.getValue()), payload.nonce) : false;
+    const waiting = typeof payload.nonce === 'number' ? await this.isWaitingLike(chainProvider, payload.from ?? address.address, payload.nonce) : false;
 
     const tx = this.database.get<Tx>(TableName.Tx).prepareCreate((record) => {
       record.raw = txRaw;
@@ -2117,15 +2097,15 @@ export class TransactionService {
 
   private async toInterface(tx: Tx): Promise<ITransaction> {
     const address = await tx.address.fetch();
-    const network = await address.network.fetch();
+    const network = await this.getNetwork(address);
     const txPayload = await tx.txPayload.fetch();
-    const from = await this.resolvePayloadFrom(address, txPayload);
+    const from = txPayload.from ?? address.address;
     const state = this.buildState(tx.status, tx.executedStatus ?? null);
 
     return {
       id: tx.id,
       hash: tx.hash ?? '',
-      from: from ?? '',
+      from,
       to: txPayload.to ?? '',
       value: txPayload.value ?? '0',
       state,
@@ -2303,8 +2283,8 @@ export class TransactionService {
 
   private async toActivityInterface(tx: Tx): Promise<IActivityTransaction> {
     const [address, payload, extra] = await Promise.all([tx.address.fetch(), tx.txPayload.fetch(), tx.txExtra.fetch()]);
-    const network = await address.network.fetch();
-    const from = await this.resolvePayloadFrom(address, payload);
+    const network = await this.getNetwork(address);
+    const from = payload.from ?? address.address;
     const state = this.buildState(tx.status, tx.executedStatus ?? null);
 
     const asset = await this.loadTxAssetOrNull(tx);
@@ -2337,8 +2317,8 @@ export class TransactionService {
 
   private async toDetailInterface(tx: Tx): Promise<ITransactionDetail> {
     const [address, payload, extra] = await Promise.all([tx.address.fetch(), tx.txPayload.fetch(), tx.txExtra.fetch()]);
-    const network = await address.network.fetch();
-    const from = await this.resolvePayloadFrom(address, payload);
+    const network = await this.getNetwork(address);
+    const from = payload.from ?? address.address;
     const state = this.buildState(tx.status, tx.executedStatus ?? null);
 
     const [asset, nativeAsset] = await Promise.all([this.loadTxAssetOrNull(tx), this.loadNativeAssetForAddressOrNull({ address, network })]);
@@ -2373,9 +2353,5 @@ export class TransactionService {
 
       display: this.deriveDisplay({ method: tx.method, payload, assetType: assetSnapshot?.type ?? null }),
     };
-  }
-
-  private async resolvePayloadFrom(address: Address, payload: TxPayload): Promise<string | null> {
-    return payload.from ?? (await address.getValue());
   }
 }

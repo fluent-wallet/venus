@@ -1,3 +1,6 @@
+import 'reflect-metadata';
+
+import { createChainProvider } from '@core/chains/createChainProvider';
 import {
   AssetType,
   type ChainCallParams,
@@ -102,9 +105,12 @@ const createThrowingRpc = (): IChainRpc => {
 
 export class StubChainProvider implements IChainProvider {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType: NetworkType;
   readonly networkId: string;
   readonly rpc: IChainRpc;
+
+  private readonly accountChain: IChainProvider;
 
   private nativeBalances = new Map<string, Hex>();
   private tokenBalances = new Map<string, Hex>();
@@ -114,12 +120,20 @@ export class StubChainProvider implements IChainProvider {
     chainId: string;
     networkType: NetworkType;
     networkId?: string;
+    netId?: number;
     rpc?: IChainRpc;
   }) {
     this.chainId = opts.chainId;
     this.networkType = opts.networkType;
     this.networkId = opts.networkId ?? 'test-network';
     this.rpc = opts.rpc ?? createThrowingRpc();
+    this.accountChain = createChainProvider({
+      id: this.networkId,
+      chainId: opts.chainId,
+      netId: opts.netId ?? Number(BigInt(opts.chainId)),
+      networkType: opts.networkType,
+    });
+    this.caip2ChainId = this.accountChain.caip2ChainId;
   }
 
   setNativeBalance(address: string, balanceHex: Hex) {
@@ -134,8 +148,32 @@ export class StubChainProvider implements IChainProvider {
     this.customCallResponses.set(`${contract.toLowerCase()}:${data.toLowerCase()}`, result);
   }
 
-  deriveAddress(): string {
-    throw new Error('StubChainProvider.deriveAddress not implemented');
+  getAddressFromPublicKey(publicKey: Hex): string {
+    return this.accountChain.getAddressFromPublicKey(publicKey);
+  }
+
+  deriveMnemonicAccount(mnemonic: string, index: number) {
+    return this.accountChain.deriveMnemonicAccount(mnemonic, index);
+  }
+
+  derivePrivateKey(mnemonic: string, derivationPath: string) {
+    return this.accountChain.derivePrivateKey(mnemonic, derivationPath);
+  }
+
+  getAddressFromPrivateKey(privateKey: string) {
+    return this.accountChain.getAddressFromPrivateKey(privateKey);
+  }
+
+  parseAddress(address: string) {
+    return this.accountChain.parseAddress(address);
+  }
+
+  getAddressForChain(source: { caip2ChainId: string; address: string }) {
+    return this.accountChain.getAddressForChain(source);
+  }
+
+  getAddressComparisonKey(address: string) {
+    return this.accountChain.getAddressComparisonKey(address);
   }
 
   validateAddress(): boolean {

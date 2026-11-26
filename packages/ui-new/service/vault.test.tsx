@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type React from 'react';
-import { getAccountRootKey } from './account';
+import { getAccountRootKey, getAddressRootKey } from './account';
 import { getAccountGroupRootKey } from './accountGroupKeys';
 import { getVaultService } from './core';
 import { mockVault } from './mocks/fixtures';
@@ -20,7 +20,10 @@ import {
 } from './vault';
 
 jest.mock('./core', () => ({ getVaultService: jest.fn() }));
-jest.mock('./account', () => ({ getAccountRootKey: jest.fn(() => ['account'] as const) }));
+jest.mock('./account', () => ({
+  getAccountRootKey: jest.fn(() => ['account'] as const),
+  getAddressRootKey: jest.fn(() => ['address'] as const),
+}));
 
 type VaultServiceMock = {
   listVaults: jest.Mock;
@@ -70,10 +73,10 @@ describe('vault service hooks', () => {
   it.each([
     ['useCreateHDVault', useCreateHDVault, () => [{ password: 'p' }]],
     ['useCreatePrivateKeyVault', useCreatePrivateKeyVault, () => [{ privateKey: '0x1', password: 'p' }]],
-    ['useCreateBSIMVault', useCreateBSIMVault, () => [{ accounts: [{ index: 0, hexAddress: '0xabc' }] }]],
-    ['useCreatePublicAddressVault', useCreatePublicAddressVault, () => [{ hexAddress: '0xabc' }]],
+    ['useCreateBSIMVault', useCreateBSIMVault, () => [{ accounts: [{ index: 0, publicKey: '0xabc', derivationPath: "m/44'/60'/0'/0/0" }] }]],
+    ['useCreatePublicAddressVault', useCreatePublicAddressVault, () => [{ caip2ChainId: 'eip155:1', address: '0xabc' }]],
     ['useDeleteVault', useDeleteVault, () => ['vault_1']],
-  ])('%s invalidates vault + account + group caches', async (_label, hookFactory, argsFactory) => {
+  ])('%s invalidates vault + account + group caches', async (label, hookFactory, argsFactory) => {
     const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
     const { result } = renderHook(() => hookFactory(), { wrapper });
 
@@ -85,6 +88,9 @@ describe('vault service hooks', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getVaultRootKey() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountRootKey() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountGroupRootKey() });
+    if (label === 'useDeleteVault') {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAddressRootKey() });
+    }
   });
 
   it('useExportMnemonic forwards service result', async () => {

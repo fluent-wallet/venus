@@ -9,6 +9,7 @@ import { type Network, NetworkType } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { CHAIN_PROVIDER_NOT_FOUND, CoreError, RECEIVE_ASSETS_SYNC_FAILED } from '@core/errors';
 import type { AccountService } from '@core/services/account';
+import type { AddressService } from '@core/services/address';
 import type { NetworkService } from '@core/services/network';
 import type { IChainProvider } from '@core/types';
 import { convertToChecksum } from '@core/utils/account';
@@ -22,6 +23,7 @@ type ReceiveAssetsSyncServiceOptions = {
   db: Database;
   chainRegistry: ChainRegistry;
   accountService: AccountService;
+  addressService: AddressService;
   networkService: NetworkService;
   eventBus: EventBus<CoreEventMap>;
   now: () => number;
@@ -45,6 +47,7 @@ export class ReceiveAssetsSyncService {
   private readonly db: Database;
   private readonly chainRegistry: ChainRegistry;
   private readonly accountService: AccountService;
+  private readonly addressService: AddressService;
   private readonly networkService: NetworkService;
   private readonly eventBus: EventBus<CoreEventMap>;
   private readonly now: () => number;
@@ -64,6 +67,7 @@ export class ReceiveAssetsSyncService {
     this.db = opts.db;
     this.chainRegistry = opts.chainRegistry;
     this.accountService = opts.accountService;
+    this.addressService = opts.addressService;
     this.networkService = opts.networkService;
     this.eventBus = opts.eventBus;
     this.now = opts.now;
@@ -176,13 +180,9 @@ export class ReceiveAssetsSyncService {
     });
 
     try {
-      const provider = this.getProviderOrThrow({
-        chainId: currentNetwork.chainId,
-        networkType: currentNetwork.networkType,
-        networkId: currentNetwork.id,
-      });
+      const provider = this.getProviderOrThrow(currentNetwork);
 
-      const address = await this.getCurrentAddressOrNull({ expectedNetworkId: currentNetwork.id });
+      const address = await this.getCurrentAddressOrNull(currentNetwork.caip2ChainId);
       if (!this.started || params.gen !== this.runGeneration) return;
 
       if (!address) {
@@ -245,13 +245,13 @@ export class ReceiveAssetsSyncService {
     }
   }
 
-  private getProviderOrThrow(params: { chainId: string; networkType: NetworkType; networkId: string }): IChainProvider {
-    const provider = this.chainRegistry.get(params.chainId, params.networkType);
+  private getProviderOrThrow(network: { caip2ChainId: string; id: string }): IChainProvider {
+    const provider = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
     if (!provider) {
       throw new CoreError({
         code: CHAIN_PROVIDER_NOT_FOUND,
         message: 'Chain provider not found.',
-        context: { chainId: params.chainId, networkType: params.networkType, networkId: params.networkId },
+        context: { caip2ChainId: network.caip2ChainId, networkId: network.id },
       });
     }
     return provider;
@@ -268,24 +268,16 @@ export class ReceiveAssetsSyncService {
     };
   }
 
-  private async getCurrentAddressOrNull(params: { expectedNetworkId: string }): Promise<Address | null> {
+  private async getCurrentAddressOrNull(caip2ChainId: string): Promise<Address | null> {
     const account = await this.accountService.getCurrentAccount();
-    if (!account?.currentAddressId) return null;
+    if (!account) return null;
 
-    let address: Address;
-    try {
-      address = await this.db.get<Address>(TableName.Address).find(account.currentAddressId);
-    } catch {
-      return null;
-    }
+    const address = await this.addressService.getAddressByAccountAndChain({ accountId: account.id, caip2ChainId });
+    if (!address) return null;
 
-    const network = await address.network.fetch();
-    if (network.id !== params.expectedNetworkId) {
-      return null;
-    }
-
-    return address;
+    return this.db.get<Address>(TableName.Address).find(address.addressId);
   }
+
   private async upsertAssets(params: {
     network: Network;
     assetRule: AssetRule;
@@ -296,22 +288,19 @@ export class ReceiveAssetsSyncService {
       return { createdCount: 0, updatedCount: 0 };
     }
 
-    const existing = await this.db
-      .get<Asset>(TableName.Asset)
-      .query(Q.where('network_id', network.id), Q.where('asset_rule_id', assetRule.id), Q.where('type', AssetType.ERC20))
-      .fetch();
+    return this.db.write(async () => {
+      const existing = await this.db
+        .get<Asset>(TableName.Asset)
+        .query(Q.where('network_id', network.id), Q.where('asset_rule_id', assetRule.id), Q.where('type', AssetType.ERC20))
+        .fetch();
+      const byAddress = new Map<string, Asset>();
+      for (const asset of existing) {
+        if (asset.contractAddress) byAddress.set(asset.contractAddress.toLowerCase(), asset);
+      }
 
-    const byAddress = new Map<string, Asset>();
-    for (const asset of existing) {
-      if (!asset.contractAddress) continue;
-      byAddress.set(asset.contractAddress.toLowerCase(), asset);
-    }
-
-    let createdCount = 0;
-    let updatedCount = 0;
-
-    await this.db.write(async () => {
       const ops: Asset[] = [];
+      let createdCount = 0;
+      let updatedCount = 0;
 
       for (const token of tokens) {
         let contract: string;
@@ -373,8 +362,8 @@ export class ReceiveAssetsSyncService {
       if (ops.length > 0) {
         await this.db.batch(...ops);
       }
-    });
 
-    return { createdCount, updatedCount };
+      return { createdCount, updatedCount };
+    });
   }
 }

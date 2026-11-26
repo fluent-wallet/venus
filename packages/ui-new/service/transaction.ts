@@ -2,7 +2,7 @@ import type { GasPricingEstimate, SendERC20Input, SendTransactionInput, SpeedUpT
 import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useCurrentAddress } from './account';
-import { getAssetRootKey, getAssetsByAddressKey, getAssetsByAddressRootKey } from './asset';
+import { getAssetRootKey } from './asset';
 import { getTransactionService, type IActivityTransaction, type ITransaction, type ITransactionDetail, type RecentlyAddress } from './core';
 
 export type TransactionsQuery = UseQueryResult<ITransaction[]>;
@@ -155,8 +155,6 @@ export function useSpeedUpTx() {
       const tx = await service.speedUpTx(input);
       await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      // Keep behavior close to sendNative/sendERC20: refresh all address-scoped asset queries.
-      await queryClient.invalidateQueries({ queryKey: getAssetsByAddressRootKey() });
       return tx;
     },
     [service, queryClient],
@@ -278,7 +276,6 @@ export function useSendNative() {
     async (input: SendTransactionInput) => {
       const tx = await service.sendNative(input);
       await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
-      await queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) });
       await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
       return tx;
     },
@@ -296,11 +293,7 @@ export function useSendERC20() {
   return useCallback(
     async (input: SendERC20Input) => {
       const tx = await service.sendERC20(input);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }),
-        queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) }),
-        queryClient.invalidateQueries({ queryKey: getAssetRootKey() }),
-      ]);
+      await Promise.all([queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }), queryClient.invalidateQueries({ queryKey: getAssetRootKey() })]);
       return tx;
     },
     [service, queryClient],

@@ -1,13 +1,12 @@
-import { ChainRegistry, ConfluxChainProvider, EthereumChainProvider } from '@core/chains';
+import { ChainRegistry } from '@core/chains';
+import { createChainProvider } from '@core/chains/createChainProvider';
 import { EndpointManager } from '@core/chains/EndpointManager';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { registerDefaultHardwareWallets } from '@core/hardware';
 import type { RuntimeModule } from '@core/runtime/types';
 import { registerServices } from '@core/services';
-import { type INetwork, NetworkService } from '@core/services/network';
+import { NetworkService } from '@core/services/network';
 import { VaultService } from '@core/services/vault';
-import type { AnyChainProvider } from '@core/types';
-import { NetworkType } from '@core/utils/consts';
 import { injectable } from 'inversify';
 import type { CoreEventMap, EventBus, Subscription } from '../eventBus';
 import { ExternalRpcService } from '../externalRpc/ExternalRpcService';
@@ -16,16 +15,6 @@ import { AUTH_MODULE_ID, CRYPTO_TOOL_MODULE_ID, DB_BOOTSTRAP_MODULE_ID, DB_MODUL
 @injectable()
 class ServicesModuleState {
   endpointChangedSub: Subscription | null = null;
-}
-
-function createProvider(network: INetwork, endpointManager: EndpointManager): AnyChainProvider | undefined {
-  const options = { chainId: network.chainId, networkId: network.id, endpointManager };
-  switch (network.networkType) {
-    case NetworkType.Ethereum:
-      return new EthereumChainProvider(options);
-    case NetworkType.Conflux:
-      return new ConfluxChainProvider({ ...options, netId: network.netId });
-  }
 }
 
 export const ServicesModule: RuntimeModule = {
@@ -63,8 +52,7 @@ export const ServicesModule: RuntimeModule = {
 
     for (const network of networks) {
       try {
-        const provider = createProvider(network, endpointManager);
-        if (!provider) continue;
+        const provider = createChainProvider(network, endpointManager);
 
         chainRegistry.register(provider);
         if (network.endpoint) endpointManager.setEndpoint(network.id, network.endpoint);

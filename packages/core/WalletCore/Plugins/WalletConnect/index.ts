@@ -8,7 +8,6 @@ import {
   type Namespace,
 } from '@cfx-kit/react-utils/dist/WalletConnectorHelper';
 import { queryNetworks } from '@core/database/models/Network/query';
-import { convertHexToBase32 } from '@core/utils/address';
 import methods from '@core/WalletCore/Methods';
 import type { Plugin } from '@core/WalletCore/Plugins';
 import { getCurrentAddress, getCurrentAddressValue, NetworkType } from '@core/WalletCore/Plugins/ReactInject';
@@ -85,9 +84,9 @@ export default class WalletConnect implements Plugin {
                     type: event.type,
                     data: event.data,
                     action: {
-                      approve: async (...params: any) => {
+                      approve: async (result: string) => {
                         try {
-                          await event.action.approve(...params);
+                          await event.action.approve(result);
                           _resolve();
                         } catch (_) {
                           _resolve();
@@ -178,7 +177,14 @@ export default class WalletConnect implements Plugin {
       .filter((network) =>
         network.networkType === NetworkType.Ethereum ? requestedEVMChainsId.includes(network.netId) : requestedConfluxChainsId.includes(network.netId),
       )
-      .map((network) => ({ icon: network.icon!, name: network.name, netId: network.netId, id: network.id, networkType: network.networkType }));
+      .map((network) => ({
+        icon: network.icon!,
+        name: network.name,
+        netId: network.netId,
+        id: network.id,
+        networkType: network.networkType,
+        caip2ChainId: network.caip2ChainId,
+      }));
     const evmConnectedNetworks = connectedNetworks.filter((network) => network.networkType === NetworkType.Ethereum);
     const confluxConnectedNetworks = connectedNetworks.filter((network) => network.networkType === NetworkType.Conflux);
 
@@ -216,13 +222,20 @@ export default class WalletConnect implements Plugin {
     const approveSession: IWCSessionProposalEvent['action']['approve'] = async () => {
       try {
         const currentAddress = await getCurrentAddress()!;
+        const account = await currentAddress.account.fetch();
+        const addresses = await account.addresses.fetch();
+        const getChainAddress = (caip2ChainId: string) => {
+          const candidates = addresses.filter((address) => address.caip2ChainId === caip2ChainId);
+          if (candidates.length !== 1) throw new Error(`An explicit account address is required for ${caip2ChainId}.`);
+          return candidates[0].address;
+        };
         const evmSupportedNamespaces =
           !requiredNamespaces[ChainPrefix.EIP] && !optionalNamespaces[ChainPrefix.EIP]
             ? null
             : {
                 ...(requiredNamespaces[ChainPrefix.EIP] ?? optionalNamespaces[ChainPrefix.EIP]),
                 chains: evmConnectedNetworks.map((network) => `${ChainPrefix.EIP}:${network.netId}`),
-                accounts: evmConnectedNetworks.map((network) => `${ChainPrefix.EIP}:${network.netId}:${currentAddress.hex!}`),
+                accounts: evmConnectedNetworks.map((network) => `${ChainPrefix.EIP}:${network.netId}:${getChainAddress(network.caip2ChainId)}`),
               };
         const confluxSupportedNamespaces =
           !requiredNamespaces[ChainPrefix.CIP] && !optionalNamespaces[ChainPrefix.CIP]
@@ -230,9 +243,7 @@ export default class WalletConnect implements Plugin {
             : {
                 ...(requiredNamespaces[ChainPrefix.CIP] ?? optionalNamespaces[ChainPrefix.CIP]),
                 chains: confluxConnectedNetworks.map((network) => `${ChainPrefix.CIP}:${network.netId}`),
-                accounts: confluxConnectedNetworks.map(
-                  (network) => `${ChainPrefix.CIP}:${network.netId}:${convertHexToBase32(currentAddress.hex!, network.netId)}`,
-                ),
+                accounts: confluxConnectedNetworks.map((network) => `${ChainPrefix.CIP}:${network.netId}:${getChainAddress(network.caip2ChainId)}`),
               };
 
         const namespaces = mergeCIPNamespaceToEIP(evmSupportedNamespaces!, confluxSupportedNamespaces);
@@ -381,7 +392,7 @@ export default class WalletConnect implements Plugin {
     }
   }
 
-  onSessionDelete(event: WalletKitTypes.SessionDelete) {
+  onSessionDelete(_event: WalletKitTypes.SessionDelete) {
     this.emitSessionChange();
   }
 
@@ -407,6 +418,7 @@ export default class WalletConnect implements Plugin {
         if (session.topic) {
           return client.disconnectSession({ topic: session.topic, reason: getSdkError('USER_DISCONNECTED') });
         }
+        return undefined;
       }),
     );
     this.emitSessionChange();

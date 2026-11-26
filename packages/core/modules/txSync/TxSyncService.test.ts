@@ -7,7 +7,7 @@ import type { TxExtra } from '@core/database/models/TxExtra';
 import type { TxPayload } from '@core/database/models/TxPayload';
 import TableName from '@core/database/TableName';
 import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
-import { createTestAccount } from '@core/testUtils/fixtures';
+import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { mockDatabase } from '@core/testUtils/mocks';
 import type { IChainProvider } from '@core/types';
 import type { TxSyncEngine } from './TxSyncEngine';
@@ -133,11 +133,33 @@ describe('TxSyncService', () => {
       eventBus,
     });
 
+    const otherChain = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet', selected: true });
+    const otherAccount = await createTestAccount(database, { ...otherChain, selected: false });
+    const otherTx = await createTxRecord({ ...otherAccount, nonce: 1, status: TxStatus.PENDING, hash: '0xother_chain' });
+    const nextNonceTx = await createTxRecord({ address, network, nonce: 2, status: TxStatus.PENDING, hash: '0xnext_nonce' });
+    await database.write(() =>
+      network.update((record) => {
+        record.selected = false;
+      }),
+    );
+
+    expect(otherChain.network.chainId).toBe(network.chainId);
+    expect(otherChain.network.caip2ChainId).not.toBe(address.caip2ChainId);
+    const activeKeys = await service.scanActiveKeys();
+    expect(activeKeys).toHaveLength(2);
+    expect(activeKeys).toEqual(
+      expect.arrayContaining([
+        { key: { addressId: address.id, networkId: network.id }, nextPollKind: 'high' },
+        { key: { addressId: otherAccount.address.id, networkId: otherChain.network.id }, nextPollKind: 'high' },
+      ]),
+    );
+
     const readsAfterEmit: Array<Promise<void>> = [];
     eventBus.on('tx/updated', (payload) => {
       readsAfterEmit.push(
         (async () => {
           expect(payload.txIds).toEqual([tx.id]);
+          expect(payload.key).toEqual({ addressId: address.id, networkId: network.id });
           const updated = await database.get<Tx>(TableName.Tx).find(tx.id);
           expect(updated.status).toBe(TxStatus.EXECUTED);
           expect(updated.executedAt?.getTime()).toBe(nowMs);
@@ -152,6 +174,9 @@ describe('TxSyncService', () => {
     });
 
     expect(runMock).toHaveBeenCalledTimes(1);
+    expect(runMock).toHaveBeenCalledWith(expect.objectContaining({ addressValue, txs: [expect.objectContaining({ txId: tx.id })] }));
+    expect(otherTx.status).toBe(TxStatus.PENDING);
+    expect(nextNonceTx.status).toBe(TxStatus.PENDING);
     await Promise.all(readsAfterEmit);
     expect(readsAfterEmit).toHaveLength(1);
   });

@@ -1,5 +1,8 @@
-import type { HardwareConnectOptions, HardwareSignResult, HardwareWalletCapabilities, IHardwareWallet, SigningContext } from '@core/types';
+import type { HardwareConnectOptions, HardwareSignResult, HardwareWalletCapabilities, Hex, IHardwareWallet, SigningContext } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
+import { SigningKey } from 'ethers';
+
+export const MOCK_HARDWARE_PUBLIC_KEY = SigningKey.computePublicKey('0xbb598b87b7799d0042d76978adf1594311a3c4dd257da94194d963c4bdfddc54') as Hex;
 
 /**
  * Lightweight IHardwareWallet mock for service/provider tests.
@@ -14,10 +17,11 @@ export const createMockHardwareWallet = (): jest.Mocked<IHardwareWallet> => ({
   deriveAccount: jest.fn(async (index: number, _chainType: NetworkType) => ({
     index,
     chainType: NetworkType.Ethereum,
-    address: '0xdeadbeef',
+    address: '0x146B39d7d12d34DDB93640bA8487C1Cc143bb37d',
+    publicKey: MOCK_HARDWARE_PUBLIC_KEY,
     derivationPath: `m/44'/60'/0'/0/${index}`,
   })),
-  deriveAddress: jest.fn(async (_path: string, _chainType: NetworkType) => '0xdeadbeef'),
+  deriveAddress: jest.fn(async (_path: string, _chainType: NetworkType) => '0x146B39d7d12d34DDB93640bA8487C1Cc143bb37d'),
   sign: jest.fn(
     async (_context: SigningContext): Promise<HardwareSignResult> => ({
       resultType: 'signature',

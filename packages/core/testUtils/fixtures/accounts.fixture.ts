@@ -1,23 +1,26 @@
+import type { ChainRegistry } from '@core/chains';
+import { createChainProvider } from '@core/chains/createChainProvider';
 import type { Account } from '@core/database/models/Account';
 import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { AssetRule } from '@core/database/models/AssetRule';
-import type { HdPath } from '@core/database/models/HdPath';
 import type { Network } from '@core/database/models/Network';
 import type { Vault } from '@core/database/models/Vault';
 import { VaultSourceType } from '@core/database/models/Vault/VaultSourceType';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
-import { Networks, NetworkType } from '@core/utils/consts';
+import { convertHexToBase32 } from '@core/utils/address';
+import { Networks } from '@core/utils/consts';
 import type { Database } from '@nozbe/watermelondb';
 
-export const DEFAULT_ACCOUNTS_FIXTURE_BASE32 = 'cfx:aap7rugsfdnj0dyy3f8766mme2dhf62136u8gkm4fg';
+export const DEFAULT_ACCOUNTS_FIXTURE_BASE32 = convertHexToBase32('0x19D6c0CE28d68B0e94C97Dde714a260672f317cF', 1);
 export const DEFAULT_ACCOUNTS_FIXTURE_HEX = '0x19D6c0CE28d68B0e94C97Dde714a260672f317cF'; // 64ce5801197a5e99e4f378a8cf5454f323b4b4553e16a5b7d75567991feee4df
 
 type NetworkDefinitionKey = keyof typeof Networks;
 
 export interface SeedNetworkOptions {
   definitionKey?: NetworkDefinitionKey;
+  chainRegistry?: ChainRegistry;
   selected?: boolean;
 }
 
@@ -31,8 +34,8 @@ export interface CreateTestAccountOptions {
   selected?: boolean;
   hidden?: boolean;
   index?: number;
-  base32?: string;
-  hex?: string;
+  address?: string;
+  derivationPath?: string | null;
   vaultType?: VaultType;
   vaultDevice?: 'ePayWallet' | 'FluentWebExt';
   vaultSource?: VaultSourceType;
@@ -50,8 +53,6 @@ export interface CreateTestAccountResult {
   assetRule: AssetRule;
 }
 
-const resolveHdPathValue = (networkType: NetworkType) => (networkType === NetworkType.Conflux ? "m/44'/503'/0'/0" : "m/44'/60'/0'/0");
-
 export const seedNetwork = async (db: Database, options: SeedNetworkOptions = {}): Promise<SeedNetworkResult> => {
   const { definitionKey = 'Conflux Testnet', selected } = options;
   const definition = Networks[definitionKey];
@@ -64,16 +65,12 @@ export const seedNetwork = async (db: Database, options: SeedNetworkOptions = {}
   let assetRule: AssetRule;
 
   await db.write(async () => {
-    const hdPath = await db.get<HdPath>(TableName.HdPath).create((record) => {
-      record.name = `${definition.name} HD Path`;
-      record.value = resolveHdPathValue(definition.networkType);
-    });
-
     network = await db.get<Network>(TableName.Network).create((record) => {
       record.name = definition.name;
       record.endpoint = definition.endpoint;
       record.netId = definition.netId;
       record.chainId = definition.chainId;
+      record.caip2ChainId = definition.caip2ChainId;
       record.gasBuffer = definition.gasBuffer ?? 1;
       record.networkType = definition.networkType;
       record.chainType = definition.chainType;
@@ -82,7 +79,6 @@ export const seedNetwork = async (db: Database, options: SeedNetworkOptions = {}
       record.selected = selected ?? Boolean(definition.selected);
       record.builtin = definition.builtin ?? true;
       record.endpointsList = [];
-      record.hdPath.set(hdPath);
     });
 
     assetRule = await db.get<AssetRule>(TableName.AssetRule).create((record) => {
@@ -92,6 +88,7 @@ export const seedNetwork = async (db: Database, options: SeedNetworkOptions = {}
     });
   });
 
+  options.chainRegistry?.register(createChainProvider(network!));
   return { network: network!, assetRule: assetRule! };
 };
 
@@ -101,8 +98,8 @@ export const createTestAccount = async (db: Database, options: CreateTestAccount
     selected = true,
     hidden = false,
     index,
-    base32 = DEFAULT_ACCOUNTS_FIXTURE_BASE32,
-    hex = DEFAULT_ACCOUNTS_FIXTURE_HEX,
+    address: providedAddress,
+    derivationPath = null,
     vaultType = VaultType.HierarchicalDeterministic,
     vaultDevice = 'ePayWallet',
     vaultSource = VaultSourceType.CREATE_BY_WALLET,
@@ -120,6 +117,8 @@ export const createTestAccount = async (db: Database, options: CreateTestAccount
     assetRule = assetRule ?? seeded.assetRule;
   }
 
+  const nativeAddress =
+    providedAddress ?? createChainProvider(network!).getAddressFromPrivateKey('0x64ce5801197a5e99e4f378a8cf5454f323b4b4553e16a5b7d75567991feee4df');
   const existingAccounts = await db.get<Account>(TableName.Account).query().fetch();
   const nextIndex = index ?? existingAccounts.length;
 
@@ -154,10 +153,10 @@ export const createTestAccount = async (db: Database, options: CreateTestAccount
 
     address = await db.get<Address>(TableName.Address).create((record) => {
       record.account.set(account);
-      record.network.set(network!);
+      record.caip2ChainId = network!.caip2ChainId;
+      record.address = nativeAddress;
+      record.derivationPath = derivationPath;
       record.assetRule.set(assetRule!);
-      record.base32 = base32;
-      record.hex = hex;
     });
   });
 

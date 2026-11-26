@@ -1,5 +1,6 @@
 import { fetchChain, fetchChainBatch } from '@cfx-kit/dapp-utils/dist/fetch';
 import { type Network, NetworkType } from '@core/database/models/Network';
+import { queryNetworkByCaip2ChainId } from '@core/database/models/Network/query';
 import type { Tx } from '@core/database/models/Tx';
 import { EXECUTED_NOT_FINALIZED_TX_STATUSES, ExecutedStatus, TxStatus } from '@core/database/models/Tx/type';
 import { MAX_EPOCH_NUMBER_OFFSET_IN_CORE } from '@core/utils/consts';
@@ -161,7 +162,8 @@ class CFXTxTrack extends BaseTxTrack {
 
   async _checkEpochHeightOutOfBound(tx: Tx) {
     try {
-      const network = await (await tx.address).network;
+      const address = await tx.address;
+      const network = await queryNetworkByCaip2ChainId(address.caip2ChainId);
       const txblockNumber = (await tx.txPayload).epochHeight;
       if (!txblockNumber) {
         // unexpected case

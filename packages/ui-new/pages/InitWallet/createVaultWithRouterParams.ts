@@ -3,7 +3,7 @@ import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import type { RootStackParamList } from '@router/configs';
 import { getAccountRootKey } from '@service/account';
 import { getAccountGroupRootKey } from '@service/accountGroup';
-import { getAuthService, getQueryClient, getVaultService } from '@service/core';
+import { getAuthService, getHardwareWalletService, getQueryClient, getVaultService } from '@service/core';
 import { getVaultRootKey } from '@service/vault';
 import { Mnemonic } from 'ethers';
 import { showMessage } from 'react-native-flash-message';
@@ -77,8 +77,11 @@ const createVaultWithRouterParams = async (args: RootStackParamList['Biometrics'
 
     if (args?.type === 'connectBSIM') {
       const resolvedPassword = await requirePassword();
+      const account = await getHardwareWalletService().initializeBsimWallet({ deviceIdentifier: args.bsimDeviceId });
+
       await vaultService.createBSIMVault({
-        connectOptions: { deviceIdentifier: args.bsimDeviceId },
+        accounts: [account],
+        hardwareDeviceId: args.bsimDeviceId,
         password: resolvedPassword,
       });
       invalidateWalletCaches();

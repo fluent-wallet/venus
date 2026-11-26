@@ -6,15 +6,9 @@ import TableName from '../TableName';
 // see: https://github.com/Nozbe/WatermelonDB/issues/198. https://github.com/Nozbe/WatermelonDB/issues/36
 // isIndexed: true. Indexing makes querying by a column faster.Should add later
 const schema = appSchema({
+  // Rebuild local development databases until the final production migration is implemented.
   version: 4,
   tables: [
-    tableSchema({
-      name: TableName.HdPath,
-      columns: [
-        { name: 'name', type: 'string' },
-        { name: 'value', type: 'string' },
-      ],
-    }),
     tableSchema({
       name: TableName.Network,
       columns: [
@@ -24,12 +18,12 @@ const schema = appSchema({
         { name: 'net_identification', type: 'number' },
         { name: 'gas_buffer', type: 'number' },
         { name: 'chain_identification', type: 'string' },
+        { name: 'caip2_chain_id', type: 'string', isIndexed: true },
         { name: 'network_type', type: 'string' },
         { name: 'chain_type', type: 'string' },
         { name: 'builtin', type: 'boolean', isOptional: true },
         { name: 'scan_url', type: 'string', isOptional: true },
         { name: 'selected', type: 'boolean' },
-        { name: 'hd_path_id', type: 'string', isIndexed: true },
         { name: 'endpoints_list', type: 'string' },
       ],
     }),
@@ -176,10 +170,10 @@ const schema = appSchema({
       name: TableName.Address,
       columns: [
         { name: 'account_id', type: 'string', isIndexed: true },
-        { name: 'network_id', type: 'string', isIndexed: true },
+        { name: 'caip2_chain_id', type: 'string', isIndexed: true },
+        { name: 'address', type: 'string' },
         { name: 'asset_rule_id', type: 'string', isIndexed: true },
-        { name: 'base32', type: 'string' },
-        { name: 'hex', type: 'string' },
+        { name: 'derivation_path', type: 'string', isOptional: true },
       ],
     }),
     tableSchema({

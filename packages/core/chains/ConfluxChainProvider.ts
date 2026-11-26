@@ -7,7 +7,6 @@ import type {
   ConfluxUnsignedTransaction,
   ConfluxUnsignedTransactionPayload,
   FungibleAssetBalanceRequest,
-  HardwareSignResult,
   Hash,
   IChainProvider,
   IChainRpc,
@@ -18,8 +17,10 @@ import type {
   TransactionParams,
 } from '@core/types';
 import { computeAddress, toAccountAddress } from '@core/utils/account';
-import { type Base32Address, convertBase32ToHex, convertHexToBase32, decode } from '@core/utils/address';
-import { NetworkType } from '@core/utils/consts';
+import { type Base32Address, convertBase32ToHex, convertHexToBase32, convertHexToBase32WithoutReplace, decode } from '@core/utils/address';
+import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
+import { derivePrivateKey, getNthAccountOfHDKey } from '@core/utils/hdkey';
+import { SigningKey } from 'ethers';
 import { Conflux, PersonalMessage, PrivateKeyAccount } from 'js-conflux-sdk';
 import type { Hex } from 'ox/Hex';
 import type { EndpointManager } from './EndpointManager';
@@ -48,8 +49,15 @@ type ConfluxRpcClient = {
   getGasPrice(): Promise<bigint>;
 };
 
+const getConfluxCaip2ChainId = (netId: number): string => {
+  if (netId === 1029) return 'conflux:cfx';
+  if (netId === 1) return 'conflux:cfxtest';
+  return `conflux:net${netId}`;
+};
+
 export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTransaction, ConfluxFeeEstimate> {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType = NetworkType.Conflux;
   readonly networkId: string;
   readonly netId: number;
@@ -64,6 +72,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
 
   constructor({ chainId, netId, networkId, endpointManager }: ConfluxChainProviderOptions) {
     this.chainId = chainId;
+    this.caip2ChainId = getConfluxCaip2ChainId(netId);
     this.netId = netId;
 
     this.networkId = networkId;
@@ -89,17 +98,47 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     return { cfx, sdkRpc };
   }
 
-  deriveAddress(publicKey: Hex): string {
+  getAddressFromPublicKey(publicKey: Hex): string {
     const accountHex = toAccountAddress(computeAddress(publicKey));
     return convertHexToBase32(accountHex, this.netId);
   }
 
+  async deriveMnemonicAccount(mnemonic: string, index: number): Promise<{ address: string; derivationPath: string }> {
+    const account = await getNthAccountOfHDKey({ mnemonic, hdPath: DEFAULT_CFX_HDPATH, nth: index });
+    return { address: this.getAddressFromPrivateKey(account.privateKey), derivationPath: account.derivationPath };
+  }
+
+  derivePrivateKey(mnemonic: string, derivationPath: string): string {
+    return derivePrivateKey(mnemonic, derivationPath);
+  }
+
+  getAddressFromPrivateKey(privateKey: string): string {
+    const publicKey = SigningKey.computePublicKey(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`) as Hex;
+    return this.getAddressFromPublicKey(publicKey);
+  }
+
+  parseAddress(address: Address): Address {
+    const { hexAddress, netId } = decode(address);
+    if (netId !== this.netId) throw new Error(`Address netId ${netId} does not match provider netId ${this.netId}.`);
+    return convertHexToBase32WithoutReplace(`0x${hexAddress.toString('hex')}`, this.netId);
+  }
+
+  getAddressForChain(source: { caip2ChainId: string; address: Address }): Address | null {
+    if (!source.caip2ChainId.startsWith('conflux:')) return null;
+    const { hexAddress, netId } = decode(source.address);
+    if (getConfluxCaip2ChainId(netId) !== source.caip2ChainId) throw new Error('Source address does not belong to the provided chain.');
+    return convertHexToBase32WithoutReplace(`0x${hexAddress.toString('hex')}`, this.netId);
+  }
+
+  getAddressComparisonKey(address: Address): string {
+    // Historical hex addresses are interpreted only in this provider's chain context.
+    const nativeAddress = address.startsWith('0x') ? convertHexToBase32WithoutReplace(address, this.netId) : this.parseAddress(address);
+    return `${this.caip2ChainId}:${convertBase32ToHex(nativeAddress as Base32Address).toLowerCase()}`;
+  }
+
   validateAddress(address: Address): boolean {
     try {
-      const decoded = decode(address);
-      if (decoded.netId !== this.netId) {
-        throw new Error(`Address netId ${decoded.netId} does not match provider netId ${this.netId}`);
-      }
+      this.parseAddress(address);
       return true;
     } catch {
       return false;
@@ -184,11 +223,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     });
 
     throw new Error('Hardware signing for Conflux transactions is not supported yet.');
-  }
-
-  private assembleHardwareSignedTransaction(tx: ConfluxUnsignedTransaction, result: HardwareSignResult): SignedTransaction<NetworkType.Conflux> {
-    // TODO: implement hardware transaction assembly based on BSIM signature format
-    throw new Error('Hardware transaction assembly not implemented');
   }
 
   async broadcastTransaction(signedTx: SignedTransaction): Promise<Hash> {

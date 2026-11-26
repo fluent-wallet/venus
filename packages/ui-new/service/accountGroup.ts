@@ -1,8 +1,8 @@
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { getAccountRootKey } from './account';
+import { getAccountRootKey, getAddressRootKey } from './account';
 import { getAccountGroupKey, getAccountGroupListKey, getAccountGroupRootKey } from './accountGroupKeys';
-import { getAccountGroupService, getAccountService, getAuthService, getVaultService, type IAccountGroup } from './core';
+import { getAccountGroupService, getAccountService, getAddressService, getAuthService, getNetworkService, getVaultService, type IAccountGroup } from './core';
 import { getVaultRootKey } from './vaultKeys';
 import { useDisconnectWalletConnectSessionsByAddresses } from './walletConnect';
 
@@ -78,16 +78,23 @@ export function useRemoveAccountGroup() {
         throw new Error('Selected account group cannot be removed.');
       }
 
+      const network = await getNetworkService().getCurrentNetwork();
+      const addresses = await getAddressService().getAddressesByAccountsAndChain({
+        accountIds: accounts.map((account) => account.id),
+        caip2ChainId: network.caip2ChainId,
+      });
+
       await getAuthService().getPassword();
       await vaultService.deleteVault(group.vaultId);
       return {
-        disconnectAddresses: getUniqueAddresses(accounts.map((account) => account.address)),
+        disconnectAddresses: getUniqueAddresses(addresses.map((address) => address.address)),
       };
     },
     onSuccess: async (result) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: getVaultRootKey() }),
         queryClient.invalidateQueries({ queryKey: getAccountRootKey() }),
+        queryClient.invalidateQueries({ queryKey: getAddressRootKey() }),
         queryClient.invalidateQueries({ queryKey: getAccountGroupRootKey() }),
       ]);
 

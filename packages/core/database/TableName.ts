@@ -1,5 +1,4 @@
 enum TableName {
-  HdPath = 'hd_path',
   Network = 'network',
   Asset = 'asset',
   AssetRule = 'asset_rule',

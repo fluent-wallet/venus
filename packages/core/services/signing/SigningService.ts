@@ -1,6 +1,8 @@
+import { ChainRegistry } from '@core/chains';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { Address } from '@core/database/models/Address';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
@@ -33,6 +35,9 @@ export class SigningService {
   @inject(HardwareWalletRegistry)
   private readonly hardwareRegistry!: HardwareWalletRegistry;
 
+  @inject(ChainRegistry)
+  private readonly chainRegistry!: ChainRegistry;
+
   @inject(CORE_IDENTIFIERS.AUTH)
   private readonly auth!: AuthService;
 
@@ -49,7 +54,7 @@ export class SigningService {
     const vault = await accountGroup.vault.fetch();
 
     if (vault.type === VaultType.BSIM) {
-      return this.resolveHardwareSigner(account, address, vault.hardwareDeviceId ?? undefined, options.signal);
+      return this.resolveHardwareSigner(address, vault.hardwareDeviceId ?? undefined, options.signal);
     }
     if (vault.type === VaultType.HierarchicalDeterministic || vault.type === VaultType.PrivateKey) {
       const password = await this.auth.getPassword({ reason: options.reason ?? AUTH_REASON.SIGN_TX });
@@ -62,10 +67,10 @@ export class SigningService {
 
   async signPersonalMessage(params: { accountId: string; addressId: string; request: EvmSignMessageParameters; signal?: AbortSignal }): Promise<string> {
     const address = await this.findAddress(params.addressId);
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
 
     if (!network) {
-      throw new Error('Address has no associated network.');
+      throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
     }
 
     if (network.networkType !== NetworkType.Ethereum) {
@@ -76,7 +81,7 @@ export class SigningService {
       });
     }
 
-    const expectedFrom = address.hex.toLowerCase();
+    const expectedFrom = address.address.toLowerCase();
     if (params.request.from.toLowerCase() !== expectedFrom) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -161,10 +166,10 @@ export class SigningService {
 
   async signTypedDataV4(params: { accountId: string; addressId: string; request: EvmSignTypedDataParameters; signal?: AbortSignal }): Promise<string> {
     const address = await this.findAddress(params.addressId);
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
 
     if (!network) {
-      throw new Error('Address has no associated network.');
+      throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
     }
 
     if (network.networkType !== NetworkType.Ethereum) {
@@ -175,7 +180,7 @@ export class SigningService {
       });
     }
 
-    const expectedFrom = address.hex.toLowerCase();
+    const expectedFrom = address.address.toLowerCase();
     if (params.request.from.toLowerCase() !== expectedFrom) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -278,32 +283,33 @@ export class SigningService {
     }
   }
 
-  private async resolveHardwareSigner(account: Account, address: Address, hardwareId: string | undefined, signal?: AbortSignal): Promise<HardwareSigner> {
+  private async resolveHardwareSigner(address: Address, hardwareId: string | undefined, signal?: AbortSignal): Promise<HardwareSigner> {
     const adapter = this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM, hardwareId) ?? this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM);
     if (!adapter) {
       throw new Error('No BSIM hardware wallet adapter is registered.');
     }
 
-    const network = await address.network.fetch();
-    if (!network) {
-      throw new Error('Address has no associated network.');
-    }
-
-    await adapter.connect({ deviceIdentifier: hardwareId, signal });
-
-    const hardwareAccount = await adapter.deriveAccount(account.index, network.networkType);
-    if (!hardwareAccount.derivationPath) {
+    const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
+    if (!chain) throw new Error(`Chain ${address.caip2ChainId} is not registered.`);
+    const derivationPath = address.derivationPath;
+    if (!derivationPath) {
       throw new Error('Hardware account derivation path is missing.');
     }
 
-    if (hardwareAccount.chainType !== network.networkType) {
-      throw new Error('Hardware account chain mismatch.');
+    await adapter.connect({ deviceIdentifier: hardwareId, signal });
+    const hardwareAddress = await adapter.deriveAddress(derivationPath, chain.networkType);
+    if (chain.getAddressComparisonKey(hardwareAddress) !== chain.getAddressComparisonKey(address.address)) {
+      throw new CoreError({
+        code: TX_SIGN_ADDRESS_MISMATCH,
+        message: 'Hardware key does not control the selected address.',
+        context: { addressId: address.id, caip2ChainId: address.caip2ChainId },
+      });
     }
 
     return new HardwareSigner({
       wallet: adapter,
-      derivationPath: hardwareAccount.derivationPath,
-      chainType: hardwareAccount.chainType,
+      derivationPath,
+      chainType: chain.networkType,
     });
   }
 

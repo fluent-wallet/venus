@@ -1,16 +1,10 @@
 import { inject, injectable } from 'inversify';
 import database, { dbRefresh$ } from '../../database';
-import { createHdPath } from '../../database/models/HdPath/query';
 import TableName from '../../database/TableName';
-import { DEFAULT_CFX_HDPATH, DEFAULT_ETH_HDPATH, Networks } from '../../utils/consts';
+import { Networks } from '../../utils/consts';
 import { NetworkMethod } from './networkMethod';
 
 const NetworksArr = Object.entries(Networks).map(([_, network]) => network);
-
-const HD_PATH_ARR = [
-  { name: 'cfx-default', value: DEFAULT_CFX_HDPATH },
-  { name: 'eth-default', value: DEFAULT_ETH_HDPATH },
-] as const;
 
 async function clearTables(tableNames: Array<TableName>) {
   const recordFetchingPromises = tableNames.map(async (tableName) => {
@@ -34,25 +28,23 @@ export class DatabaseMethod {
   async initDatabaseDefault() {
     try {
       // Should skip if the DB has already been initialized.
-      if ((await database.get(TableName.HdPath).query().fetchCount()) !== 0) {
+      if ((await database.get(TableName.Network).query().fetchCount()) !== 0) {
         return true;
       }
 
       await database.write(async () => {
-        const hdPaths = HD_PATH_ARR.map((params) => createHdPath(params, true));
         const networks = await Promise.all(
-          NetworksArr.map(async ({ hdPathIndex, ...params }) => {
+          NetworksArr.map(async (params) => {
             return await this.NetworkMethod.createNetwork(
               {
                 ...params,
-                ...(typeof hdPathIndex === 'number' ? { hdPath: hdPaths[hdPathIndex] } : null),
                 endpointsList: [{ endpoint: params.endpoint, type: 'inner' }],
               },
               true,
             );
           }),
         );
-        await database.batch(...hdPaths, ...(Array.isArray(networks) ? networks.flat() : []));
+        await database.batch(...networks.flat());
       });
       return true;
     } catch (error) {

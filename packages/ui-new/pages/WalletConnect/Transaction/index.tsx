@@ -4,8 +4,8 @@ import { SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { BSIM_ERROR_CANCEL } from '@core/hardware/bsim/constants';
-import { type EvmRpcTransactionRequest, parseEvmRpcTransactionRequest } from '@core/services/transaction';
-import { ASSET_TYPE, type AssetTypeValue, type Hex } from '@core/types';
+import { parseEvmRpcTransactionRequest } from '@core/services/transaction';
+import { ASSET_TYPE, type AssetTypeValue, type EvmRpcTransactionRequest, type Hex } from '@core/types';
 import { isApproveMethod, type ParseTxDataReturnType } from '@core/utils/txData';
 import { Interface } from '@ethersproject/abi';
 import useFormatBalance from '@hooks/useFormatBalance';
@@ -29,6 +29,7 @@ import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavaila
 import matchRPCErrorMessage from '@utils/matchRPCErrorMssage';
 import Decimal from 'decimal.js';
 import { isNil } from 'lodash-es';
+import * as OxHex from 'ox/Hex';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
@@ -43,7 +44,6 @@ export type TxDataWithTokenInfo = ParseTxDataReturnType & {
   assetType?: AssetTypeValue;
 };
 
-const toHexQuantity = (value: number): `0x${string}` => `0x${Math.max(0, Math.trunc(value)).toString(16)}`;
 const isBsimHardwareError = (error: unknown): error is { code: string; message: string } => {
   return Boolean(
     error && typeof error === 'object' && (error as { name?: unknown }).name === 'BSIMHardwareError' && typeof (error as { code?: unknown }).code === 'string',
@@ -104,7 +104,7 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
       // is approve and allowance value is set , so we need to encode the date
 
       const iface = new Interface([parseData.readableABI]);
-      return iface.encodeFunctionData(parseData.functionName, [parseData.address, value]);
+      return iface.encodeFunctionData(parseData.functionName, [parseData.address, value]) as Hex;
     }
     return data;
   }, [allowanceValue, data, parseData]);
@@ -114,10 +114,10 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
       to,
       value: value ?? '0x0',
       data: txData || '0x',
-      from: currentAccount?.address,
+      from: currentAddress?.value,
       chainId: currentNetwork?.chainId,
     }),
-    [currentAccount?.address, currentNetwork?.chainId, to, txData, value],
+    [currentAddress?.value, currentNetwork?.chainId, to, txData, value],
   );
 
   const [gasEstimate, setGasEstimate] = useState<GasEstimate | null>(null);
@@ -219,7 +219,7 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
 
   const _handleApprove = useCallback(async () => {
     if (!gasEstimate) return;
-    if (!currentAddress?.id || !currentAccount?.address) return;
+    if (!currentAccount || !currentAddress?.id || !currentAddress.value) return;
     if (!requestId) return;
     if (!rpcTx) return;
     if (submittingRef.current || requestSettledRef.current) return;
@@ -233,20 +233,20 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
     try {
       const gasPriceOrMaxFee = getGasSettingPrimaryFee(gasEstimate.gasSetting);
       const requestForSend: EvmRpcTransactionRequest = {
-        from: currentAccount.address,
+        from: currentAddress.value,
         to: rpcTx.to,
         value: rpcTx.value ?? '0x0',
         data: txData || '0x',
-        gas: gasEstimate.advanceSetting?.gasLimit,
-        nonce: gasEstimate.advanceSetting?.nonce != null ? (toHexQuantity(gasEstimate.advanceSetting.nonce) as unknown as Hex) : undefined,
+        gas: gasEstimate.advanceSetting ? OxHex.fromNumber(BigInt(gasEstimate.advanceSetting.gasLimit)) : undefined,
+        nonce: gasEstimate.advanceSetting?.nonce != null ? OxHex.fromNumber(gasEstimate.advanceSetting.nonce) : undefined,
         ...(shouldUse1559 && isEip1559GasSetting(gasEstimate.gasSetting)
           ? {
-              maxFeePerGas: gasEstimate.gasSetting.suggestedMaxFeePerGas,
-              maxPriorityFeePerGas: gasEstimate.gasSetting.suggestedMaxPriorityFeePerGas,
+              maxFeePerGas: OxHex.fromNumber(BigInt(gasEstimate.gasSetting.suggestedMaxFeePerGas)),
+              maxPriorityFeePerGas: OxHex.fromNumber(BigInt(gasEstimate.gasSetting.suggestedMaxPriorityFeePerGas)),
               type: '0x2' as Hex,
             }
           : {
-              gasPrice: gasPriceOrMaxFee,
+              gasPrice: gasPriceOrMaxFee == null ? undefined : OxHex.fromNumber(BigInt(gasPriceOrMaxFee)),
               type: '0x0' as Hex,
             }),
       };
@@ -301,7 +301,7 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
         return;
       }
 
-      const msg = matchRPCErrorMessage(error);
+      const msg = matchRPCErrorMessage(error as Parameters<typeof matchRPCErrorMessage>[0]);
       setError(msg);
       clearHardwareSignState();
     } finally {
@@ -310,7 +310,7 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
     }
   }, [
     clearHardwareSignState,
-    currentAccount?.address,
+    currentAddress?.value,
     currentAccount?.isHardwareWallet,
     currentAddress?.id,
     gasEstimate,
@@ -453,7 +453,7 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
         <View style={[transactionConfirmStyle.divider, { backgroundColor: colors.borderFourth }]} />
 
         <Text style={[transactionConfirmStyle.signWith, { color: colors.textSecondary }]}>{t('tx.confirm.signingWith')}</Text>
-        <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAccount?.address ?? ''}>
+        <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAddress?.value ?? ''}>
           <Text style={[transactionConfirmStyle.networkName, { color: colors.textSecondary }]} numberOfLines={1}>
             on {currentNetwork?.name}
           </Text>

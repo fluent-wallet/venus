@@ -3,10 +3,11 @@ import 'reflect-metadata';
 import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
 import type { QueryClient } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { getAccountListKey, getCurrentAccountKey } from './account';
+import { getAccountAddressKey, getAccountListKey, getAccountsWithAddressesKey, getCurrentAccountKey } from './account';
 import { getAssetsByAddressKey } from './asset';
-import { mockAccount, mockAsset } from './mocks/fixtures';
+import { mockAccount, mockAddress, mockAsset, mockNetwork } from './mocks/fixtures';
 import { createTestQueryClient, createWrapper } from './mocks/reactQuery';
+import { getCurrentNetworkKey } from './network';
 import { getNftCollectionsByAddressKey, getNftItemsKey } from './nft';
 import { useRuntimeEventBridge } from './runtimeBridge';
 import { getSignatureRootKey } from './signature';
@@ -21,6 +22,7 @@ const mockGetBiometricVaultPassword = jest.fn();
 
 jest.mock('./core', () => ({
   getAccountService: jest.fn(() => ({ getCurrentAccount: jest.fn() })),
+  getAddressService: jest.fn(() => ({ getAddressByAccountAndChain: jest.fn() })),
   getAddressValidationService: jest.fn(() => ({ isContractAddress: jest.fn() })),
   getAuthService: () => mockGetAuthService(),
   getExternalRequestsService: () => mockGetExternalRequestsService(),
@@ -71,23 +73,39 @@ describe('runtimeBridge', () => {
   });
 
   it('updates the current account immediately and marks cached account lists stale', () => {
-    const nextAccount = { ...mockAccount, id: 'acc_2', nickname: 'Secondary', address: '0xdef', currentAddressId: 'addr_2' };
+    const nextAccount = { ...mockAccount, id: 'acc_2', nickname: 'Secondary' };
     queryClient.setQueryData(getCurrentAccountKey(), mockAccount);
     queryClient.setQueryData(getAccountListKey(), [mockAccount]);
+    const listKey = getAccountsWithAddressesKey(false, mockNetwork.caip2ChainId);
+    const currentItem = { ...mockAccount, address: mockAddress.address, addressId: mockAddress.addressId };
+    const nextItem = { ...nextAccount, address: '0xdef', addressId: 'addr_2', selected: false };
+    queryClient.setQueryData(listKey, [currentItem, nextItem]);
     renderHook(() => useRuntimeEventBridge(navigation), { wrapper });
 
     act(() => eventBus.emit('account/current-changed', { account: nextAccount }));
 
     expect(queryClient.getQueryData(getCurrentAccountKey())).toEqual(nextAccount);
     expect(queryClient.getQueryState(getAccountListKey())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(listKey)).toEqual([
+      { ...currentItem, selected: false },
+      { ...nextItem, selected: true },
+    ]);
+
+    queryClient.setQueryData(getAccountListKey(), [nextAccount]);
+    queryClient.setQueryData(getAccountAddressKey(nextAccount.id, mockNetwork.caip2ChainId), mockAddress);
+    act(() => eventBus.emit('network/current-changed', { network: mockNetwork }));
+
+    expect(queryClient.getQueryData(getCurrentNetworkKey())).toEqual(mockNetwork);
+    expect(queryClient.getQueryState(getAccountListKey())?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(getAccountAddressKey(nextAccount.id, mockNetwork.caip2ChainId))?.isInvalidated).toBe(true);
   });
 
-  it('writes an assets snapshot into the address cache', () => {
+  it('writes an assets snapshot into its address cache', () => {
     renderHook(() => useRuntimeEventBridge(navigation), { wrapper });
 
     act(() =>
       eventBus.emit('assets-sync/succeeded', {
-        key: { addressId: 'addr_1', networkId: 'net_1' },
+        key: { addressId: 'addr_1' },
         reason: 'manual',
         runId: 'run_1',
         timestampMs: 0,

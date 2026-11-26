@@ -1,0 +1,79 @@
+import { ChainRegistry } from '@core/chains';
+import type { Database } from '@core/database';
+import type { Account } from '@core/database/models/Account';
+import type { Address } from '@core/database/models/Address';
+import { prepareCreateAddress } from '@core/database/models/Address/create';
+import type { Network } from '@core/database/models/Network';
+import TableName from '@core/database/TableName';
+import { CORE_IDENTIFIERS } from '@core/di';
+import type { IChainProvider } from '@core/types';
+import { Q } from '@nozbe/watermelondb';
+import { inject, injectable } from 'inversify';
+import type { IAddress } from './types';
+
+@injectable()
+export class AddressService {
+  @inject(CORE_IDENTIFIERS.DB)
+  private readonly database!: Database;
+
+  @inject(ChainRegistry)
+  private readonly chainRegistry!: ChainRegistry;
+
+  async prepareAddresses(
+    account: Account,
+    networks: Network[],
+    createAddress: (chain: IChainProvider) => Promise<{ address: string; derivationPath: string | null }>,
+  ): Promise<Address[]> {
+    return Promise.all(
+      networks.map(async (network) => {
+        const chain = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
+        if (!chain) throw new Error(`Chain ${network.caip2ChainId} is not registered.`);
+
+        const assetRule = await network.defaultAssetRule;
+        if (!assetRule) throw new Error(`Missing default asset rule for network ${network.id}`);
+
+        const { address, derivationPath } = await createAddress(chain);
+        return prepareCreateAddress(this.database, { account, assetRule, caip2ChainId: network.caip2ChainId, address, derivationPath });
+      }),
+    );
+  }
+
+  async getAddressById(addressId: string): Promise<IAddress> {
+    const address = await this.database.get<Address>(TableName.Address).find(addressId);
+    return this.toInterface(address);
+  }
+
+  async getAddressesByAccountAndChain(params: { accountId: string; caip2ChainId: string }): Promise<IAddress[]> {
+    return this.getAddressesByAccountsAndChain({ accountIds: [params.accountId], caip2ChainId: params.caip2ChainId });
+  }
+
+  async getAddressesByAccountsAndChain(params: { accountIds: string[]; caip2ChainId: string }): Promise<IAddress[]> {
+    if (!params.accountIds.length) return [];
+
+    const addresses = await this.database
+      .get<Address>(TableName.Address)
+      .query(Q.where('account_id', Q.oneOf(params.accountIds)), Q.where('caip2_chain_id', params.caip2ChainId))
+      .fetch();
+
+    return addresses.map((address) => this.toInterface(address));
+  }
+
+  async getAddressByAccountAndChain(params: { accountId: string; caip2ChainId: string }): Promise<IAddress | null> {
+    const addresses = await this.getAddressesByAccountAndChain(params);
+
+    if (addresses.length > 1) {
+      throw new Error(`An explicit address is required for account ${params.accountId} on ${params.caip2ChainId}.`);
+    }
+
+    return addresses[0] ?? null;
+  }
+
+  private toInterface(address: Address): IAddress {
+    return {
+      accountId: address.account.id,
+      addressId: address.id,
+      caip2ChainId: address.caip2ChainId,
+      address: address.address,
+    };
+  }
+}

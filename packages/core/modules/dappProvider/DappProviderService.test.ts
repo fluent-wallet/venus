@@ -14,6 +14,7 @@ function createNetwork(overrides: Partial<INetwork>): INetwork {
     endpointsList: [],
     netId: 1,
     chainId: '0x1',
+    caip2ChainId: 'eip155:1',
     gasBuffer: 1,
     networkType: NetworkType.Ethereum,
     chainType: ChainType.Mainnet,
@@ -26,7 +27,7 @@ function createNetwork(overrides: Partial<INetwork>): INetwork {
 }
 
 const ethereum = createNetwork({ id: 'eth-mainnet', chainId: '0x1', netId: 1, networkType: NetworkType.Ethereum });
-const conflux = createNetwork({ id: 'core-mainnet', chainId: '0x405', netId: 1029, networkType: NetworkType.Conflux });
+const conflux = createNetwork({ id: 'core-mainnet', chainId: '0x405', caip2ChainId: 'conflux:cfx', netId: 1029, networkType: NetworkType.Conflux });
 const sender = { url: new URL('https://dapp.example/page'), isMainFrame: true };
 const origin = 'https://dapp.example';
 

@@ -9,8 +9,9 @@ import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { zeroAddress } from '@core/utils/address';
 import { useTheme } from '@react-navigation/native';
 import { type AccountSettingStackName, BackupStep1StackName, type StackScreenProps } from '@router/configs';
-import { useAccountById, useRemoveAccount, useUpdateAccountNickname } from '@service/account';
+import { useAccountAddress, useAccountById, useRemoveAccount, useUpdateAccountNickname } from '@service/account';
 import { VaultType } from '@service/core';
+import { useCurrentNetwork } from '@service/network';
 import { getErrorCode } from '@utils/error';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -25,7 +26,9 @@ const AccountConfig: React.FC<StackScreenProps<typeof AccountSettingStackName>> 
   const textinputRef = useRef<_TextInput | null>(null);
 
   const { data: account } = useAccountById(route.params.accountId);
-  const addressValue = account?.address ?? '';
+  const { data: network } = useCurrentNetwork();
+  const { data: address } = useAccountAddress(account?.id, network?.caip2ChainId);
+  const addressValue = address?.value ?? '';
   const updateNickname = useUpdateAccountNickname();
   const { mutateAsync: removeAccount, isPending: inDeleting } = useRemoveAccount();
 

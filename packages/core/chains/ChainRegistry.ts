@@ -17,7 +17,7 @@ export class ChainRegistry implements IChainRegistry {
 
   register(provider: AnyChainProvider): this {
     const key = toRegistryKey(provider.networkType, provider.chainId);
-    if (this.providers.has(key)) {
+    if (this.providers.has(key) || this.getByCaip2ChainId(provider.caip2ChainId)) {
       throw new Error(`Chain already registered: ${provider.networkType} (${provider.chainId})`);
     }
     this.providers.set(key, provider);
@@ -30,6 +30,10 @@ export class ChainRegistry implements IChainRegistry {
 
   get<TProvider extends AnyChainProvider = AnyChainProvider>(chainId: string, networkType: ChainType): TProvider | undefined {
     return this.providers.get(toRegistryKey(networkType, chainId)) as TProvider | undefined;
+  }
+
+  getByCaip2ChainId<TProvider extends AnyChainProvider = AnyChainProvider>(caip2ChainId: string): TProvider | undefined {
+    return [...this.providers.values()].find((provider) => provider.caip2ChainId === caip2ChainId) as TProvider | undefined;
   }
 
   getByType<TProvider extends AnyChainProvider = AnyChainProvider>(chainType: ChainType): TProvider[] {

@@ -16,6 +16,7 @@ import { HardwareWalletRegistry } from '@core/hardware/HardwareWalletRegistry';
 import type { Container } from 'inversify';
 import { AccountService } from './account';
 import { AccountGroupService } from './accountGroup';
+import { AddressService } from './address/AddressService';
 import { AddressValidationService } from './address/AddressValidationService';
 import { AssetDiscoveryRegistry, AssetService } from './asset';
 import { ESpaceAssetDiscoveryProvider } from './asset/discovery/providers/ESpaceAssetDiscoveryProvider';
@@ -43,6 +44,7 @@ export function registerServices(target: Container): void {
   target.bind(EndpointManager).toSelf().inSingletonScope();
   target.bind(ChainStatusService).toSelf().inSingletonScope();
   target.bind(AddressValidationService).toSelf().inSingletonScope();
+  target.bind(AddressService).toSelf().inSingletonScope();
   target.bind(VaultService).toSelf().inSingletonScope();
   target.bind(AccountGroupService).toSelf().inSingletonScope();
   target.bind(AccountService).toSelf().inSingletonScope();

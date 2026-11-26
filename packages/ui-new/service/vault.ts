@@ -1,7 +1,7 @@
 import type { CreateBSIMVaultInput, CreateHDVaultInput, CreatePrivateKeyVaultInput, CreatePublicAddressVaultInput } from '@core/services/vault/types';
 import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { getAccountRootKey } from './account';
+import { getAccountRootKey, getAddressRootKey } from './account';
 import { getAccountGroupRootKey } from './accountGroupKeys';
 import { getVaultService, type IVault } from './core';
 import { getVaultRootKey } from './vaultKeys';
@@ -69,7 +69,7 @@ export function useCreatePrivateKeyVault() {
  * Create a BSIM vault then refresh vault/account caches.
  * @example
  * const createBSIMVault = useCreateBSIMVault();
- * const vault = await createBSIMVault({ accounts: [{ index: 0, hexAddress: '0xabc...' }] });
+ * const vault = await createBSIMVault({ connectOptions: { deviceIdentifier: 'device-id' } });
  */
 export function useCreateBSIMVault() {
   const service = getVaultService();
@@ -90,7 +90,7 @@ export function useCreateBSIMVault() {
  * Create a PublicAddress vault then refresh vault/account caches.
  * @example
  * const createPubVault = useCreatePublicAddressVault();
- * const vault = await createPubVault({ hexAddress: '0xabc...' });
+ * const vault = await createPubVault({ caip2ChainId: 'eip155:1', address: '0xabc...' });
  */
 export function useCreatePublicAddressVault() {
   const service = getVaultService();
@@ -121,6 +121,7 @@ export function useDeleteVault() {
       await service.deleteVault(vaultId);
       await queryClient.invalidateQueries({ queryKey: getVaultRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAccountRootKey() });
+      await queryClient.invalidateQueries({ queryKey: getAddressRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAccountGroupRootKey() });
     },
     [service, queryClient],

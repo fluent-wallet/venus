@@ -339,7 +339,7 @@ function WalletConnectSignMessage({ navigation, route }: StackScreenProps<typeof
       </SheetScrollView>
 
       <SheetFooter style={[styles.footer, { borderColor: colors.borderFourth }]}>
-        <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAccount?.address ?? ''}>
+        <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAddress?.value ?? ''}>
           <Text style={[transactionConfirmStyle.networkName, { color: colors.textSecondary }]} numberOfLines={1}>
             on {currentNetwork?.name}
           </Text>

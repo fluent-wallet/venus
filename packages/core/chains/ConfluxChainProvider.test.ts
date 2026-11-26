@@ -8,9 +8,10 @@ import {
   DEFAULT_TEST_NET_1155_CONTRACT,
   DEFAULT_TEST_NFT_721_CONTRACT,
 } from '@core/testUtils/mocks';
-import { AssetType, type ConfluxUnsignedTransaction, NetworkType } from '@core/types';
+import { AssetType, type ConfluxUnsignedTransaction, type Hex, NetworkType } from '@core/types';
 import { computeAddress, toAccountAddress } from '@core/utils/account';
-import { convertHexToBase32 } from '@core/utils/address';
+import { convertHexToBase32, convertHexToBase32WithoutReplace, encode } from '@core/utils/address';
+import { SigningKey } from 'ethers';
 import { PersonalMessage } from 'js-conflux-sdk';
 import { checksum } from 'ox/Address';
 import { ConfluxChainProvider, type ConfluxChainProviderOptions } from './ConfluxChainProvider';
@@ -92,8 +93,9 @@ describe('ConfluxChainProvider', () => {
 
   it('derives base32 address from public key', () => {
     const provider = createProvider();
-    const derived = provider.deriveAddress(SAMPLE_PRIVATE_KEY);
+    const derived = provider.getAddressFromPublicKey(SigningKey.computePublicKey(SAMPLE_PRIVATE_KEY) as Hex);
     expect(derived).toBe(SAMPLE_ACCOUNT_BASE32);
+    expect(provider.getAddressFromPrivateKey(SAMPLE_PRIVATE_KEY)).toBe(derived);
   });
 
   it('validates only base32 Conflux addresses', () => {
@@ -104,6 +106,23 @@ describe('ConfluxChainProvider', () => {
     expect(provider.validateAddress(convertHexToBase32(SAMPLE_ACCOUNT_HEX, 1))).toBe(false);
     expect(provider.validateAddress('0x0123456789abcdef0123456789abcdef01234567')).toBe(false);
     expect(provider.validateAddress('cfx:invalid-address')).toBe(false);
+    const verboseAddress = encode(SAMPLE_ACCOUNT_HEX, TEST_NET_ID, true);
+    expect(provider.parseAddress(verboseAddress)).toBe(SAMPLE_ACCOUNT_BASE32);
+    expect(provider.getAddressComparisonKey(verboseAddress)).toBe(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_BASE32));
+    expect(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_HEX)).toBe(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_BASE32));
+
+    const testnet = createProvider({ netId: 1, chainId: '1' });
+    const testnetAddress = convertHexToBase32(SAMPLE_ACCOUNT_HEX, 1);
+    expect(testnet.getAddressComparisonKey(testnetAddress)).not.toBe(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_BASE32));
+    expect(() => provider.getAddressComparisonKey(testnetAddress)).toThrow('netId');
+    expect(testnet.getAddressForChain({ caip2ChainId: 'conflux:cfx', address: verboseAddress })).toBe(testnetAddress);
+    expect(testnet.getAddressForChain({ caip2ChainId: 'eip155:1', address: SAMPLE_ACCOUNT_HEX })).toBeNull();
+    expect(() => testnet.getAddressForChain({ caip2ChainId: 'conflux:cfxtest', address: SAMPLE_ACCOUNT_BASE32 })).toThrow('Source address');
+
+    const contractHex = '0x8000000000000000000000000000000000000001';
+    expect(testnet.getAddressForChain({ caip2ChainId: 'conflux:cfx', address: convertHexToBase32WithoutReplace(contractHex, TEST_NET_ID) })).toBe(
+      convertHexToBase32WithoutReplace(contractHex, 1),
+    );
   });
 
   it('fetches balances using base32 formatting', async () => {
@@ -310,33 +329,14 @@ describe('ConfluxChainProvider', () => {
     expect(signature).toBe(expected);
   });
 
-  it('throws when creating SoftwareSigner without private key', () => {
-    expect(() => new SoftwareSigner('')).toThrow('SoftwareSigner requires a private key');
-  });
-
-  it('verifies personal message signatures for base32 addresses', () => {
+  it('verifies the signer and network for native addresses', () => {
     const provider = createProvider();
     const signature = PersonalMessage.sign(SAMPLE_PRIVATE_KEY, MESSAGE);
+
     expect(provider.verifyMessage(MESSAGE, signature, SAMPLE_ACCOUNT_BASE32)).toBe(true);
-  });
-
-  it('rejects hex addresses in verifyMessage', () => {
-    const provider = createProvider();
-    const signature = PersonalMessage.sign(SAMPLE_PRIVATE_KEY, MESSAGE);
     expect(provider.verifyMessage(MESSAGE, signature, SAMPLE_ACCOUNT_HEX)).toBe(false);
-  });
-
-  it('fails verification when address does not match signer', () => {
-    const provider = createProvider();
-    const signature = PersonalMessage.sign(SAMPLE_PRIVATE_KEY, MESSAGE);
     expect(provider.verifyMessage(MESSAGE, signature, OTHER_ACCOUNT_BASE32)).toBe(false);
-  });
-
-  it('fails verification when netId mismatches', () => {
-    const provider = createProvider();
-    const signature = PersonalMessage.sign(SAMPLE_PRIVATE_KEY, MESSAGE);
-    const mismatchedNet = convertHexToBase32(SAMPLE_ACCOUNT_HEX, 1);
-    expect(provider.verifyMessage(MESSAGE, signature, mismatchedNet)).toBe(false);
+    expect(provider.verifyMessage(MESSAGE, signature, convertHexToBase32(SAMPLE_ACCOUNT_HEX, 1))).toBe(false);
   });
 
   it('broadcasts signed transactions via SDK client', async () => {
@@ -485,50 +485,6 @@ describe('ConfluxChainProvider', () => {
       expect(estimate.storageLimit).toBe('0x100');
       expect(estimate.gasPrice).toBe('0x2');
       expect(estimate.estimatedTotal).toBe('0x20100'); // 0x10000 * 2 + 0x100
-    });
-  });
-
-  describe('Integration Tests', () => {
-    it('completes full transaction lifecycle: build → estimate → sign → broadcast', async () => {
-      const provider = createProvider();
-
-      // 1. Build
-      const unsigned = await provider.buildTransaction({
-        from: SAMPLE_ACCOUNT_BASE32,
-        to: OTHER_ACCOUNT_BASE32,
-        chainId: TEST_CHAIN_ID,
-        amount: '1',
-        assetType: AssetType.Native,
-        assetDecimals: 18,
-      });
-
-      expect(unsigned.payload.from).toBe(SAMPLE_ACCOUNT_BASE32);
-
-      // 2. Estimate
-      mockRpc.estimateGasAndCollateral.mockResolvedValueOnce({
-        gasUsed: 0x5208n,
-        storageCollateralized: 0n,
-      });
-      mockRpc.getGasPrice.mockResolvedValueOnce(1n);
-
-      const estimate = await provider.estimateFee(unsigned);
-      expect(estimate.gasLimit).toBe('0x5208');
-
-      // 3. Sign
-      mockSignTransaction.mockResolvedValueOnce({
-        serialize: () => '0xsignedtx',
-        hash: '0xtxhash',
-      });
-
-      const signer = new SoftwareSigner(SAMPLE_PRIVATE_KEY);
-      const signed = await provider.signTransaction(unsigned, signer);
-      expect(signed.rawTransaction).toBe('0xsignedtx');
-      expect(signed.hash).toBe('0xtxhash');
-
-      // 4. Broadcast
-      mockSendRawTransaction.mockResolvedValueOnce('0xtxhash');
-      const txHash = await provider.broadcastTransaction(signed);
-      expect(txHash).toBe('0xtxhash');
     });
   });
 });

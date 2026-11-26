@@ -4,10 +4,10 @@ import type { CoreEventMap } from '@core/modules/eventBus/eventMap';
 import type { RuntimeScheduler } from '@core/runtime/types';
 import type { AccountService } from '@core/services/account';
 import type { NetworkService } from '@core/services/network';
-import type { IChainProvider } from '@core/types';
+import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { NetworkType } from '@core/types';
 import { TxSyncScheduler } from './TxSyncScheduler';
-import type { TxSyncService } from './TxSyncService';
+import type { TxSyncActiveKey, TxSyncRefreshResult, TxSyncService } from './TxSyncService';
 
 const createSchedulerStub = () => {
   type TimeoutEntry = { handler: () => void; runAtMs: number };
@@ -118,7 +118,13 @@ describe('TxSyncScheduler', () => {
 
     const eventBus = new InMemoryEventBus<CoreEventMap>({ assertSerializable: false });
 
-    const scanActiveKeysMock = jest.fn(async () => []);
+    let resolveScan!: (keys: TxSyncActiveKey[]) => void;
+    const scanActiveKeysMock = jest.fn(
+      () =>
+        new Promise<TxSyncActiveKey[]>((resolve) => {
+          resolveScan = resolve;
+        }),
+    );
     const refreshKeyMock = jest.fn(async () => idleRefreshResult);
     const txSyncService: Pick<TxSyncService, 'scanActiveKeys' | 'refreshKey'> = {
       scanActiveKeys: scanActiveKeysMock as unknown as TxSyncService['scanActiveKeys'],
@@ -126,20 +132,26 @@ describe('TxSyncScheduler', () => {
     };
 
     const accountService: Pick<AccountService, 'getCurrentAccount'> = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId: 'addr1' })) as unknown as AccountService['getCurrentAccount'],
+      getCurrentAccount: jest.fn(async () => ({ id: 'acc1' })) as unknown as AccountService['getCurrentAccount'],
     };
 
     const networkService: Pick<NetworkService, 'getCurrentNetwork'> = {
-      getCurrentNetwork: jest.fn(async () => ({ id: 'net1' })) as unknown as NetworkService['getCurrentNetwork'],
+      getCurrentNetwork: jest.fn(async () => ({ id: 'net1', caip2ChainId: 'eip155:1' })) as unknown as NetworkService['getCurrentNetwork'],
     };
 
-    const getProvider = jest.fn(async (): Promise<IChainProvider> => {
-      return { chainId: '1', networkType: NetworkType.Ethereum, rpc: { request: jest.fn(), batch: jest.fn() } } as unknown as IChainProvider;
-    });
+    const getProvider = jest.fn(async () => new StubChainProvider({ chainId: '1', networkType: NetworkType.Ethereum }));
 
     const schedulerInstance = new TxSyncScheduler({
       eventBus,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async ({ accountId, caip2ChainId }: { accountId: string; caip2ChainId: string }) => ({
+          accountId,
+          caip2ChainId,
+          addressId: caip2ChainId === 'eip155:2' ? 'addr2' : 'addr1',
+          address: '0xabc',
+        })),
+      },
       networkService,
       txSyncService,
       getProvider,
@@ -165,7 +177,7 @@ describe('TxSyncScheduler', () => {
     expect(scanActiveKeysMock).toHaveBeenCalledTimes(1);
 
     eventBus.emit('account/current-changed', {
-      account: { currentAddressId: 'addr2' } as unknown as CoreEventMap['account/current-changed']['account'],
+      account: { id: 'acc2' } as unknown as CoreEventMap['account/current-changed']['account'],
     });
     eventBus.emit('network/current-changed', {
       network: { id: 'net2' } as unknown as CoreEventMap['network/current-changed']['network'],
@@ -175,40 +187,57 @@ describe('TxSyncScheduler', () => {
     const callsAfterStop = refreshKeyMock.mock.calls.length;
     advanceBy(60_000);
     expect(refreshKeyMock).toHaveBeenCalledTimes(callsAfterStop);
+
+    schedulerInstance.start();
+    resolveScan([{ key: { addressId: 'stale-address', networkId: 'old-network' }, nextPollKind: 'high' }]);
+    await drainImmediateWork(flushTimeouts);
+    expect(refreshKeyMock).not.toHaveBeenCalledWith(expect.objectContaining({ addressId: 'stale-address' }));
+    schedulerInstance.stop();
   });
 
-  it('network change recomputes high key using account.currentAddressId for selected network', async () => {
-    const { scheduler, flushTimeouts, now } = createSchedulerStub();
+  it('network change resolves the current account address on the explicit selected chain', async () => {
+    const { scheduler, flushTimeouts, advanceBy, now } = createSchedulerStub();
 
     const eventBus = new InMemoryEventBus<CoreEventMap>({ assertSerializable: false });
 
     const scanActiveKeysMock = jest.fn(async () => []);
-    const refreshKeyMock = jest.fn(async () => idleRefreshResult);
+    let resolveFirstPoll!: (result: TxSyncRefreshResult) => void;
+    const pendingRefreshResult: TxSyncRefreshResult = { ...idleRefreshResult, nextPollKind: 'high', hasHighPriorityWork: true };
+    const refreshKeyMock = jest.fn(async ({ addressId }: { addressId: string }): Promise<TxSyncRefreshResult> => {
+      if (addressId !== 'addr1') return idleRefreshResult;
+      if (!resolveFirstPoll)
+        return new Promise<TxSyncRefreshResult>((resolve) => {
+          resolveFirstPoll = resolve;
+        });
+      return pendingRefreshResult;
+    });
     const txSyncService: Pick<TxSyncService, 'scanActiveKeys' | 'refreshKey'> = {
       scanActiveKeys: scanActiveKeysMock as unknown as TxSyncService['scanActiveKeys'],
       refreshKey: refreshKeyMock as unknown as TxSyncService['refreshKey'],
     };
 
-    let currentAddressId = 'addr1';
+    let currentNetwork = { id: 'net1', caip2ChainId: 'eip155:1' };
     const accountService: Pick<AccountService, 'getCurrentAccount'> = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId })) as unknown as AccountService['getCurrentAccount'],
+      getCurrentAccount: jest.fn(async () => ({ id: 'acc1' })) as unknown as AccountService['getCurrentAccount'],
     };
 
     const networkService: Pick<NetworkService, 'getCurrentNetwork'> = {
-      getCurrentNetwork: jest.fn(async () => ({ id: 'net1' })) as unknown as NetworkService['getCurrentNetwork'],
+      getCurrentNetwork: jest.fn(async () => currentNetwork) as unknown as NetworkService['getCurrentNetwork'],
     };
 
-    const provider: IChainProvider = {
-      chainId: '1',
-      networkType: NetworkType.Ethereum,
-      rpc: { request: jest.fn(), batch: jest.fn() },
-      batchCall: jest.fn(),
-    } as unknown as IChainProvider;
-    const getProvider = jest.fn(async (): Promise<IChainProvider> => provider);
+    const getProvider = jest.fn(async () => new StubChainProvider({ chainId: '1', networkType: NetworkType.Ethereum }));
 
     const schedulerInstance = new TxSyncScheduler({
       eventBus,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async ({ accountId, caip2ChainId }: { accountId: string; caip2ChainId: string }) => ({
+          accountId,
+          caip2ChainId,
+          addressId: caip2ChainId === 'eip155:2' ? 'addr2' : 'addr1',
+          address: '0xabc',
+        })),
+      },
       networkService,
       txSyncService,
       getProvider,
@@ -226,14 +255,23 @@ describe('TxSyncScheduler', () => {
 
     expect(refreshKeyMock).toHaveBeenCalledWith(expect.objectContaining({ addressId: 'addr1', networkId: 'net1' }));
 
-    currentAddressId = 'addr2';
+    currentNetwork = { id: 'net2', caip2ChainId: 'eip155:2' };
     eventBus.emit('network/current-changed', {
-      network: { id: 'net2' } as unknown as CoreEventMap['network/current-changed']['network'],
+      network: currentNetwork as unknown as CoreEventMap['network/current-changed']['network'],
     });
 
     await drainImmediateWork(flushTimeouts);
 
     expect(refreshKeyMock).toHaveBeenCalledWith(expect.objectContaining({ addressId: 'addr2', networkId: 'net2' }));
+    resolveFirstPoll(pendingRefreshResult);
+    await drainImmediateWork(flushTimeouts);
+    expect(refreshKeyMock.mock.calls.filter(([key]) => key.addressId === 'addr1')).toHaveLength(1);
+
+    advanceBy(10_000);
+    await drainImmediateWork(flushTimeouts);
+    expect(refreshKeyMock.mock.calls.filter(([key]) => key.addressId === 'addr1')).toHaveLength(2);
+    expect(refreshKeyMock).toHaveBeenLastCalledWith(expect.objectContaining({ addressId: 'addr1', networkId: 'net1' }));
+    schedulerInstance.stop();
   });
 
   it('uses background cadence when only finality tracking remains for the high key', async () => {
@@ -255,24 +293,26 @@ describe('TxSyncScheduler', () => {
     };
 
     const accountService: Pick<AccountService, 'getCurrentAccount'> = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId: 'addr1' })) as unknown as AccountService['getCurrentAccount'],
+      getCurrentAccount: jest.fn(async () => ({ id: 'acc1' })) as unknown as AccountService['getCurrentAccount'],
     };
 
     const networkService: Pick<NetworkService, 'getCurrentNetwork'> = {
-      getCurrentNetwork: jest.fn(async () => ({ id: 'net1' })) as unknown as NetworkService['getCurrentNetwork'],
+      getCurrentNetwork: jest.fn(async () => ({ id: 'net1', caip2ChainId: 'eip155:1' })) as unknown as NetworkService['getCurrentNetwork'],
     };
 
-    const provider: IChainProvider = {
-      chainId: '1',
-      networkType: NetworkType.Ethereum,
-      rpc: { request: jest.fn(), batch: jest.fn() },
-      batchCall: jest.fn(),
-    } as unknown as IChainProvider;
-    const getProvider = jest.fn(async (): Promise<IChainProvider> => provider);
+    const getProvider = jest.fn(async () => new StubChainProvider({ chainId: '1', networkType: NetworkType.Ethereum }));
 
     const schedulerInstance = new TxSyncScheduler({
       eventBus,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async ({ accountId, caip2ChainId }: { accountId: string; caip2ChainId: string }) => ({
+          accountId,
+          caip2ChainId,
+          addressId: caip2ChainId === 'eip155:2' ? 'addr2' : 'addr1',
+          address: '0xabc',
+        })),
+      },
       networkService,
       txSyncService,
       getProvider,
@@ -297,5 +337,6 @@ describe('TxSyncScheduler', () => {
     advanceBy(50_001);
     await drainImmediateWork(flushTimeouts);
     expect(refreshKeyMock).toHaveBeenCalledTimes(2);
+    schedulerInstance.stop();
   });
 });

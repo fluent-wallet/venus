@@ -2,6 +2,7 @@ import type { Database } from '@core/database';
 import type { Address as DbAddress } from '@core/database/models/Address';
 import { type Asset, AssetSource, AssetType as DbAssetType } from '@core/database/models/Asset';
 import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { RuntimeConfig } from '@core/runtime/types';
@@ -32,12 +33,12 @@ export class NftService {
 
   async listCollections(params: { addressId: string }): Promise<INftCollection[]> {
     const address = await this.database.get<DbAddress>(TableName.Address).find(params.addressId);
-    const network = await address.network.fetch();
+    const network = await this.getAddressNetwork(address);
 
     const baseUrl = this.getScanOpenApiBaseUrl(network);
     if (!baseUrl) return [];
 
-    const remoteCollections = await this.fetchCollectionsFromScan({ baseUrl, ownerHex: address.hex });
+    const remoteCollections = await this.fetchCollectionsFromScan({ baseUrl, ownerAddress: address.address });
     if (!remoteCollections.length) return [];
 
     const remoteByContract = new Map(remoteCollections.map((collection) => [collection.contract.toLowerCase(), collection]));
@@ -97,13 +98,13 @@ export class NftService {
 
   async getItemsPage(params: { addressId: string; contractAddress: string; cursor: string }): Promise<INftItemsPage> {
     const address = await this.database.get<DbAddress>(TableName.Address).find(params.addressId);
-    const network = await address.network.fetch();
+    const network = await this.getAddressNetwork(address);
     const baseUrl = this.getScanOpenApiBaseUrl(network);
     if (!baseUrl) return { items: [], nextCursor: null };
 
     const page = await fetchNftItemsPageFromConfluxScan({
       baseUrl,
-      ownerAddress: address.hex,
+      ownerAddress: address.address,
       contractAddress: params.contractAddress,
       cursor: params.cursor,
     });
@@ -119,17 +120,23 @@ export class NftService {
     };
   }
 
+  private async getAddressNetwork(address: DbAddress): Promise<Network> {
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
+    if (!network) throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
+    return network;
+  }
+
   private getScanOpenApiBaseUrl(network: Pick<Network, 'networkType' | 'chainId'>): string | null {
     if (network.networkType !== NetworkType.Ethereum) return null;
     return this.config?.nft?.scanOpenApiByKey?.[buildScanOpenApiKey(network)] ?? null;
   }
 
-  private async fetchCollectionsFromScan(params: { baseUrl: string; ownerHex: string }): Promise<ScanNftCollection[]> {
+  private async fetchCollectionsFromScan(params: { baseUrl: string; ownerAddress: string }): Promise<ScanNftCollection[]> {
     const fetchByType = async (tokenType: NftCollectionType) => {
       const collections: ScanNftCollection[] = [];
       for (let skip = 0; ; skip += NFT_COLLECTIONS_PAGE_SIZE) {
         const url = new URL('/account/tokens', params.baseUrl);
-        url.searchParams.set('account', params.ownerHex);
+        url.searchParams.set('account', params.ownerAddress);
         url.searchParams.set('tokenType', tokenType);
         url.searchParams.set('skip', String(skip));
         url.searchParams.set('limit', String(NFT_COLLECTIONS_PAGE_SIZE));

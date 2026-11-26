@@ -1,16 +1,16 @@
 import { useMemo } from 'react';
-import { useAccounts, useCurrentAccount } from './account';
+import { type AccountListItem, useAccountsWithAddresses, useCurrentAccount } from './account';
 import { useAccountGroups } from './accountGroup';
-import { type IAccount, type IAccountGroup, VaultType } from './core';
+import { type IAccountGroup, VaultType } from './core';
 
 export type AccountSection = {
   key: string;
   group: IAccountGroup;
-  data: IAccount[];
+  data: AccountListItem[];
 };
 
-export function buildAccountSections(accounts: readonly IAccount[], groups: readonly IAccountGroup[]): AccountSection[] {
-  const accountsByGroup = new Map<string, IAccount[]>();
+export function buildAccountSections(accounts: readonly AccountListItem[], groups: readonly IAccountGroup[]): AccountSection[] {
+  const accountsByGroup = new Map<string, AccountListItem[]>();
   for (const account of accounts) {
     if (account.hidden) continue;
     const groupAccounts = accountsByGroup.get(account.accountGroupId);
@@ -29,7 +29,7 @@ export function buildAccountSections(accounts: readonly IAccount[], groups: read
 }
 
 export function useAccountSections() {
-  const accounts = useAccounts(false);
+  const accounts = useAccountsWithAddresses(false);
   const groups = useAccountGroups(true);
   const { data: currentAccount } = useCurrentAccount();
   const sections = useMemo(() => buildAccountSections(accounts.data ?? [], groups.data ?? []), [accounts.data, groups.data]);

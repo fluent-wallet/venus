@@ -19,6 +19,7 @@ import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { Logger } from '@core/runtime/types';
 import {
   type AccountService,
+  type AddressService,
   type NetworkService,
   parseEvmRpcTransactionRequest,
   parseSignMessageParameters,
@@ -49,14 +50,6 @@ const isSupportedSessionRequestMethod = (value: unknown): value is SupportedSess
   if (typeof value !== 'string') return false;
   return (SUPPORTED_SESSION_REQUEST_METHODS as readonly string[]).includes(value);
 };
-
-function toWalletConnectChainId(chainId: string): string | null {
-  try {
-    return `eip155:${BigInt(chainId).toString(10)}`;
-  } catch {
-    return null;
-  }
-}
 
 export type WalletConnectSessionSnapshot = {
   topic: string;
@@ -92,6 +85,7 @@ export type WalletConnectServiceOptions = {
 
   externalRequests?: ExternalRequestsService;
   accountService?: AccountService;
+  addressService: AddressService;
   networkService?: NetworkService;
   signingService: SigningService;
   transactionService?: TransactionService;
@@ -109,6 +103,7 @@ export class WalletConnectService {
 
   private readonly externalRequests?: ExternalRequestsService;
   private readonly accountService?: AccountService;
+  private readonly addressService: AddressService;
   private readonly networkService?: NetworkService;
   private readonly signingService: SigningService;
   private readonly transactionService?: TransactionService;
@@ -132,6 +127,7 @@ export class WalletConnectService {
 
     this.externalRequests = options.externalRequests;
     this.accountService = options.accountService;
+    this.addressService = options.addressService;
     this.networkService = options.networkService;
     this.signingService = options.signingService;
     this.transactionService = options.transactionService;
@@ -502,8 +498,11 @@ export class WalletConnectService {
       }
 
       const account = await this.accountService.getCurrentAccount();
-      const address = account?.address;
-      if (!address || typeof address !== 'string' || !address.startsWith('0x')) {
+      const accountAddress = account
+        ? await this.addressService.getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: currentNetwork.caip2ChainId })
+        : null;
+      const address = accountAddress?.address;
+      if (!address) {
         throw new CoreError({ code: WC_APPROVE_SESSION_FAILED, message: 'Missing EVM hex address.' });
       }
 
@@ -570,15 +569,16 @@ export class WalletConnectService {
       let currentAddress: string | null = null;
       try {
         const currentNetwork = await this.networkService.getCurrentNetwork();
-        const expectedChainId = toWalletConnectChainId(currentNetwork.chainId);
+        const expectedChainId = currentNetwork.caip2ChainId;
 
-        if (currentNetwork.networkType !== NetworkType.Ethereum || !expectedChainId || expectedChainId !== chainId) {
+        if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== chainId) {
           await this.safeRespondSessionRequestError({ client, topic, id, code: 4902, message: 'network is not match' });
           return;
         }
 
         const account = await this.accountService.getCurrentAccount();
-        currentAddress = typeof account?.address === 'string' && account.address ? account.address : null;
+        const address = account ? await this.addressService.getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: chainId }) : null;
+        currentAddress = address?.address ?? null;
       } catch (error) {
         const rpcError = this.mapApproveError(error);
         await this.safeRespondSessionRequestError({ client, topic, id, ...rpcError });
@@ -689,9 +689,9 @@ export class WalletConnectService {
       }
 
       const currentNetwork = await this.networkService.getCurrentNetwork();
-      const expectedChainId = toWalletConnectChainId(currentNetwork.chainId);
+      const expectedChainId = currentNetwork.caip2ChainId;
 
-      if (currentNetwork.networkType !== NetworkType.Ethereum || !expectedChainId || expectedChainId !== params.chainId) {
+      if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== params.chainId) {
         this.logger.warn('WalletConnectService:session-request:chain-mismatch', {
           requestChainId: params.chainId,
           expectedChainId,
@@ -711,7 +711,8 @@ export class WalletConnectService {
 
       const account = await this.accountService.getCurrentAccount();
       const accountId = account?.id;
-      const addressId = account?.currentAddressId;
+      const address = accountId ? await this.addressService.getAddressByAccountAndChain({ accountId, caip2ChainId: params.chainId }) : null;
+      const addressId = address?.addressId;
 
       if (!accountId || !addressId) {
         this.logger.warn('WalletConnectService:session-request:unauthorized', { topic: params.topic, id: params.id, hasAccountId: Boolean(accountId) });
@@ -979,12 +980,7 @@ export class WalletConnectService {
     }
 
     const networks = await this.networkService.getAllNetworks();
-    const supportedByWallet = new Set(
-      networks
-        .filter((n) => n.networkType === NetworkType.Ethereum)
-        .map((n) => toWalletConnectChainId(n.chainId))
-        .filter((chainId): chainId is string => chainId !== null),
-    );
+    const supportedByWallet = new Set(networks.filter((network) => network.networkType === NetworkType.Ethereum).map((network) => network.caip2ChainId));
     const supported =
       Array.isArray(this.allowedEip155Chains) && this.allowedEip155Chains.length > 0
         ? new Set(this.allowedEip155Chains.filter((chain) => supportedByWallet.has(chain)))

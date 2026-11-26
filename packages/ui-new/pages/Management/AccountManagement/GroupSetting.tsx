@@ -17,7 +17,7 @@ import {
   type StackNavigation,
   type StackScreenProps,
 } from '@router/configs';
-import { useAccountsOfGroup } from '@service/account';
+import { useGroupAccountsWithAddresses } from '@service/account';
 import { useAccountGroup, useRemoveAccountGroup, useUpdateAccountGroupNickname } from '@service/accountGroup';
 import { getHardwareWalletService, VaultType } from '@service/core';
 import { getErrorCode } from '@utils/error';
@@ -35,7 +35,7 @@ const GroupConfig: React.FC<StackScreenProps<typeof GroupSettingStackName>> = ({
   const textinputRef = useRef<_TextInput | null>(null);
 
   const { data: accountGroup } = useAccountGroup(route.params.groupId, true);
-  const { data: accounts = [] } = useAccountsOfGroup(route.params.groupId, true);
+  const { data: accounts = [] } = useGroupAccountsWithAddresses(route.params.groupId, true);
   const rootNavigation = useNavigation<StackNavigation>();
   const updateGroupNickname = useUpdateAccountGroupNickname();
   const { mutateAsync: removeGroup, isPending: inDeleting } = useRemoveAccountGroup();

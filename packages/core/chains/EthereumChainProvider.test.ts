@@ -4,7 +4,7 @@ import ESpaceWalletABI from '@core/contracts/ABI/ESpaceWallet';
 import { SoftwareSigner } from '@core/signers';
 import { createMockEthersProvider, DEFAULT_HEX_ADDRESS, DEFAULT_PRIVATE_KEY } from '@core/testUtils/mocks';
 import { AssetType, type EvmUnsignedTransaction, type Hex, NetworkType } from '@core/types';
-import { Interface, JsonRpcProvider, Transaction, toUtf8Bytes, Wallet } from 'ethers';
+import { Interface, JsonRpcProvider, SigningKey, Transaction, toUtf8Bytes, Wallet } from 'ethers';
 import { EndpointManager } from './EndpointManager';
 import { EthereumChainProvider, type EthereumChainProviderOptions } from './EthereumChainProvider';
 
@@ -88,15 +88,16 @@ describe('EthereumChainProvider', () => {
     expect(() => createProvider({ chainId: 'abc' })).toThrow('Invalid chainId');
     expect(() => createProvider({ chainId: '0' })).toThrow('Invalid chainId');
   });
-  it('rejects invalid chainId formats', () => {
-    expect(() => createProvider({ chainId: '-1' })).toThrow('Invalid chainId');
-    expect(() => createProvider({ chainId: 'abc' })).toThrow('Invalid chainId');
-    expect(() => createProvider({ chainId: '0' })).toThrow('Invalid chainId');
-  });
   it('derives and validates checksum addresses', () => {
     const provider = createProvider();
 
-    expect(provider.deriveAddress(SAMPLE_PUBLIC_KEY)).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressFromPublicKey(SAMPLE_PUBLIC_KEY)).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressFromPrivateKey(SAMPLE_PRIVATE_KEY)).toBe(
+      provider.getAddressFromPublicKey(SigningKey.computePublicKey(SAMPLE_PRIVATE_KEY) as Hex),
+    );
+    expect(provider.getAddressForChain({ caip2ChainId: 'eip155:1030', address: EXPECTED_ADDRESS })).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressForChain({ caip2ChainId: 'conflux:cfx', address: EXPECTED_ADDRESS })).toBeNull();
+    expect(provider.getAddressComparisonKey(EXPECTED_ADDRESS.toLowerCase())).toBe(provider.getAddressComparisonKey(EXPECTED_ADDRESS));
     expect(provider.validateAddress(EXPECTED_ADDRESS)).toBe(true);
     expect(provider.validateAddress('0x123')).toBe(false);
   });

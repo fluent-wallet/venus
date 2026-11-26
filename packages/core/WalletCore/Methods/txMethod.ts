@@ -1,4 +1,5 @@
 import type { Address } from '@core/database/models/Address';
+import { queryNetworkByCaip2ChainId } from '@core/database/models/Network/query';
 import type { Tx } from '@core/database/models/Tx';
 import { TxSource, TxStatus } from '@core/database/models/Tx/type';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -61,7 +62,7 @@ export class TxMethod {
         ),
       ]);
       let asset: Asset | undefined;
-      const network = await address.network;
+      const network = await queryNetworkByCaip2ChainId(address.caip2ChainId);
       if (params.extraParams.assetType === AssetType.Native) {
         asset = (await network.assets).find((i) => i.type === AssetType.Native);
       } else if (params.extraParams.contractAddress) {
@@ -131,7 +132,7 @@ export class TxMethod {
   createTxPayload(params: createTxPayloadParams): Promise<void>;
   async createTxPayload({ tx, address, epochHeight }: createTxPayloadParams, prepareCreate?: true) {
     const from = tx.from ?? (await address?.getValue());
-    const chainId = (await address?.network)?.chainId;
+    const chainId = address ? (await queryNetworkByCaip2ChainId(address.caip2ChainId)).chainId : undefined;
     const txPayload = _createTxPayload(
       {
         type: String(tx.type),
@@ -183,7 +184,7 @@ export class TxMethod {
     try {
       const { originTx, tx: txData, epochHeight, txRaw, txHash, sendAt, signature, speedupAction } = params;
       const [address, app] = await Promise.all([originTx.address, originTx.app]);
-      const network = await address.network;
+      const network = await queryNetworkByCaip2ChainId(address.caip2ChainId);
       const asset = speedupAction === SpeedUpAction.Cancel ? (await network.assets).find((i) => i.type === AssetType.Native) : await originTx.asset;
       const [txPayload, txExtra] = await Promise.all([
         this.createTxPayload(

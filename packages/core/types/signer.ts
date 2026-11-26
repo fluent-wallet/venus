@@ -28,8 +28,8 @@ export interface HardwareAccount {
   index: number;
   address: Address;
   chainType: ChainType;
-  derivationPath?: string;
-  publicKey?: Hex;
+  derivationPath: string;
+  publicKey: Hex;
 }
 
 export interface HardwareWalletCapabilities {

@@ -8,7 +8,7 @@ import { NetworkType } from '@core/utils/consts';
 import useInAsync from '@hooks/useInAsync';
 import { useTheme } from '@react-navigation/native';
 import { AccountSelectorStackName, type StackScreenProps, type WalletConnectProposalStackName } from '@router/configs';
-import { useCurrentAccount } from '@service/account';
+import { useCurrentAccount, useCurrentAddress } from '@service/account';
 import { getExternalRequestsService, getRuntimeConfig } from '@service/core';
 import { useNetworks } from '@service/network';
 import { Image } from 'expo-image';
@@ -52,7 +52,6 @@ export default function WalletConnectProposal({ navigation, route }: StackScreen
   const metadata = runtimeRequest?.metadata ?? {};
 
   const name = typeof metadata?.name === 'string' ? metadata.name : '';
-  const description = typeof metadata?.description === 'string' ? metadata.description : '';
   const url = typeof metadata?.url === 'string' && metadata.url ? metadata.url : (runtimeRequest?.origin ?? '');
   const icons = Array.isArray(metadata?.icons) ? (metadata.icons as unknown[]).filter((x): x is string => typeof x === 'string') : [];
 
@@ -65,14 +64,15 @@ export default function WalletConnectProposal({ navigation, route }: StackScreen
     Array.isArray(allowedEip155Chains) && allowedEip155Chains.length > 0 ? requestedChains.filter((c) => allowedEip155Chains.includes(c)) : requestedChains;
 
   const connectedNetworks = networks
-    .filter((n) => n.networkType === NetworkType.Ethereum && displayChains.includes(`eip155:${n.netId}`))
+    .filter((n) => n.networkType === NetworkType.Ethereum && displayChains.includes(n.caip2ChainId))
     .map((n) => ({ icon: n.icon ?? '', name: n.name, netId: n.netId, id: n.id, networkType: n.networkType }));
 
   const { colors } = useTheme();
   const { t } = useTranslation();
 
   const { data: currentAccount } = useCurrentAccount();
-  const currentAddressValue = currentAccount?.address ?? '';
+  const { data: currentAddress } = useCurrentAddress();
+  const currentAddressValue = currentAddress?.value ?? '';
 
   const isHTTPS = url.startsWith('https://');
 

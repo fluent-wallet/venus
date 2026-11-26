@@ -8,7 +8,9 @@ import { WalletConnectService } from '@core/modules/walletConnect';
 import type { RuntimeConfig } from '@core/runtime/types';
 import {
   AccountGroupService,
+  type AccountPreview,
   AccountService,
+  AddressService,
   AddressValidationService,
   AssetService,
   type BrowserHistoryItem,
@@ -19,6 +21,7 @@ import {
   type IAccount,
   type IAccountGroup,
   type IActivityTransaction,
+  type IAddress,
   type IAsset,
   type INetwork,
   type INftCollection,
@@ -45,7 +48,7 @@ import type { Container } from 'inversify';
 let uiServiceContainer: Container | null = null;
 let uiQueryClient: QueryClient | null = null;
 
-export type { IAccount, INetwork, IAsset, ITransaction, IVault, RecentlyAddress };
+export type { AccountPreview, IAccount, IAddress, INetwork, IAsset, ITransaction, IVault, RecentlyAddress };
 export type { IAccountGroup };
 export type { INftCollection, INftItem, INftItemsPage };
 export type { IActivityTransaction, ITransactionDetail };
@@ -79,6 +82,10 @@ export function getQueryClient(): QueryClient {
 
 export function getAccountService(): AccountService {
   return getContainer().get(AccountService);
+}
+
+export function getAddressService(): AddressService {
+  return getContainer().get(AddressService);
 }
 
 export function getAccountGroupService(): AccountGroupService {

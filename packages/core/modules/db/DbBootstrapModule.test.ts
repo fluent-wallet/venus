@@ -11,7 +11,7 @@ import { EventBusModule } from '@core/modules/eventBus';
 import { ModuleManager } from '@core/runtime/ModuleManager';
 import { NetworkService } from '@core/services/network';
 import { createPassthroughTestCryptoTool, createSilentLogger, mockDatabase } from '@core/testUtils/mocks';
-import { DEFAULT_CFX_HDPATH, DEFAULT_ETH_HDPATH, Networks, NetworkType } from '@core/utils/consts';
+import { Networks } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import { Container } from 'inversify';
 import { AuthModule } from '../auth';
@@ -57,13 +57,10 @@ describe('DbBootstrapModule', () => {
       expect(network.name).toBe(def.name);
       expect(network.endpoint).toBe(def.endpoint);
       expect(network.netId).toBe(def.netId);
+      expect(network.caip2ChainId).toBe(def.caip2ChainId);
       expect(network.chainType).toBe(def.chainType);
       expect(network.selected).toBe(key === expectedSelectedKey);
       expect(network.endpointsList.some((e) => e.endpoint === def.endpoint && e.type === 'inner')).toBe(true);
-
-      const hdPath = await network.hdPath.fetch();
-      const expectedHdPathValue = def.hdPathIndex === 0 ? DEFAULT_CFX_HDPATH : DEFAULT_ETH_HDPATH;
-      expect(hdPath.value).toBe(expectedHdPathValue);
 
       const rules = await database.get<AssetRule>(TableName.AssetRule).query(Q.where('network_id', network.id), Q.where('index', 0)).fetch();
 
@@ -88,8 +85,8 @@ describe('DbBootstrapModule', () => {
     }
 
     const networkService = container.get(NetworkService);
-    const ethereum = await networkService.getNetworkByChain(NetworkType.Ethereum, '0x1');
-    const conflux = await networkService.getNetworkByChain(NetworkType.Conflux, '0x1');
+    const ethereum = await networkService.getNetworkByCaip2ChainId('eip155:1');
+    const conflux = await networkService.getNetworkByCaip2ChainId('conflux:cfxtest');
     if (!ethereum || !conflux) throw new Error('Expected both networks with chain ID 0x1 to be seeded.');
 
     const endpointManager = container.get(EndpointManager);

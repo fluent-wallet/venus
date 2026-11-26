@@ -2,6 +2,7 @@ import { CORE_IDENTIFIERS } from '@core/di';
 import { CoreError, WC_CONFIG_INVALID } from '@core/errors';
 import type { RuntimeContext, RuntimeModule, WalletConnectRuntimeConfig } from '@core/runtime/types';
 import { AccountService } from '@core/services/account';
+import { AddressService } from '@core/services/address';
 import { NetworkService } from '@core/services/network';
 import { SigningService } from '@core/services/signing';
 import { SignatureRecordService } from '@core/services/signing/SignatureRecordService';
@@ -68,6 +69,7 @@ export const WalletConnectModule: RuntimeModule = {
 
         externalRequests,
         accountService,
+        addressService: container.get(AddressService),
         networkService,
         signingService,
         transactionService,

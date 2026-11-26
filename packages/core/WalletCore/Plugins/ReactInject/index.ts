@@ -27,7 +27,6 @@ export {
 } from './data/useAssets';
 export { useCurrentAccount } from './data/useCurrentAccount';
 export { getCurrentAddress, getCurrentAddressValue, useCurrentAddress, useCurrentAddressValue } from './data/useCurrentAddress';
-export { useCurrentHdPath } from './data/useCurrentHdPath';
 export {
   getCurrentNetwork,
   getCurrentNetworkNativeAsset,

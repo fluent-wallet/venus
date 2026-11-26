@@ -1,12 +1,13 @@
 import { ChainRegistry } from '@core/chains';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
-import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { CHAIN_PROVIDER_NOT_FOUND, CoreError } from '@core/errors';
 import type { RuntimeContext, RuntimeModule, TxSyncRuntimeConfig } from '@core/runtime/types';
 import { AccountService } from '@core/services/account';
+import { AddressService } from '@core/services/address';
 import { NetworkService } from '@core/services/network';
 import type { CoreEventMap, EventBus } from '../eventBus';
 import { EVENT_BUS_MODULE_ID, SERVICES_MODULE_ID, TX_SYNC_MODULE_ID } from '../ids';
@@ -49,15 +50,14 @@ export const TxSyncModule: RuntimeModule = {
 
     const getProvider = async (key: { addressId: string; networkId: string }) => {
       const address = await db.get<Address>(TableName.Address).find(key.addressId);
-      const addressNetworkId = (await address.network.fetch()).id;
+      const network = await findNetworkByCaip2ChainId(db, address.caip2ChainId);
+      if (!network) throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
 
-      if (addressNetworkId !== key.networkId) {
-        throw new Error(`TxSyncModule:getProvider key mismatch: address.networkId=${addressNetworkId} key.networkId=${key.networkId}`);
+      if (network.id !== key.networkId) {
+        throw new Error(`TxSyncModule:getProvider key mismatch: chain networkId=${network.id} key.networkId=${key.networkId}`);
       }
 
-      const network = await db.get<Network>(TableName.Network).find(key.networkId);
-
-      const provider = chainRegistry.get(network.chainId, network.networkType);
+      const provider = chainRegistry.getByCaip2ChainId(address.caip2ChainId);
       if (!provider) {
         throw new CoreError({
           code: CHAIN_PROVIDER_NOT_FOUND,
@@ -74,6 +74,7 @@ export const TxSyncModule: RuntimeModule = {
       new TxSyncScheduler({
         eventBus,
         accountService,
+        addressService: container.get(AddressService),
         networkService,
         txSyncService: service,
         getProvider,

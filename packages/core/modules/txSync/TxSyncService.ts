@@ -1,4 +1,5 @@
 import type { Address } from '@core/database/models/Address';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Tx } from '@core/database/models/Tx';
 import { NOT_FINALIZED_TX_STATUSES, TxStatus } from '@core/database/models/Tx/type';
 import TableName from '@core/database/TableName';
@@ -97,13 +98,12 @@ export class TxSyncService {
       };
     }
 
-    const addressValue = await address.getValue();
     // Process a single family per pass so background finality work cannot block active pending lanes on the same key.
     const nextFamily = familyPlans[0];
     const result = await this.engine.run({
       txs: nextFamily.snapshots,
       provider,
-      addressValue,
+      addressValue: address.address,
       now: this.now,
       maxResendCount: params.maxResendCount ?? Number.POSITIVE_INFINITY,
     });
@@ -239,33 +239,30 @@ export class TxSyncService {
       .query(Q.where('is_temp_replaced', Q.notEq(true)), Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)))
       .fetch();
 
-    const seen = new Map<string, { addressId: string; networkId: string; statuses: TxStatus[] }>();
+    const statusesByAddress = new Map<string, TxStatus[]>();
 
     for (const tx of rows) {
-      const address = await tx.address.fetch();
-      const network = await address.network.fetch();
-
-      const key = { addressId: tx.address.id, networkId: network.id };
-      const id = `${key.addressId}:${key.networkId}`;
-      const existing = seen.get(id);
-      if (!existing) {
-        seen.set(id, { ...key, statuses: [tx.status] });
-        continue;
-      }
-
-      existing.statuses.push(tx.status);
+      const statuses = statusesByAddress.get(tx.address.id) ?? [];
+      statuses.push(tx.status);
+      statusesByAddress.set(tx.address.id, statuses);
     }
 
-    return Array.from(seen.values())
-      .map((entry) => {
-        const summary = this.summarizeWorkStatuses(entry.statuses);
+    const keys = await Promise.all(
+      Array.from(statusesByAddress, async ([addressId, statuses]): Promise<TxSyncActiveKey | null> => {
+        const summary = this.summarizeWorkStatuses(statuses);
         if (summary.nextPollKind === 'idle') return null;
 
+        const address = await this.db.get<Address>(TableName.Address).find(addressId);
+        const network = await findNetworkByCaip2ChainId(this.db, address.caip2ChainId);
+        if (!network) throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
+
         return {
-          key: { addressId: entry.addressId, networkId: entry.networkId },
+          key: { addressId, networkId: network.id },
           nextPollKind: summary.nextPollKind,
         };
-      })
-      .filter((entry): entry is TxSyncActiveKey => !!entry);
+      }),
+    );
+
+    return keys.filter((entry): entry is TxSyncActiveKey => entry !== null);
   }
 }

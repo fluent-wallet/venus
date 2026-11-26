@@ -1,12 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react-native';
-import { useCurrentAccount } from './account';
+import { useCurrentAccount, useCurrentAddress } from './account';
 import { getVaultService } from './core';
 import { createTestQueryClient, createWrapper } from './mocks/reactQuery';
 import { getHasVaultKey, useHasVault, useWalletReady } from './wallet';
 
 jest.mock('./core', () => ({ getVaultService: jest.fn() }));
-jest.mock('./account', () => ({ useCurrentAccount: jest.fn() }));
+jest.mock('./account', () => ({ useCurrentAccount: jest.fn(), useCurrentAddress: jest.fn() }));
 
 type VaultServiceMock = {
   hasAnyVault: jest.Mock;
@@ -23,6 +23,7 @@ describe('wallet service hooks', () => {
       hasAnyVault: jest.fn(),
     };
     (getVaultService as jest.Mock).mockReturnValue(service);
+    (useCurrentAddress as jest.Mock).mockReturnValue({ data: null, isLoading: false, error: null });
   });
 
   afterEach(() => {
@@ -60,14 +61,19 @@ describe('wallet service hooks', () => {
     expect(result.current.data).toBe(false);
   });
 
-  it('useWalletReady returns true when both vault and account ready', async () => {
+  it('keeps the app ready when the selected chain address is loading or absent', async () => {
     service.hasAnyVault.mockResolvedValue(true);
-    (useCurrentAccount as jest.Mock).mockReturnValue({ data: { id: 'acc_1', currentAddressId: 'addr_1' }, isLoading: false, error: null });
+    (useCurrentAccount as jest.Mock).mockReturnValue({ data: { id: 'acc_1' }, isLoading: false, error: null });
+    (useCurrentAddress as jest.Mock).mockReturnValue({ data: null, isLoading: true, error: null });
 
-    const { result } = renderHook(() => useWalletReady(), { wrapper });
+    const { result, rerender } = renderHook(() => useWalletReady(), { wrapper });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.data).toBe(true));
+
+    (useCurrentAddress as jest.Mock).mockReturnValue({ data: null, isLoading: false, error: null });
+    rerender({});
     expect(result.current.data).toBe(true);
+    expect(useCurrentAddress).not.toHaveBeenCalled();
   });
 
   it('useWalletReady propagates loading state', async () => {
@@ -92,25 +98,17 @@ describe('wallet service hooks', () => {
   });
 
   describe('error handling', () => {
-    it('useHasVault handles service errors', async () => {
+    it('propagates vault query errors to the initial app readiness check', async () => {
       const error = new Error('Database unavailable');
-      service.hasAnyVault.mockRejectedValue(error);
-
-      const { result } = renderHook(() => useHasVault(), { wrapper });
-
-      await waitFor(() => expect(result.current.isError).toBe(true));
-      expect(result.current.error).toEqual(error);
-    });
-
-    it('useWalletReady reflects hasVault query error', async () => {
-      const error = new Error('Query failed');
       service.hasAnyVault.mockRejectedValue(error);
       (useCurrentAccount as jest.Mock).mockReturnValue({ data: null, isLoading: false, error: null });
 
-      const { result } = renderHook(() => useWalletReady(), { wrapper });
+      const { result } = renderHook(() => ({ vaults: useHasVault(), readiness: useWalletReady() }), { wrapper });
 
-      await waitFor(() => expect(result.current.error).not.toBeNull());
-      expect(result.current.error).toEqual(error);
+      await waitFor(() => expect(result.current.vaults.isError).toBe(true));
+      expect(result.current.vaults.error).toBe(error);
+      expect(result.current.readiness.error).toBe(error);
+      expect(result.current.readiness.data).toBe(false);
     });
   });
 });

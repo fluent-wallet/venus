@@ -1,25 +1,21 @@
+import { ChainRegistry } from '@core/chains';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { Network } from '@core/database/models/Network';
-import type { Vault } from '@core/database/models/Vault';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { AuthService } from '@core/modules/auth';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
-import { NetworkType } from '@core/types';
 import type { CryptoTool } from '@core/types/crypto';
-import { toChecksum } from '@core/utils/account';
-import { convertHexToBase32 } from '@core/utils/address';
-import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { Q } from '@nozbe/watermelondb';
-import type { ReaderInterface } from '@nozbe/watermelondb/Database/WorkQueue';
 import { inject, injectable, optional } from 'inversify';
+import { AddressService } from '../address/AddressService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
 import { getGroupedAccountNickname } from './naming';
-import type { IAccount } from './types';
+import type { AccountPreview, IAccount } from './types';
 
 @injectable()
 export class AccountService {
@@ -35,6 +31,12 @@ export class AccountService {
   @inject(HardwareWalletService)
   private readonly hardwareWalletService!: HardwareWalletService;
 
+  @inject(AddressService)
+  private readonly addressService!: AddressService;
+
+  @inject(ChainRegistry)
+  private readonly chainRegistry!: ChainRegistry;
+
   @inject(CORE_IDENTIFIERS.EVENT_BUS)
   @optional()
   private readonly eventBus?: EventBus<CoreEventMap>;
@@ -48,13 +50,10 @@ export class AccountService {
   }
 
   async switchAccount(accountId: string): Promise<void> {
-    const targetAccount = await this.database.get<Account>(TableName.Account).find(accountId);
+    const account = await this.database.write(async () => {
+      const targetAccount = await this.database.get<Account>(TableName.Account).find(accountId);
+      if (targetAccount.selected) return null;
 
-    if (targetAccount.selected) {
-      return;
-    }
-
-    await this.database.write(async () => {
       const currentlySelected = await this.database.get<Account>(TableName.Account).query(Q.where('selected', true)).fetch();
 
       const operations = [
@@ -68,12 +67,10 @@ export class AccountService {
         }),
       ];
 
-      if (operations.length > 0) {
-        await this.database.batch(...operations);
-      }
+      await this.database.batch(...operations);
+      return this.readAccount(targetAccount);
     });
 
-    const account = await this.getCurrentAccount();
     if (account) {
       this.eventBus?.emit('account/current-changed', { account });
     }
@@ -89,45 +86,19 @@ export class AccountService {
   }
 
   async listAccounts(options: { includeHidden?: boolean } = {}): Promise<IAccount[]> {
-    return this.database.read(async (reader) => {
+    return this.database.read(async () => {
       const conditions = options.includeHidden ? [] : [Q.where('hidden', false)];
       const accounts = await this.database
         .get<Account>(TableName.Account)
         .query(...conditions)
         .fetch();
 
-      return Promise.all(accounts.map((account) => this.readAccount(account, reader)));
+      return Promise.all(accounts.map((account) => this.readAccount(account)));
     });
   }
 
-  async createHardwareAccount(vaultId: string): Promise<IAccount> {
-    const { accountGroup } = await this.findAccountGroupByVault(vaultId);
-    const existing = await accountGroup.accounts.fetch();
-    const nextIndex = existing.length ? Math.max(...existing.map((account) => account.index)) + 1 : 0;
-
-    const created = await this.createHardwareAccounts(vaultId, nextIndex);
-    const last = created.at(-1);
-    if (!last) {
-      throw new Error('[AccountService] Failed to create hardware account.');
-    }
-    return last;
-  }
-
-  async createHardwareAccounts(vaultId: string, targetIndex: number): Promise<IAccount[]> {
-    await this.hardwareWalletService.syncDerivedAccounts(vaultId, targetIndex);
-
-    const { accountGroup } = await this.findAccountGroupByVault(vaultId);
-    const accounts = await accountGroup.accounts.extend(Q.where('index', Q.lte(targetIndex)), Q.sortBy('index', Q.asc)).fetch();
-
-    const result: IAccount[] = [];
-    for (const account of accounts) {
-      result.push(await this.toInterface(account));
-    }
-    return result;
-  }
-
   async getAccountsByGroup(accountGroupId: string, options: { includeHidden?: boolean } = {}): Promise<IAccount[]> {
-    return this.database.read(async (reader) => {
+    return this.database.read(async () => {
       const conditions = [Q.where('account_group_id', accountGroupId)];
       if (!options.includeHidden) {
         conditions.push(Q.where('hidden', false));
@@ -136,7 +107,7 @@ export class AccountService {
         .get<Account>(TableName.Account)
         .query(...conditions, Q.sortBy('index', Q.asc))
         .fetch();
-      return Promise.all(accounts.map((account) => this.readAccount(account, reader)));
+      return Promise.all(accounts.map((account) => this.readAccount(account)));
     });
   }
 
@@ -153,9 +124,6 @@ export class AccountService {
 
   async setAccountHidden(accountId: string, hidden: boolean): Promise<IAccount> {
     const [account] = await this.batchSetVisibility([{ accountId, hidden }]);
-    if (!account) {
-      throw new Error(`Account ${accountId} not found.`);
-    }
     return account;
   }
 
@@ -183,9 +151,9 @@ export class AccountService {
     }
 
     if (vault.type === VaultType.BSIM) {
-      const created = await this.createBsimAccountsByIndexes({ vaultId: vault.id, accountGroupId, indexes: [nextIndex] });
-      const last = created.at(-1);
-      if (!last) throw new Error('Failed to create account.');
+      const imported = await this.importBsimAccounts({ accountGroupId, indexes: [nextIndex] });
+      const last = imported.at(-1);
+      if (!last) throw new Error('Failed to import BSIM account.');
       return last;
     }
 
@@ -205,63 +173,109 @@ export class AccountService {
       return [];
     }
 
-    const accounts = await Promise.all(changes.map(({ accountId }) => this.findAccountOrThrow(accountId)));
-    const operations: Array<{ account: Account; hidden: boolean }> = [];
-    const groupStats = new Map<string, { initial: number; delta: number }>();
+    const accounts = await this.database.write(async () => {
+      const accounts = await Promise.all(changes.map(({ accountId }) => this.findAccountOrThrow(accountId)));
+      const operations: Array<{ account: Account; hidden: boolean }> = [];
+      const groupStats = new Map<string, { initial: number; delta: number }>();
 
-    for (let i = 0; i < accounts.length; i += 1) {
-      const account = accounts[i];
-      const nextHidden = changes[i].hidden;
+      for (let i = 0; i < accounts.length; i += 1) {
+        const account = accounts[i];
+        const nextHidden = changes[i].hidden;
 
-      if (account.hidden === nextHidden) {
-        continue;
+        if (account.hidden === nextHidden) {
+          continue;
+        }
+
+        const accountGroup = await account.accountGroup.fetch();
+        const vault = await accountGroup.vault.fetch();
+
+        if (nextHidden && vault.type !== VaultType.HierarchicalDeterministic && vault.type !== VaultType.BSIM) {
+          throw new Error('Accounts that are not part of a Group cannot be hidden.');
+        }
+
+        let stats = groupStats.get(accountGroup.id);
+        if (!stats) {
+          stats = { initial: await accountGroup.visibleAccounts.count, delta: 0 };
+          groupStats.set(accountGroup.id, stats);
+        }
+
+        stats.delta += nextHidden ? -1 : 1;
+        operations.push({ account, hidden: nextHidden });
       }
 
-      const accountGroup = await account.accountGroup.fetch();
-      const vault = await accountGroup.vault.fetch();
-
-      if (nextHidden && vault.type !== VaultType.HierarchicalDeterministic && vault.type !== VaultType.BSIM) {
-        throw new Error('Accounts that are not part of a Group cannot be hidden.');
+      for (const { initial, delta } of groupStats.values()) {
+        if (initial + delta <= 0) {
+          throw new Error('Keep at least one account.');
+        }
       }
 
-      let stats = groupStats.get(accountGroup.id);
-      if (!stats) {
-        stats = { initial: await accountGroup.visibleAccounts.count, delta: 0 };
-        groupStats.set(accountGroup.id, stats);
+      if (!operations.length) {
+        return accounts;
       }
 
-      stats.delta += nextHidden ? -1 : 1;
-      operations.push({ account, hidden: nextHidden });
-    }
-
-    for (const { initial, delta } of groupStats.values()) {
-      if (initial + delta <= 0) {
-        throw new Error('Keep at least one account.');
-      }
-    }
-
-    if (!operations.length) {
-      return Promise.all(accounts.map((account) => this.toInterface(account)));
-    }
-
-    await this.database.write(async () => {
       const writes = operations.map(({ account, hidden }) => account.prepareChangeHidden(hidden));
       await this.database.batch(...writes);
+      return accounts;
     });
 
     return Promise.all(accounts.map((account) => this.toInterface(account)));
   }
 
+  async previewHdAccounts(params: { accountGroupId: string; caip2ChainId: string; indexes: number[]; mnemonic: string }): Promise<AccountPreview[]> {
+    const { accountGroupId, caip2ChainId, indexes, mnemonic } = params;
+    const savedPreviews = await this.getSavedAccountPreviews(accountGroupId, caip2ChainId, indexes);
+    const chain = this.chainRegistry.getByCaip2ChainId(caip2ChainId);
+
+    if (!chain) {
+      throw new Error(`Chain ${caip2ChainId} is not registered.`);
+    }
+
+    const previews: AccountPreview[] = [];
+
+    for (const index of indexes) {
+      const saved = savedPreviews.get(index);
+
+      if (saved) {
+        previews.push(saved);
+        continue;
+      }
+
+      const derived = await chain.deriveMnemonicAccount(mnemonic, index);
+      previews.push({ index, ...derived });
+    }
+
+    return previews;
+  }
+
+  async listBsimAccounts(params: { accountGroupId: string; caip2ChainId: string; signal?: AbortSignal }): Promise<AccountPreview[]> {
+    const { accountGroupId, caip2ChainId, signal } = params;
+    const accountGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroupId);
+    const chain = this.chainRegistry.getByCaip2ChainId(caip2ChainId);
+
+    if (!chain) {
+      throw new Error(`Chain ${caip2ChainId} is not registered.`);
+    }
+
+    const hardwareAccounts = await this.hardwareWalletService.listBsimAccounts(accountGroup.vault.id, { signal });
+
+    return hardwareAccounts.map((account) => ({
+      index: account.index,
+      address: chain.getAddressFromPublicKey(account.publicKey),
+      derivationPath: account.derivationPath,
+    }));
+  }
+
   async createHdAccountsByIndexes(params: { accountGroupId: string; mnemonic: string; indexes: number[] }): Promise<IAccount[]> {
     const { accountGroupId, mnemonic } = params;
-    const indexes = Array.from(new Set(params.indexes)).filter((i) => Number.isInteger(i) && i >= 0);
-    indexes.sort((a, b) => a - b);
+    const indexes = [...params.indexes].sort((a, b) => a - b);
 
-    if (!indexes.length) return [];
-    if (mnemonic.trim() === '') throw new Error('Mnemonic cannot be empty.');
+    if (!indexes.length) {
+      return [];
+    }
 
     const accountGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroupId);
     const vault = await accountGroup.vault.fetch();
+
     if (vault.type !== VaultType.HierarchicalDeterministic) {
       throw new Error('createHdAccountsByIndexes only supports HD vault groups.');
     }
@@ -269,96 +283,42 @@ export class AccountService {
     const existingAccounts = await accountGroup.accounts.extend(Q.sortBy('index', Q.asc)).fetch();
     const existingIndexSet = new Set(existingAccounts.map((account) => account.index));
     const toCreate = indexes.filter((idx) => !existingIndexSet.has(idx));
+
     if (!toCreate.length) {
       return Promise.all(existingAccounts.filter((a) => indexes.includes(a.index)).map((a) => this.toInterface(a)));
     }
 
-    const networks = await this.database.get<Network>(TableName.Network).query().fetch();
-    if (!networks.length) throw new Error('No networks configured.');
-
-    const preparedAccounts: Account[] = [];
-    const preparedAddresses: Address[] = [];
-
-    for (const index of toCreate) {
-      const nickname = getGroupedAccountNickname(index);
-      const account = this.database.get<Account>(TableName.Account).prepareCreate((record) => {
-        record.nickname = nickname;
-        record.index = index;
-        record.hidden = false;
-        record.selected = false;
-        record.accountGroup.set(accountGroup);
-      });
-
-      const addresses = await this.prepareAddresses(account, networks, async (network) => {
-        const hdPath = await network.hdPath.fetch();
-        const { hexAddress } = await getNthAccountOfHDKey({ mnemonic, hdPath: hdPath.value, nth: index });
-        return hexAddress;
-      });
-
-      preparedAccounts.push(account);
-      preparedAddresses.push(...addresses);
-    }
-
-    await this.database.write(async () => {
-      await this.database.batch(...preparedAccounts, ...preparedAddresses);
-    });
+    const preparedAccounts = await this.prepareHdAccounts(accountGroup, toCreate, mnemonic);
+    await this.saveNewAccounts(accountGroup, preparedAccounts);
 
     const finalAccounts = await accountGroup.accounts.extend(Q.where('index', Q.oneOf(indexes)), Q.sortBy('index', Q.asc)).fetch();
     return Promise.all(finalAccounts.map((a) => this.toInterface(a)));
   }
 
-  async createBsimAccountsByIndexes(params: { vaultId: string; accountGroupId: string; indexes: number[] }): Promise<IAccount[]> {
-    const indexes = Array.from(new Set(params.indexes)).filter((i) => Number.isInteger(i) && i >= 0);
-    indexes.sort((a, b) => a - b);
-    if (!indexes.length) return [];
+  async importBsimAccounts(params: { accountGroupId: string; indexes: number[] }): Promise<IAccount[]> {
+    const indexes = [...params.indexes].sort((a, b) => a - b);
+
+    if (!indexes.length) {
+      return [];
+    }
 
     const accountGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(params.accountGroupId);
     const vault = await accountGroup.vault.fetch();
-    if (vault.id !== params.vaultId) {
-      throw new Error('AccountGroup does not belong to the provided vault.');
-    }
+
     if (vault.type !== VaultType.BSIM) {
-      throw new Error('createBsimAccountsByIndexes only supports BSIM vault groups.');
+      throw new Error('importBsimAccounts only supports BSIM vault groups.');
     }
 
     const existingAccounts = await accountGroup.accounts.extend(Q.sortBy('index', Q.asc)).fetch();
     const existingIndexSet = new Set(existingAccounts.map((account) => account.index));
-    const toCreate = indexes.filter((idx) => !existingIndexSet.has(idx));
-    if (!toCreate.length) {
-      const existing = await accountGroup.accounts.extend(Q.where('index', Q.oneOf(indexes))).fetch();
-      return Promise.all(existing.map((a) => this.toInterface(a)));
+    const toImport = indexes.filter((idx) => !existingIndexSet.has(idx));
+
+    if (!toImport.length) {
+      return Promise.all(existingAccounts.filter((account) => indexes.includes(account.index)).map((account) => this.toInterface(account)));
     }
 
-    const networks = await this.database.get<Network>(TableName.Network).query().fetch();
-    if (!networks.length) throw new Error('No networks configured.');
-
-    const derived = await this.hardwareWalletService.deriveBsimAccounts(vault.id, toCreate);
-    const byIndex = new Map(derived.map((a) => [a.index, a.address]));
-
-    const preparedAccounts: Account[] = [];
-    const preparedAddresses: Address[] = [];
-
-    for (const index of toCreate) {
-      const address = byIndex.get(index);
-      if (!address) throw new Error(`Failed to derive BSIM address for index ${index}.`);
-
-      const nickname = getGroupedAccountNickname(index);
-      const account = this.database.get<Account>(TableName.Account).prepareCreate((record) => {
-        record.nickname = nickname;
-        record.index = index;
-        record.hidden = false;
-        record.selected = false;
-        record.accountGroup.set(accountGroup);
-      });
-
-      const addresses = await this.prepareAddresses(account, networks, async () => address);
-      preparedAccounts.push(account);
-      preparedAddresses.push(...addresses);
-    }
-
-    await this.database.write(async () => {
-      await this.database.batch(...preparedAccounts, ...preparedAddresses);
-    });
+    const preparedAccounts = await this.prepareBsimAccounts(accountGroup, toImport);
+    await this.saveNewAccounts(accountGroup, preparedAccounts);
 
     const finalAccounts = await accountGroup.accounts.extend(Q.where('index', Q.oneOf(indexes)), Q.sortBy('index', Q.asc)).fetch();
     return Promise.all(finalAccounts.map((a) => this.toInterface(a)));
@@ -367,102 +327,162 @@ export class AccountService {
   async applyGroupVisibleIndexes(params: { accountGroupId: string; visibleIndexes: number[]; mnemonic?: string }): Promise<IAccount[]> {
     const accountGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(params.accountGroupId);
     const vault = await accountGroup.vault.fetch();
+
     if (!vault.isGroup) {
       throw new Error('applyGroupVisibleIndexes only supports grouped vaults.');
     }
 
-    const visibleIndexes = Array.from(new Set(params.visibleIndexes)).filter((i) => Number.isInteger(i) && i >= 0);
-    visibleIndexes.sort((a, b) => a - b);
+    const visibleIndexes = [...params.visibleIndexes].sort((a, b) => a - b);
 
     if (!visibleIndexes.length) {
       throw new Error('Keep at least one account.');
     }
 
     const existingAccounts = await accountGroup.accounts.extend(Q.sortBy('index', Q.asc)).fetch();
-    const byIndex = new Map(existingAccounts.map((a) => [a.index, a]));
-
-    const toCreate = visibleIndexes.filter((idx) => !byIndex.has(idx));
-    const toShow = existingAccounts.filter((a) => a.hidden && visibleIndexes.includes(a.index));
-    const toHide = existingAccounts.filter((a) => !a.hidden && !visibleIndexes.includes(a.index));
-
-    const operations: Array<Account | Address> = [];
-
-    for (const account of toShow) {
-      operations.push(account.prepareChangeHidden(false));
-    }
-    for (const account of toHide) {
-      operations.push(account.prepareChangeHidden(true));
-    }
+    const existingIndexes = new Set(existingAccounts.map((account) => account.index));
+    const toCreate = visibleIndexes.filter((index) => !existingIndexes.has(index));
+    let preparedAccounts: Array<{ account: Account; addresses: Address[] }> = [];
 
     if (toCreate.length) {
-      const networks = await this.database.get<Network>(TableName.Network).query().fetch();
-      if (!networks.length) throw new Error('No networks configured.');
-
       if (vault.type === VaultType.HierarchicalDeterministic) {
-        const mnemonic = params.mnemonic?.trim() ?? '';
-        if (mnemonic === '') throw new Error('Mnemonic is required to create HD accounts.');
-
-        for (const index of toCreate) {
-          const nickname = getGroupedAccountNickname(index);
-          const account = this.database.get<Account>(TableName.Account).prepareCreate((record) => {
-            record.nickname = nickname;
-            record.index = index;
-            record.hidden = false;
-            record.selected = false;
-            record.accountGroup.set(accountGroup);
-          });
-
-          const addresses = await this.prepareAddresses(account, networks, async (network) => {
-            const hdPath = await network.hdPath.fetch();
-            const { hexAddress } = await getNthAccountOfHDKey({ mnemonic, hdPath: hdPath.value, nth: index });
-            return hexAddress;
-          });
-
-          operations.push(account, ...addresses);
+        if (!params.mnemonic) {
+          throw new Error('Mnemonic is required to create HD accounts.');
         }
-      } else if (vault.type === VaultType.BSIM) {
-        const derived = await this.hardwareWalletService.deriveBsimAccounts(vault.id, toCreate);
-        const derivedByIndex = new Map(derived.map((a) => [a.index, a.address]));
 
-        for (const index of toCreate) {
-          const address = derivedByIndex.get(index);
-          if (!address) throw new Error(`Failed to derive BSIM address for index ${index}.`);
-
-          const nickname = getGroupedAccountNickname(index);
-          const account = this.database.get<Account>(TableName.Account).prepareCreate((record) => {
-            record.nickname = nickname;
-            record.index = index;
-            record.hidden = false;
-            record.selected = false;
-            record.accountGroup.set(accountGroup);
-          });
-
-          const addresses = await this.prepareAddresses(account, networks, async () => address);
-          operations.push(account, ...addresses);
-        }
+        preparedAccounts = await this.prepareHdAccounts(accountGroup, toCreate, params.mnemonic);
       } else {
-        throw new Error(`Vault type ${vault.type} is not supported for account creation.`);
+        preparedAccounts = await this.prepareBsimAccounts(accountGroup, toCreate);
       }
     }
 
-    if (operations.length) {
-      await this.database.write(async () => {
-        await this.database.batch(...operations);
-      });
-    }
+    await this.database.write(async () => {
+      const currentGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroup.id);
+      const currentAccounts = await currentGroup.accounts.fetch();
+      const visibleIndexSet = new Set(visibleIndexes);
+      const records = this.getNewAccountRecords(currentAccounts, preparedAccounts);
+
+      for (const account of currentAccounts) {
+        const hidden = !visibleIndexSet.has(account.index);
+
+        if (account.hidden !== hidden) {
+          records.push(account.prepareChangeHidden(hidden));
+        }
+      }
+
+      if (records.length) {
+        await this.database.batch(...records);
+      }
+    });
 
     const refreshed = await accountGroup.accounts.extend(Q.where('index', Q.oneOf(visibleIndexes)), Q.sortBy('index', Q.asc)).fetch();
     return Promise.all(refreshed.map((a) => this.toInterface(a)));
   }
 
-  private async findAccountGroupByVault(vaultId: string): Promise<{ vault: Vault; accountGroup: AccountGroup }> {
-    const vault = await this.database.get<Vault>(TableName.Vault).find(vaultId);
-    const accountGroups = await vault.accountGroups.fetch();
-    const accountGroup = accountGroups[0];
-    if (!accountGroup) {
-      throw new Error(`Vault ${vaultId} has no account group.`);
+  private prepareAccount(accountGroup: AccountGroup, index: number): Account {
+    return this.database.get<Account>(TableName.Account).prepareCreate((record) => {
+      record.nickname = getGroupedAccountNickname(index);
+      record.index = index;
+      record.hidden = false;
+      record.selected = false;
+      record.accountGroup.set(accountGroup);
+    });
+  }
+
+  private async prepareHdAccounts(accountGroup: AccountGroup, indexes: number[], mnemonic: string): Promise<Array<{ account: Account; addresses: Address[] }>> {
+    const networks = await this.database.get<Network>(TableName.Network).query().fetch();
+    const preparedAccounts: Array<{ account: Account; addresses: Address[] }> = [];
+
+    for (const index of indexes) {
+      const account = this.prepareAccount(accountGroup, index);
+      const addresses = await this.addressService.prepareAddresses(account, networks, (chain) => chain.deriveMnemonicAccount(mnemonic, index));
+      preparedAccounts.push({ account, addresses });
     }
-    return { vault, accountGroup };
+
+    return preparedAccounts;
+  }
+
+  private async prepareBsimAccounts(accountGroup: AccountGroup, indexes: number[]): Promise<Array<{ account: Account; addresses: Address[] }>> {
+    const networks = await this.database.get<Network>(TableName.Network).query().fetch();
+    const hardwareAccounts = await this.hardwareWalletService.listBsimAccounts(accountGroup.vault.id);
+    const accountsByIndex = new Map(hardwareAccounts.map((account) => [account.index, account]));
+    const selectedAccounts = indexes.map((index) => {
+      const account = accountsByIndex.get(index);
+
+      if (!account) {
+        throw new Error(`BSIM account ${index} does not exist on the device.`);
+      }
+
+      return account;
+    });
+
+    const preparedAccounts: Array<{ account: Account; addresses: Address[] }> = [];
+
+    for (const hardwareAccount of selectedAccounts) {
+      const account = this.prepareAccount(accountGroup, hardwareAccount.index);
+      const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => ({
+        address: chain.getAddressFromPublicKey(hardwareAccount.publicKey),
+        derivationPath: hardwareAccount.derivationPath,
+      }));
+      preparedAccounts.push({ account, addresses });
+    }
+
+    return preparedAccounts;
+  }
+
+  private async saveNewAccounts(accountGroup: AccountGroup, preparedAccounts: Array<{ account: Account; addresses: Address[] }>): Promise<void> {
+    await this.database.write(async () => {
+      const currentGroup = await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroup.id);
+      const currentAccounts = await currentGroup.accounts.fetch();
+      const records = this.getNewAccountRecords(currentAccounts, preparedAccounts);
+
+      if (records.length) {
+        await this.database.batch(...records);
+      }
+    });
+  }
+
+  private getNewAccountRecords(currentAccounts: Account[], preparedAccounts: Array<{ account: Account; addresses: Address[] }>): Array<Account | Address> {
+    const currentIndexes = new Set(currentAccounts.map((account) => account.index));
+    const records: Array<Account | Address> = [];
+
+    for (const { account, addresses } of preparedAccounts) {
+      if (!currentIndexes.has(account.index)) {
+        records.push(account, ...addresses);
+      }
+    }
+
+    return records;
+  }
+
+  private async getSavedAccountPreviews(accountGroupId: string, caip2ChainId: string, indexes: number[]): Promise<Map<number, AccountPreview>> {
+    const accounts = await this.database
+      .get<Account>(TableName.Account)
+      .query(Q.where('account_group_id', accountGroupId), Q.where('index', Q.oneOf(indexes)))
+      .fetch();
+
+    const accountIndexes = new Map(accounts.map((account) => [account.id, account.index]));
+    const addresses = await this.database
+      .get<Address>(TableName.Address)
+      .query(Q.where('account_id', Q.oneOf(accounts.map((account) => account.id))), Q.where('caip2_chain_id', caip2ChainId))
+      .fetch();
+
+    const previewsByIndex = new Map<number, AccountPreview>();
+
+    for (const address of addresses) {
+      const index = accountIndexes.get(address.account.id)!;
+
+      if (previewsByIndex.has(index)) {
+        throw new Error(`An explicit address is required for account ${address.account.id} on ${caip2ChainId}.`);
+      }
+
+      previewsByIndex.set(index, {
+        index,
+        address: address.address,
+        derivationPath: address.derivationPath,
+      });
+    }
+
+    return previewsByIndex;
   }
 
   private async getCurrentAccountModel(): Promise<Account | null> {
@@ -471,42 +491,17 @@ export class AccountService {
     return accounts[0] ?? null;
   }
 
-  private async prepareAddresses(account: Account, networks: Network[], resolveHex: (network: Network) => Promise<string>): Promise<Address[]> {
-    return Promise.all(
-      networks.map(async (network) => {
-        const assetRule = await network.defaultAssetRule;
-        if (!assetRule) {
-          throw new Error(`Missing default asset rule for network ${network.id}`);
-        }
-        const checksum = toChecksum(await resolveHex(network));
-        return this.database.get<Address>(TableName.Address).prepareCreate((record) => {
-          record.account.set(account);
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.hex = checksum;
-          record.base32 = network.networkType === NetworkType.Conflux ? convertHexToBase32(checksum, network.netId) : checksum;
-        });
-      }),
-    );
-  }
-
   private toInterface(account: Account): Promise<IAccount> {
-    return this.database.read((reader) => this.readAccount(account, reader));
+    return this.database.read(() => this.readAccount(account));
   }
 
-  private async readAccount(account: Account, reader: ReaderInterface): Promise<IAccount> {
+  private async readAccount(account: Account): Promise<IAccount> {
     const accountGroup = await account.accountGroup.fetch();
     const vault = await accountGroup.vault.fetch();
-    // Nested model readers share this task instead of joining the queue again.
-    const currentAddress = await reader.callReader(() => account.getCurrentNetworkAddress());
-    const addressValue = currentAddress ? await reader.callReader(() => currentAddress.getValue()) : '';
-
-    const currentAddressId = currentAddress ? currentAddress.id : null;
 
     return {
       id: account.id,
       nickname: account.nickname,
-      address: addressValue,
       balance: '0', // TODO: integrate AssetService to provide actual balances
       formattedBalance: '0.00', // TODO: integrate AssetService to provide actual balances
       isHardwareWallet: vault.type === VaultType.BSIM,
@@ -515,7 +510,6 @@ export class AccountService {
       index: account.index,
       hidden: account.hidden,
       selected: account.selected,
-      currentAddressId,
     };
   }
 }

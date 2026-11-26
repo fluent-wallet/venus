@@ -1,3 +1,5 @@
+import { createChainProvider } from '@core/chains/createChainProvider';
+import type { Hex } from '@core/types';
 import { inject, injectable } from 'inversify';
 import database from '../../database';
 import { createModel } from '../../database/helper/modelHelper';
@@ -9,8 +11,6 @@ import type { Network } from '../../database/models/Network';
 import type { Vault } from '../../database/models/Vault';
 import VaultType from '../../database/models/Vault/VaultType';
 import TableName from '../../database/TableName';
-import { fromPrivate, toChecksum } from '../../utils/account';
-import { getNthAccountOfHDKey } from '../../utils/hdkey';
 import { Plugins } from '../Plugins';
 
 export interface Params {
@@ -18,7 +18,9 @@ export interface Params {
   nickname?: string;
   hidden?: boolean;
   selected?: boolean;
-  hexAddress?: string;
+  publicKey?: Hex;
+  derivationPath?: string;
+  caip2ChainId?: string;
   index?: number;
   vaultData?: string;
 }
@@ -31,12 +33,12 @@ export class AddAccountMethod {
   async addAccount(params: Params, prepareCreate: true): Promise<(Account | Address)[]>;
   async addAccount(params: Params): Promise<Account>;
   async addAccount(
-    { accountGroup, nickname, hidden, selected, hexAddress, index, vault, vaultData: _vaultData }: Params & { vault?: Vault },
+    { accountGroup, nickname, hidden, selected, publicKey, derivationPath, caip2ChainId, index, vault, vaultData: _vaultData }: Params & { vault?: Vault },
     prepareCreate?: true,
   ) {
     if (!accountGroup) throw new Error('AccountGroup is required in createAccount.');
     const _vault = vault ?? (await (await accountGroup).vault);
-    const [networks, lastAccountIndex, vaultData] = await Promise.all([
+    const [allNetworks, lastAccountIndex, vaultData] = await Promise.all([
       database.get<Network>(TableName.Network).query().fetch(),
       _vault.type === VaultType.HierarchicalDeterministic ? (index ?? accountGroup.getLastAccountIndex()) : -1,
       _vault.type === VaultType.PrivateKey || _vault.type === VaultType.HierarchicalDeterministic
@@ -45,29 +47,18 @@ export class AddAccountMethod {
     ]);
     const newAccountIndex = index ?? lastAccountIndex + 1;
 
-    // For each network, an Account has its corresponding Address.
-    // For vaults of type 'public_address' and 'hardware', the Address is the vault's data.
-    // For vaults of type 'private_key', the needs to be generated from the privateKey.
-    // For vaults of type 'hierarchical_deterministic', it's' necessary to first generate the privateKey from the mnemonic based on the index of the Account.
-    const hexAddressesInNetwork = await Promise.all(
+    const networks = _vault.type === VaultType.PublicAddress ? allNetworks.filter((network) => network.caip2ChainId === caip2ChainId) : allNetworks;
+    if (!networks.length) throw new Error('No configured chain is available for account creation.');
+    const accountAddresses = await Promise.all(
       networks.map(async (network) => {
+        const chain = createChainProvider(network);
         if (_vault.type === VaultType.Hardware || _vault.type === VaultType.BSIM) {
-          return hexAddress!;
-        } else if (_vault.type === VaultType.PublicAddress) {
-          return vaultData!;
-        } else {
-          if (_vault.type === VaultType.PrivateKey) {
-            return fromPrivate(vaultData!).address;
-          } else {
-            const hdPath = await network.hdPath;
-            const ret = await getNthAccountOfHDKey({
-              mnemonic: vaultData!,
-              hdPath: hdPath.value,
-              nth: newAccountIndex,
-            });
-            return ret.hexAddress;
-          }
+          if (!publicKey || !derivationPath) throw new Error('Hardware public key and derivation path are required.');
+          return { address: chain.getAddressFromPublicKey(publicKey), derivationPath };
         }
+        if (_vault.type === VaultType.PublicAddress) return { address: chain.parseAddress(vaultData!), derivationPath: null };
+        if (_vault.type === VaultType.PrivateKey) return { address: chain.getAddressFromPrivateKey(vaultData!), derivationPath: null };
+        return chain.deriveMnemonicAccount(vaultData!, newAccountIndex);
       }),
     );
 
@@ -83,8 +74,8 @@ export class AddAccountMethod {
       prepareCreate: true,
     }) as Account;
     const defaultAssetRules = await Promise.all(networks.map((network) => network.defaultAssetRule));
-    const addresses = hexAddressesInNetwork.map((hexAddress, index) =>
-      createAddress({ network: networks[index], assetRule: defaultAssetRules[index], account: newAccount, hex: toChecksum(hexAddress) }, true),
+    const addresses = accountAddresses.map((address, index) =>
+      createAddress({ ...address, caip2ChainId: networks[index].caip2ChainId, assetRule: defaultAssetRules[index], account: newAccount }, true),
     );
 
     if (prepareCreate) {

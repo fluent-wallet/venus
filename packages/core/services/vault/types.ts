@@ -8,7 +8,7 @@ import type { Tx } from '@core/database/models/Tx';
 import type { TxExtra } from '@core/database/models/TxExtra';
 import type { TxPayload } from '@core/database/models/TxPayload';
 import type { Vault } from '@core/database/models/Vault';
-import type { HardwareConnectOptions } from '@core/types';
+import type { HardwareAccount, HardwareConnectOptions } from '@core/types';
 import type { VaultSourceType, VaultType } from '@core/types/vault';
 
 /**
@@ -66,10 +66,10 @@ export interface CreatePrivateKeyVaultInput {
 /**
  * Options for creating a new BSIM vault.
  * - If `accounts` is provided, VaultService uses it directly (legacy/compatible path).
- * - If `accounts` is omitted, VaultService will call HardwareWalletService.connectAndSync(HARDWARE_WALLET_TYPES.BSIM, connectOptions) and import only the first account.
+ * - If `accounts` is omitted, VaultService lists existing BSIM accounts and imports only the first one. An empty card is not initialized here.
  */
 export interface CreateBSIMVaultInput {
-  accounts?: Array<{ index: number; hexAddress: string }>;
+  accounts?: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>;
   hardwareDeviceId?: string;
   connectOptions?: HardwareConnectOptions;
   /**
@@ -82,6 +82,7 @@ export interface CreateBSIMVaultInput {
  * Options for creating a new PublicAddress vault.
  */
 export interface CreatePublicAddressVaultInput {
-  hexAddress: string;
+  caip2ChainId: string;
+  address: string;
   accountNickname?: string;
 }

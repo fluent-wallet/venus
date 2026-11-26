@@ -6,6 +6,7 @@ import { ExternalRequestsService } from '@core/modules/externalRequests';
 import { ExternalRpcService } from '@core/modules/externalRpc/ExternalRpcService';
 import { NodeRpcError } from '@core/rpc/NodeRpcError';
 import type { Logger, RuntimeScheduler } from '@core/runtime/types';
+import type { AddressService } from '@core/services/address';
 import type { INetwork } from '@core/services/network';
 import { createSilentLogger } from '@core/testUtils/mocks';
 import type { IChainRegistry } from '@core/types';
@@ -147,6 +148,7 @@ const createNetwork = (overrides: Partial<INetwork>): INetwork => ({
   endpointsList: [],
   netId: 1,
   chainId: '0x1',
+  caip2ChainId: 'eip155:1',
   gasBuffer: 1,
   networkType: NetworkType.Ethereum,
   chainType: ChainType.Mainnet,
@@ -158,14 +160,23 @@ const createNetwork = (overrides: Partial<INetwork>): INetwork => ({
 });
 
 const ethereumNetwork = createNetwork({ id: 'ethereum', chainId: '0x1', netId: 1 });
-const confluxNetwork = createNetwork({ id: 'conflux', chainId: '0x1', netId: 1, networkType: NetworkType.Conflux });
+const confluxNetwork = createNetwork({ id: 'conflux', chainId: '0x1', caip2ChainId: 'conflux:cfxtest', netId: 1, networkType: NetworkType.Conflux });
 
 describe('WalletConnectService', () => {
   let eventBus: EventBus<CoreEventMap>;
   let logger: Logger;
   let signingService: any;
+  let addressService: AddressService;
 
   beforeEach(() => {
+    addressService = {
+      getAddressByAccountAndChain: jest.fn(async ({ accountId, caip2ChainId }: { accountId: string; caip2ChainId: string }) => ({
+        accountId,
+        caip2ChainId,
+        addressId: 'addr1',
+        address: accountId === 'a1' ? '0x00' : '0x0000000000000000000000000000000000000001',
+      })),
+    } as unknown as AddressService;
     logger = createSilentLogger();
     eventBus = new InMemoryEventBus<CoreEventMap>({ logger });
     signingService = {
@@ -184,6 +195,7 @@ describe('WalletConnectService', () => {
     eventBus.on('wallet-connect/sessions-changed', (payload) => events.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -216,6 +228,7 @@ describe('WalletConnectService', () => {
     eventBus.on('wallet-connect/sessions-changed', (payload) => events.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -237,6 +250,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -276,6 +290,7 @@ describe('WalletConnectService', () => {
         createNetwork({
           id: `network-${BigInt(chainId).toString(10)}`,
           chainId,
+          caip2ChainId: `eip155:${BigInt(chainId).toString(10)}`,
           netId: Number(BigInt(chainId)),
           networkType,
         }),
@@ -290,6 +305,7 @@ describe('WalletConnectService', () => {
     const getCurrentNetwork = jest.fn();
     const externalRequest = jest.fn();
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -413,6 +429,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -475,6 +492,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -482,7 +500,7 @@ describe('WalletConnectService', () => {
       externalRequests,
       signingService,
       networkService: { getCurrentNetwork: async () => ethereumNetwork } as any,
-      accountService: { getCurrentAccount: async () => ({ id: 'a1', currentAddressId: 'addr1', address: '0x00' }) } as any,
+      accountService: { getCurrentAccount: async () => ({ id: 'a1' }) } as any,
     });
 
     await service.start();
@@ -526,6 +544,7 @@ describe('WalletConnectService', () => {
     } as any;
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -583,6 +602,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -638,6 +658,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -688,7 +709,7 @@ describe('WalletConnectService', () => {
     } as unknown as any;
 
     const accountService = {
-      getCurrentAccount: async () => ({ id: 'acc1', currentAddressId: 'addr1', address: '0x0000000000000000000000000000000000000001' }),
+      getCurrentAccount: async () => ({ id: 'acc1' }),
     } as unknown as any;
 
     const signingService = {
@@ -709,6 +730,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -858,7 +880,7 @@ describe('WalletConnectService', () => {
     } as unknown as any;
 
     const accountService = {
-      getCurrentAccount: async () => ({ id: 'acc1', currentAddressId: 'addr1', address: '0x0000000000000000000000000000000000000001' }),
+      getCurrentAccount: async () => ({ id: 'acc1' }),
     } as unknown as any;
 
     const transactionService = {
@@ -869,6 +891,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -921,7 +944,7 @@ describe('WalletConnectService', () => {
     } as unknown as any;
 
     const accountService = {
-      getCurrentAccount: async () => ({ id: 'acc1', currentAddressId: 'addr1' }),
+      getCurrentAccount: async () => ({ id: 'acc1' }),
     } as unknown as any;
 
     const signingService = {
@@ -932,6 +955,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1014,7 +1038,7 @@ describe('WalletConnectService', () => {
     } as unknown as any;
 
     const accountService = {
-      getCurrentAccount: async () => ({ id: 'acc1', currentAddressId: 'addr1' }),
+      getCurrentAccount: async () => ({ id: 'acc1' }),
     } as unknown as any;
 
     const signingService = {
@@ -1025,6 +1049,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1110,6 +1135,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1163,6 +1189,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1213,6 +1240,7 @@ describe('WalletConnectService', () => {
     eventBus.on('external-requests/requested', (payload) => requested.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1243,10 +1271,11 @@ describe('WalletConnectService', () => {
     externalRequests.stop();
   });
 
-  it('pair() rejects non-wc: uri with WC_PAIR_FAILED', async () => {
+  it('pair() rejects invalid URIs and unsupported WalletConnect versions', async () => {
     const { client } = createMockClient({ getActiveSessions: () => ({}) });
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1255,18 +1284,6 @@ describe('WalletConnectService', () => {
     });
 
     await expect(service.pair('http://example.com')).rejects.toMatchObject({ code: 'WC_PAIR_FAILED' });
-  });
-
-  it('pair() rejects wc v1 uri with WC_PAIR_URI_VERSION_NOT_SUPPORTED', async () => {
-    const { client } = createMockClient({ getActiveSessions: () => ({}) });
-
-    const service = new WalletConnectService({
-      eventBus,
-      logger,
-      clientFactory: async () => client as any,
-      closeTransportOnStop: false,
-      signingService,
-    });
 
     const v1 =
       'wc:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@1?bridge=https%3A%2F%2Fbridge.walletconnect.org&key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -1279,6 +1296,7 @@ describe('WalletConnectService', () => {
     pair.mockRejectedValueOnce(new Error('Pairing already exists'));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,
@@ -1299,6 +1317,7 @@ describe('WalletConnectService', () => {
     eventBus.on('wallet-connect/sessions-changed', (payload) => events.push(payload));
 
     const service = new WalletConnectService({
+      addressService,
       eventBus,
       logger,
       clientFactory: async () => client as any,

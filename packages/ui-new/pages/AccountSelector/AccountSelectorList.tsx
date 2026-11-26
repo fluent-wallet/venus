@@ -2,15 +2,16 @@ import { sheetLayoutStyles } from '@components/Sheet';
 import AccountGroupHeader from '@modules/AccountsList/AccountGroupHeader';
 import AccountItemView from '@modules/AccountsList/AccountItemView';
 import { styles } from '@modules/AccountsList/styles';
+import type { AccountListItem } from '@service/account';
 import type { AccountSection } from '@service/accountSections';
-import type { IAccount, IAccountGroup } from '@service/core';
+import type { IAccountGroup } from '@service/core';
 import { FlashList, type ListRenderItem } from '@shopify/flash-list';
 import { useCallback, useMemo } from 'react';
 import { Platform, View } from 'react-native';
 
 type AccountListRow =
   | { type: 'group'; key: string; group: IAccountGroup }
-  | { type: 'account'; key: string; account: IAccount }
+  | { type: 'account'; key: string; account: AccountListItem }
   | { type: 'spacing'; key: string };
 
 type Props = {

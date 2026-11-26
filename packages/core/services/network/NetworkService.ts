@@ -1,5 +1,6 @@
 import type { Database } from '@core/database';
 import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
@@ -8,9 +9,9 @@ import { Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import type { INetwork, NetworkEndpointEntry } from './types';
 
-const defaultChainIds: Record<NetworkType, string> = {
-  [NetworkType.Conflux]: Networks['Conflux Mainnet'].chainId,
-  [NetworkType.Ethereum]: Networks['Ethereum Mainnet'].chainId,
+const defaultCaip2ChainIds: Record<NetworkType, string> = {
+  [NetworkType.Conflux]: Networks['Conflux Mainnet'].caip2ChainId,
+  [NetworkType.Ethereum]: Networks['Ethereum Mainnet'].caip2ChainId,
 };
 
 @injectable()
@@ -30,28 +31,26 @@ export class NetworkService {
   async getCurrentNetwork(): Promise<INetwork> {
     let selected = await this.getSelectedNetworkModel();
     if (!selected) {
-      const fallback = await this.chooseFallbackNetwork();
+      selected = await this.database.write(async () => {
+        const current = await this.getSelectedNetworkModel();
+        if (current) return current;
 
-      await this.database.write(async () => {
+        const fallback = await this.chooseFallbackNetwork();
         await fallback.update((record) => {
           record.selected = true;
         });
+        return fallback;
       });
-
-      selected = fallback;
     }
 
     return this.toInterface(selected);
   }
 
   async switchNetwork(networkId: string): Promise<void> {
-    const target = await this.findNetworkOrThrow(networkId);
+    const network = await this.database.write(async () => {
+      const target = await this.findNetworkOrThrow(networkId);
+      if (target.selected) return null;
 
-    if (target.selected) {
-      return;
-    }
-
-    await this.database.write(async () => {
       const currentlySelected = await this.database.get<Network>(TableName.Network).query(Q.where('selected', true)).fetch();
 
       const operations = [
@@ -65,34 +64,21 @@ export class NetworkService {
         }),
       ];
 
-      if (operations.length > 0) {
-        await this.database.batch(...operations);
-      }
+      await this.database.batch(...operations);
+      return this.toInterface(target);
     });
-    const network = await this.getCurrentNetwork();
-    this.eventBus?.emit('network/current-changed', { network });
-  }
 
-  async getCurrentHdPath(): Promise<{ value: string } | null> {
-    let selected = await this.getSelectedNetworkModel();
-    if (!selected) {
-      await this.getCurrentNetwork();
-      selected = await this.getSelectedNetworkModel();
-    }
-
-    if (!selected) return null;
-
-    try {
-      const hdPath = await selected.hdPath.fetch();
-      return hdPath ? { value: hdPath.value } : null;
-    } catch {
-      return null;
-    }
+    if (network) this.eventBus?.emit('network/current-changed', { network });
   }
 
   async getDefaultNetwork(networkType: NetworkType): Promise<INetwork | null> {
-    const network = await this.getNetworkByChain(networkType, defaultChainIds[networkType]);
+    const network = await this.getNetworkByCaip2ChainId(defaultCaip2ChainIds[networkType]);
     return network?.endpoint ? network : null;
+  }
+
+  async getNetworkByCaip2ChainId(caip2ChainId: string): Promise<INetwork | null> {
+    const network = await findNetworkByCaip2ChainId(this.database, caip2ChainId);
+    return network ? this.toInterface(network) : null;
   }
 
   async getNetworkByChain(networkType: NetworkType, chainId: string): Promise<INetwork | null> {
@@ -157,6 +143,7 @@ export class NetworkService {
       endpointsList: network.endpointsList,
       netId: network.netId,
       chainId: network.chainId,
+      caip2ChainId: network.caip2ChainId,
       gasBuffer: network.gasBuffer,
       networkType: network.networkType,
       chainType: network.chainType,

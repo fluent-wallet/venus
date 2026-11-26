@@ -2,6 +2,7 @@ import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
 import type { App } from '@core/database/models/App';
 import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Signature } from '@core/database/models/Signature';
 import type { Tx } from '@core/database/models/Tx';
 import TableName from '@core/database/TableName';
@@ -187,12 +188,12 @@ export class SignatureRecordService {
   }
 
   private async getNetwork(address: Address): Promise<Network> {
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
     if (!network) {
       throw new CoreError({
         code: SIGNATURE_RECORD_NETWORK_NOT_FOUND,
-        message: 'Address has no associated network.',
-        context: { addressId: address.id },
+        message: 'Address chain is not configured.',
+        context: { addressId: address.id, caip2ChainId: address.caip2ChainId },
       });
     }
     return network;

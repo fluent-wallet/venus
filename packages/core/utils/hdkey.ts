@@ -46,6 +46,12 @@ export const validateHDPath = (hdPath: string) => {
   return valid;
 };
 
+export const derivePrivateKey = (mnemonic: string, derivationPath: string): string => {
+  const privateKey = defHDKey(mnemonic).derivePath(derivationPath).privateKey;
+  if (!privateKey) throw new Error('Derived HD key does not contain a private key.');
+  return `0x${bytesToHex(privateKey)}`;
+};
+
 export const getNthAccountOfHDKey = async ({
   mnemonic,
   hdPath = DEFAULT_HD_PATH,
@@ -57,34 +63,34 @@ export const getNthAccountOfHDKey = async ({
   nth: number;
   only0x1Prefixed?: boolean | undefined;
 }) => {
-  const paths = hdPath.split('/');
-  const result = {} as { hexAddress: string; privateKey: string; index: number };
-  const k = defHDKey(mnemonic);
+  const pathSegments = hdPath.split('/');
+  const rootKey = defHDKey(mnemonic);
 
-  if (only0x1Prefixed) {
-    let count = 0,
-      idx = 0;
-    while (count <= nth) {
-      paths[5] = `${idx++}`;
-      const newNode = k.derivePath(paths.join('/'));
-      if (!newNode.privateKey || !newNode.publicKey) {
-        throw new Error('Derived HD key does not contain a public/private key pair.');
-      }
-      result.privateKey = `0x${bytesToHex(newNode.privateKey)}`;
-      result.hexAddress = getAddressFromPublicKey(newNode.publicKey);
-      if (result.hexAddress.startsWith('0x1')) count++;
-    }
-    result.index = idx - 1;
-  } else {
-    paths[5] = String(nth);
-    const newNode = k.derivePath(paths.join('/'));
-    if (!newNode.privateKey || !newNode.publicKey) {
+  const deriveAccount = (index: number) => {
+    pathSegments[5] = String(index);
+    const derivationPath = pathSegments.join('/');
+    const derivedKey = rootKey.derivePath(derivationPath);
+
+    if (!derivedKey.privateKey || !derivedKey.publicKey) {
       throw new Error('Derived HD key does not contain a public/private key pair.');
     }
-    result.privateKey = `0x${bytesToHex(newNode.privateKey)}`;
-    result.hexAddress = getAddressFromPublicKey(newNode.publicKey);
-    result.index = nth;
-  }
 
-  return result;
+    return {
+      hexAddress: getAddressFromPublicKey(derivedKey.publicKey),
+      privateKey: `0x${bytesToHex(derivedKey.privateKey)}`,
+      index,
+      derivationPath,
+    };
+  };
+
+  if (!only0x1Prefixed) return deriveAccount(nth);
+
+  let matchingCount = 0;
+
+  for (let index = 0; ; index += 1) {
+    const account = deriveAccount(index);
+    if (!account.hexAddress.startsWith('0x1')) continue;
+    if (matchingCount === nth) return account;
+    matchingCount += 1;
+  }
 };

@@ -122,7 +122,7 @@ const trackAssets = async ({
           concatMap((fetchAssetBalances) =>
             defer(() =>
               fetchAssetBalances({
-                key: `assetsBalanceInRules-${address.hex}-${network.chainId}`,
+                key: `assetsBalanceInRules-${address.address}-${network.chainId}`,
                 endpoint: network.endpoint,
                 accountAddress: address,
                 assets: assetsNeedFetch.map((asset) => ({ assetType: asset.type, contractAddress: asset.contractAddress })),
@@ -157,7 +157,9 @@ const trackAssets = async ({
           icon: asset.icon!,
         } as AssetInfo;
       });
-      assets?.forEach((asset) => (assetsHash[asset.contractAddress ? asset.contractAddress : AssetType.Native] = asset));
+      assets?.forEach((asset) => {
+        assetsHash[asset.contractAddress ? asset.contractAddress : AssetType.Native] = asset;
+      });
     }
   }
 
@@ -204,7 +206,9 @@ const trackAssets = async ({
       }
       return varA < varB ? -1 : 1;
     })
-    .forEach((hashKey) => assetsSortedKeys.push(hashKey));
+    .forEach((hashKey) => {
+      assetsSortedKeys.push(hashKey);
+    });
 
   return { assetsHash, assetsSortedKeys } as const;
 };

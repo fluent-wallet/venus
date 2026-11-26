@@ -7,7 +7,7 @@ import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { Asset as DbAsset } from '@core/database/models/Asset';
 import { AssetSource, AssetType as DbAssetType } from '@core/database/models/Asset';
-import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Tx } from '@core/database/models/Tx';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
@@ -15,14 +15,23 @@ import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { HARDWARE_WALLET_TYPES } from '@core/hardware/bsim/constants';
 import { HardwareWalletRegistry } from '@core/hardware/HardwareWalletRegistry';
-import { AccountService, AssetService, registerServices, type SendTransactionInput, SigningService, TransactionService, VaultService } from '@core/services';
+import {
+  AccountService,
+  AddressService,
+  AssetService,
+  registerServices,
+  type SendTransactionInput,
+  SigningService,
+  TransactionService,
+  VaultService,
+} from '@core/services';
 import { seedNetwork } from '@core/testUtils/fixtures';
-import { createMockHardwareWallet, createStrictTestCryptoTool } from '@core/testUtils/mocks';
+import { createMockHardwareWallet, createStrictTestCryptoTool, MOCK_HARDWARE_PUBLIC_KEY } from '@core/testUtils/mocks';
 import { DEFAULT_HEX_ADDRESS, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { AssetType, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
 import type { CryptoTool } from '@core/types/crypto';
 import { convertHexToBase32 } from '@core/utils/address';
-import { NetworkType } from '@core/utils/consts';
+import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
 import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { Container } from 'inversify';
 
@@ -42,7 +51,7 @@ describe('Service integration', () => {
     container.bind(CORE_IDENTIFIERS.AUTH).toConstantValue({ getPassword: async () => TEST_PASSWORD } as any);
     registerServices(container);
 
-    await seedNetwork(database, { selected: true });
+    await seedNetwork(database, { selected: true, chainRegistry: container.get(ChainRegistry) });
   });
 
   afterEach(() => {
@@ -84,28 +93,82 @@ describe('Service integration', () => {
     expect(addresses).toHaveLength(1);
     const dbAddress = addresses[0];
 
-    const network = await dbAddress.network.fetch();
-    const hdPath = await network.hdPath.fetch();
+    const network = (await findNetworkByCaip2ChainId(database, dbAddress.caip2ChainId))!;
 
     const { hexAddress } = await getNthAccountOfHDKey({
       mnemonic: FIXED_MNEMONIC,
-      hdPath: hdPath.value,
+      hdPath: DEFAULT_CFX_HDPATH,
       nth: 0,
     });
 
-    const expectedHex = hexAddress.toLowerCase();
-    expect(dbAddress.hex.toLowerCase()).toBe(expectedHex);
+    expect(dbAddress.address).toBe(convertHexToBase32(hexAddress, network.netId));
 
-    if (network.networkType === NetworkType.Conflux) {
-      const expectedBase32 = convertHexToBase32(dbAddress.hex, network.netId);
-      expect(dbAddress.base32).toBe(expectedBase32);
+    const addressService = container.get(AddressService);
+    const publicAddress = {
+      accountId: dbAccount.id,
+      addressId: dbAddress.id,
+      caip2ChainId: network.caip2ChainId,
+      address: dbAddress.address,
+    };
+    await expect(addressService.getAddressById(dbAddress.id)).resolves.toEqual(publicAddress);
+    await expect(addressService.getAddressesByAccountAndChain({ accountId: dbAccount.id, caip2ChainId: network.caip2ChainId })).resolves.toEqual([
+      publicAddress,
+    ]);
+    await expect(addressService.getAddressByAccountAndChain({ accountId: dbAccount.id, caip2ChainId: network.caip2ChainId })).resolves.toEqual(publicAddress);
+    await expect(addressService.getAddressesByAccountsAndChain({ accountIds: [dbAccount.id], caip2ChainId: network.caip2ChainId })).resolves.toEqual([
+      publicAddress,
+    ]);
+    await expect(addressService.getAddressByAccountAndChain({ accountId: dbAccount.id, caip2ChainId: 'eip155:999' })).resolves.toBeNull();
 
-      expect(await dbAddress.getValue()).toBe(expectedBase32);
-      expect(account.address).toBe(expectedBase32);
-    } else {
-      expect(await dbAddress.getValue()).toBe(dbAddress.hex);
-      expect(account.address.toLowerCase()).toBe(dbAddress.hex.toLowerCase());
-    }
+    const chain = container.get(ChainRegistry).getByCaip2ChainId(network.caip2ChainId)!;
+    const saved = await chain.deriveMnemonicAccount(FIXED_MNEMONIC, 7);
+
+    await database.write(async () => {
+      await dbAddress.update((record) => {
+        record.address = saved.address;
+        record.derivationPath = saved.derivationPath;
+      });
+    });
+
+    const preview = await accountService.previewHdAccounts({
+      accountGroupId: dbGroup.id,
+      caip2ChainId: network.caip2ChainId,
+      indexes: [0, 1, 2],
+      mnemonic: FIXED_MNEMONIC,
+    });
+
+    expect(preview[0]).toEqual({ index: 0, ...saved });
+    expect(await database.get<Account>(TableName.Account).query().fetchCount()).toBe(1);
+
+    const [created] = await accountService.createHdAccountsByIndexes({ accountGroupId: dbGroup.id, mnemonic: FIXED_MNEMONIC, indexes: [1] });
+    const [createdAddress] = await addressService.getAddressesByAccountAndChain({ accountId: created.id, caip2ChainId: network.caip2ChainId });
+
+    expect(createdAddress.address).toBe(preview[1].address);
+
+    const visible = await accountService.applyGroupVisibleIndexes({ accountGroupId: dbGroup.id, visibleIndexes: [2, 0], mnemonic: FIXED_MNEMONIC });
+    const [secondAddress] = await addressService.getAddressesByAccountAndChain({ accountId: visible[1].id, caip2ChainId: network.caip2ChainId });
+    const secondRecord = await database.get<Address>(TableName.Address).find(secondAddress.addressId);
+
+    expect(visible.map((item) => item.index)).toEqual([0, 2]);
+    expect(secondAddress.address).toBe(preview[2].address);
+    expect(secondRecord.derivationPath).toBe(preview[2].derivationPath);
+    expect((await database.get<Account>(TableName.Account).find(created.id)).hidden).toBe(true);
+
+    const assetRule = await dbAddress.assetRule.fetch();
+    await database.write(() =>
+      database.get<Address>(TableName.Address).create((record) => {
+        record.account.set(dbAccount);
+        record.assetRule.set(assetRule);
+        record.caip2ChainId = network.caip2ChainId;
+        record.address = preview[1].address;
+        record.derivationPath = preview[1].derivationPath;
+      }),
+    );
+
+    await expect(addressService.getAddressesByAccountsAndChain({ accountIds: [dbAccount.id], caip2ChainId: network.caip2ChainId })).resolves.toHaveLength(2);
+    await expect(addressService.getAddressByAccountAndChain({ accountId: dbAccount.id, caip2ChainId: network.caip2ChainId })).rejects.toThrow(
+      'An explicit address is required',
+    );
   });
 
   it('builds, signs and broadcasts a native transaction end-to-end', async () => {
@@ -128,13 +191,14 @@ describe('Service integration', () => {
     expect(addresses).toHaveLength(1);
     const dbAddress = addresses[0];
 
-    const network = await dbAddress.network.fetch();
+    const network = (await findNetworkByCaip2ChainId(database, dbAddress.caip2ChainId))!;
 
     // 2. Register a StubChainProvider in ChainRegistry
     const provider = new StubChainProvider({
       chainId: network.chainId,
       networkType: network.networkType,
     });
+    chainRegistry.clear();
     chainRegistry.register(provider);
 
     // 3. Ensure SigningService can resolve a signer for this account/address
@@ -183,18 +247,19 @@ describe('Service integration', () => {
 
     const mockAdapter = createMockHardwareWallet();
 
-    mockAdapter.listAccounts.mockResolvedValueOnce([]).mockResolvedValueOnce([
+    mockAdapter.listAccounts.mockResolvedValueOnce([
       {
         index: 0,
         chainType: NetworkType.Ethereum,
         address: DEFAULT_HEX_ADDRESS,
-        derivationPath: "m/44'/60'/0'/0/0",
+        publicKey: MOCK_HARDWARE_PUBLIC_KEY,
+        derivationPath: "m/44'/60'/0'/0/7",
       },
     ]);
 
     hardwareRegistry.register(HARDWARE_WALLET_TYPES.BSIM, 'mock-device', mockAdapter);
 
-    await seedNetwork(database, { definitionKey: 'Ethereum Sepolia', selected: false });
+    const { network: targetNetwork } = await seedNetwork(database, { definitionKey: 'Ethereum Sepolia', selected: false, chainRegistry });
 
     const vault = await vaultService.createBSIMVault({
       connectOptions: { transport: 'ble', deviceIdentifier: 'mock-device' },
@@ -202,37 +267,25 @@ describe('Service integration', () => {
 
     expect(vault.hardwareDeviceId).toBe('mock-device');
     await vaultService.createBSIMVault({
-      accounts: [{ index: 0, hexAddress: DEFAULT_HEX_ADDRESS }],
+      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
       hardwareDeviceId: 'mock-device',
     });
 
-    const addresses = await database.get<Address>(TableName.Address).query().fetch();
-    let targetAddress: Address | null = null;
-    let targetNetwork: Network | null = null;
-    let targetAccount: Account | null = null;
-
-    for (const entry of addresses) {
-      const [network, account] = await Promise.all([entry.network.fetch(), entry.account.fetch()]);
-      if (network.networkType === NetworkType.Ethereum) {
-        targetAddress = entry;
-        targetNetwork = network;
-        targetAccount = account;
-        break;
-      }
-    }
-
-    if (!targetAddress || !targetNetwork || !targetAccount) {
-      throw new Error('Missing Ethereum address for hardware test.');
-    }
+    const [targetAccount] = await container.get(AccountService).getAccountsByGroup(vault.accountGroupId);
+    const targetAddress = await container
+      .get(AddressService)
+      .getAddressByAccountAndChain({ accountId: targetAccount.id, caip2ChainId: targetNetwork.caip2ChainId });
+    expect(targetAddress).not.toBeNull();
 
     const provider = new StubChainProvider({
       chainId: targetNetwork.chainId,
       networkType: targetNetwork.networkType,
     });
+    chainRegistry.clear();
     chainRegistry.register(provider);
 
     const input: SendTransactionInput = {
-      addressId: targetAddress.id,
+      addressId: targetAddress!.addressId,
       to: '0x0000000000000000000000000000000000000002',
       amount: '0.5',
       assetType: AssetType.Native,
@@ -242,8 +295,8 @@ describe('Service integration', () => {
     const result = await txService.sendNative(input);
 
     expect(result.hash).toBe('0xhash');
-    expect(mockAdapter.deriveAccount).toHaveBeenCalledWith(targetAccount.index, targetNetwork.networkType);
-    expect(mockAdapter.sign).toHaveBeenCalled();
+    expect(mockAdapter.sign).toHaveBeenCalledWith(expect.objectContaining({ derivationPath: "m/44'/60'/0'/0/7" }));
+    expect(mockAdapter.deriveAccount).not.toHaveBeenCalled();
   });
 
   it('queries asset balances via AssetService and ChainRegistry', async () => {
@@ -261,7 +314,7 @@ describe('Service integration', () => {
     expect(addresses).toHaveLength(1);
     const dbAddress = addresses[0];
 
-    const network = await dbAddress.network.fetch();
+    const network = (await findNetworkByCaip2ChainId(database, dbAddress.caip2ChainId))!;
     const assetRule = await dbAddress.assetRule.fetch();
 
     // 2. Create one native asset and one ERC20 asset for this asset rule
@@ -305,6 +358,7 @@ describe('Service integration', () => {
     provider.setNativeBalance(addressValue, '0xde0b6b3a7640000'); // 1.0 with 18 decimals
     provider.setTokenBalance(tokenContract, '0x1bc16d674ec80000'); // 2.0 with 18 decimals
 
+    chainRegistry.clear();
     chainRegistry.register(provider);
 
     // 4. Query assets via AssetService

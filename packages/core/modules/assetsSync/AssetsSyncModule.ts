@@ -1,6 +1,7 @@
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { AssetsSyncRuntimeConfig, RuntimeContext, RuntimeModule } from '@core/runtime/types';
 import { AccountService } from '@core/services/account';
+import { AddressService } from '@core/services/address';
 import { AssetService } from '@core/services/asset';
 import { NetworkService } from '@core/services/network';
 import type { CoreEventMap, EventBus } from '../eventBus';
@@ -28,14 +29,14 @@ export const AssetsSyncModule: RuntimeModule = {
     const eventBus = container.get<EventBus<CoreEventMap>>(CORE_IDENTIFIERS.EVENT_BUS);
     const accountService = container.get(AccountService);
     const assetService = container.get(AssetService);
-    const networkService = container.get(NetworkService);
 
     container.bind(AssetsSyncService).toConstantValue(
       new AssetsSyncService({
         eventBus,
         accountService,
+        addressService: container.get(AddressService),
+        networkService: container.get(NetworkService),
         assetService,
-        networkService,
         scheduler: context.scheduler,
         now: context.now,
         logger: context.logger,

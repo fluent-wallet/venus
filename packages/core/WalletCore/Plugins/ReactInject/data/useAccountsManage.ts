@@ -22,8 +22,7 @@ export const accountsManageObservable = combineLatest([dbRefresh$.pipe(startWith
           const _accountGroup = await account.accountGroup;
           const accountGroup = accountGroups.find((group) => group.id === _accountGroup.id)! || _accountGroup;
           const addresses = await account.addresses;
-          const networks = await Promise.all(addresses.map((address) => address.network));
-          const currentNetworkAddress = addresses.find((_, index) => networks[index].id === currentNetwork.id);
+          const currentNetworkAddress = addresses.find((address) => address.caip2ChainId === currentNetwork.caip2ChainId);
           return {
             account: {
               key: account.id,

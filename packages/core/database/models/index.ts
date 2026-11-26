@@ -5,7 +5,6 @@ import { AddressBook as AddressBookModel } from './AddressBook';
 import { App as AppModel } from './App';
 import { Asset as AssetModel } from './Asset';
 import { AssetRule as AssetRuleModel } from './AssetRule';
-import { HdPath as HdPathModel } from './HdPath';
 import { Network as NetworkModel } from './Network';
 import { Permission as PermissionModel } from './Permission';
 import { Request as RequestModel } from './Request';
@@ -20,7 +19,6 @@ export const modelClasses = [
   AccountGroupModel,
   AccountModel,
   AddressModel,
-  HdPathModel,
   NetworkModel,
   AssetModel,
   AssetRuleModel,

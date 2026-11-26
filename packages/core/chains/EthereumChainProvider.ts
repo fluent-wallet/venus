@@ -18,7 +18,8 @@ import type {
   SignedTransaction,
   TransactionParams,
 } from '@core/types';
-import { NetworkType } from '@core/utils/consts';
+import { DEFAULT_ETH_HDPATH, NetworkType } from '@core/utils/consts';
+import { derivePrivateKey, getNthAccountOfHDKey } from '@core/utils/hdkey';
 import {
   computeAddress,
   getAddress,
@@ -29,6 +30,7 @@ import {
   JsonRpcProvider,
   keccak256,
   Signature,
+  SigningKey,
   Transaction,
   toUtf8Bytes,
   verifyMessage as verifyEthersMessage,
@@ -52,6 +54,7 @@ const EVM_NATIVE_TOKEN_PLACEHOLDER = '0x0000000000000000000000000000000000000000
 
 export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransaction, EvmFeeEstimate> {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType = NetworkType.Ethereum;
   readonly networkId: string;
 
@@ -71,6 +74,7 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
     }
 
     this.chainId = chainId;
+    this.caip2ChainId = `eip155:${BigInt(chainId).toString(10)}`;
     this.numericChainId = numericChainId;
 
     this.networkId = networkId;
@@ -92,9 +96,36 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
     return provider;
   }
 
-  deriveAddress(publicKey: string): string {
+  getAddressFromPublicKey(publicKey: Hex): string {
     const address = computeAddress(publicKey);
     return getAddress(address);
+  }
+
+  async deriveMnemonicAccount(mnemonic: string, index: number): Promise<{ address: string; derivationPath: string }> {
+    const account = await getNthAccountOfHDKey({ mnemonic, hdPath: DEFAULT_ETH_HDPATH, nth: index });
+    return { address: this.getAddressFromPrivateKey(account.privateKey), derivationPath: account.derivationPath };
+  }
+
+  derivePrivateKey(mnemonic: string, derivationPath: string): string {
+    return derivePrivateKey(mnemonic, derivationPath);
+  }
+
+  getAddressFromPrivateKey(privateKey: string): string {
+    const publicKey = SigningKey.computePublicKey(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`) as Hex;
+    return this.getAddressFromPublicKey(publicKey);
+  }
+
+  parseAddress(address: Address): Address {
+    return getAddress(address);
+  }
+
+  getAddressForChain(source: { caip2ChainId: string; address: Address }): Address | null {
+    if (!source.caip2ChainId.startsWith('eip155:')) return null;
+    return this.parseAddress(source.address);
+  }
+
+  getAddressComparisonKey(address: Address): string {
+    return `${this.caip2ChainId}:${this.parseAddress(address).toLowerCase()}`;
   }
 
   validateAddress(address: Address): boolean {

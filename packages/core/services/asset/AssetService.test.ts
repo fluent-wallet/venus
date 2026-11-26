@@ -9,9 +9,11 @@ import type { Network } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
-import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
+import { NetworkService } from '@core/services/network/NetworkService';
+import { createTestAccount, DEFAULT_ACCOUNTS_FIXTURE_HEX, seedNetwork } from '@core/testUtils/fixtures';
 import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import type { Hex } from '@core/types';
+import { convertHexToBase32 } from '@core/utils/address';
 import { Container } from 'inversify';
 import { AssetService } from './AssetService';
 import { AssetDiscoveryRegistry } from './discovery/AssetDiscoveryRegistry';
@@ -40,6 +42,7 @@ describe('AssetService', () => {
     container.bind<Database>(CORE_IDENTIFIERS.DB).toConstantValue(database);
     container.bind(ChainRegistry).toConstantValue(registry);
     container.bind(AssetDiscoveryRegistry).toConstantValue(discoveryRegistry as unknown as AssetDiscoveryRegistry);
+    container.bind(NetworkService).toSelf();
     container.bind(AssetService).toSelf();
 
     const seeded = await seedNetwork(database, { definitionKey: 'Conflux Testnet', selected: true });
@@ -49,6 +52,7 @@ describe('AssetService', () => {
       network,
       assetRule: seeded.assetRule,
       selected: true,
+      address: convertHexToBase32(DEFAULT_ACCOUNTS_FIXTURE_HEX, network.netId),
     });
     address = createdAddress;
 
@@ -118,6 +122,11 @@ describe('AssetService', () => {
       expect.arrayContaining([{ assetType: 'Native' }, { assetType: 'ERC20', contractAddress: tokenContract }]),
     );
     expect(readBalancesSpy.mock.calls[0]?.[1]).toHaveLength(2);
+    expect(discoveryRegistry.discoverFungibleAssets).toHaveBeenCalledWith(expect.objectContaining({ address: address.address }));
+    const { network: mainnet } = await seedNetwork(database, { definitionKey: 'Conflux Mainnet', selected: false });
+    await container.get(NetworkService).switchNetwork(mainnet.id);
+    await expect(service.getAssetsByAddress(address.id)).resolves.toEqual(assets);
+    await expect(service.getAssetBalance(address.id, tokenAsset.id)).resolves.toBe('2');
   });
 
   it('labels discovered native CFX without renaming ERC20 assets with the same symbol', async () => {
@@ -152,11 +161,6 @@ describe('AssetService', () => {
     expect(assets.find((asset) => asset.type === AssetType.ERC20)?.name).toBe('Conflux Token');
   });
 
-  it('gets balance for a specific asset', async () => {
-    const balance = await service.getAssetBalance(address.id, tokenAsset.id);
-    expect(balance).toBe('2');
-  });
-
   it('adds custom token with metadata fetched from chain', async () => {
     const nameData = iface777.encodeFunctionData('name', []) as Hex;
     const symbolData = iface777.encodeFunctionData('symbol', []) as Hex;
@@ -176,9 +180,38 @@ describe('AssetService', () => {
     expect(result.name).toBe('MockToken');
     expect(result.symbol).toBe('MCK');
     expect(result.decimals).toBe(18);
+
+    provider.setTokenBalance(newTokenContract, '0x2a');
+    const readBalancesSpy = jest.spyOn(provider, 'readFungibleAssetBalances');
+    jest.spyOn(provider, 'batchCall').mockRejectedValueOnce(new Error('Batch unavailable'));
+    await expect(service.getErc20TokenInfo({ addressId: address.id, contractAddress: newTokenContract })).resolves.toEqual({
+      name: 'MockToken',
+      symbol: 'MCK',
+      decimals: 18,
+      balance: '42',
+    });
+    expect(readBalancesSpy).toHaveBeenCalledWith(address.address, [{ assetType: 'ERC20', contractAddress: newTokenContract }]);
+
+    provider.setCallResponse(newTokenContract, symbolData, '0x');
+    await expect(service.getErc20TokenInfo({ addressId: address.id, contractAddress: newTokenContract })).resolves.toMatchObject({
+      name: 'MockToken',
+      symbol: null,
+      decimals: 18,
+      balance: '42',
+    });
   });
 
-  it('prevents adding duplicate custom token', async () => {
+  it('prevents duplicate custom tokens during concurrent additions', async () => {
+    const contractAddress = 'cfxtest:achs3nehae0j6ksvy1bhrffsh1rtfrw1f6w1kzv46t';
+    const results = await Promise.allSettled([
+      service.addCustomToken({ addressId: address.id, contractAddress }),
+      service.addCustomToken({ addressId: address.id, contractAddress }),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const assets = await (await address.assetRule.fetch()).assets.fetch();
+    expect(assets.filter((asset) => asset.contractAddress === contractAddress)).toHaveLength(1);
+
     await expect(
       service.addCustomToken({
         addressId: address.id,

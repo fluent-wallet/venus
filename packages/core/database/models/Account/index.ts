@@ -1,9 +1,10 @@
 import { Model, Q, type Query, type Relation } from '@nozbe/watermelondb';
 import { children, date, field, immutableRelation, lazy, reader, readonly, text, writer } from '@nozbe/watermelondb/decorators';
-import { firstValueFrom, map } from 'rxjs';
+import { firstValueFrom, map, of, switchMap } from 'rxjs';
 import TableName from '../../TableName';
 import type { AccountGroup } from '../AccountGroup';
 import type { Address } from '../Address';
+import type { Network } from '../Network';
 import type { Permission } from '../Permission';
 
 export class Account extends Model {
@@ -23,10 +24,14 @@ export class Account extends Model {
   @children(TableName.Permission) permissions!: Query<Permission>;
   @immutableRelation(TableName.AccountGroup, 'account_group_id') accountGroup!: Relation<AccountGroup>;
 
-  @lazy currentNetworkAddressObservable = this.addresses
-    .extend(Q.on(TableName.Network, Q.where('selected', true)))
+  @lazy currentNetworkAddressObservable = this.database
+    .get<Network>(TableName.Network)
+    .query(Q.where('selected', true))
     .observe()
-    .pipe(map((addresses) => addresses?.[0]));
+    .pipe(
+      switchMap(([network]) => (network ? this.addresses.extend(Q.where('caip2_chain_id', network.caip2ChainId)).observe() : of([]))),
+      map((addresses) => addresses[0]),
+    );
 
   @reader async getCurrentNetworkAddress(): Promise<Address | undefined> {
     return await firstValueFrom(this.currentNetworkAddressObservable);

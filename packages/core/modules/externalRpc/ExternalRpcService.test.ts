@@ -14,6 +14,7 @@ it('rejects queries when the registered provider belongs to another network reco
     networkType: NetworkType.Ethereum,
     chainType: ChainType.Mainnet,
     chainId: '0x1',
+    caip2ChainId: 'eip155:1',
     netId: 1,
     name: 'Ethereum',
     endpoint: 'https://rpc.example/',

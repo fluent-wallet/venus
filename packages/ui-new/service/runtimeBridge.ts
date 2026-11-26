@@ -1,4 +1,5 @@
 import i18n from '@assets/i18n';
+import type { CoreEventMap } from '@core/modules/eventBus';
 import type { ExternalRequestSnapshot } from '@core/modules/externalRequests';
 import { parseEvmRpcTransactionRequest } from '@core/services/transaction';
 import { StackActions } from '@react-navigation/native';
@@ -14,11 +15,12 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { getActiveRouteName } from '@utils/backToHome';
 import { useEffect, useRef } from 'react';
-import { getAccountRootKey, getCurrentAccountKey } from './account';
+import { getAccountRootKey, getAddressRootKey, updateAccountSelectionCache } from './account';
 import { getAssetRootKey, getAssetsByAddressKey } from './asset';
 import { getBiometricVaultPassword } from './biometricVaultPasswordStore';
 import {
   getAccountService,
+  getAddressService,
   getAddressValidationService,
   getAuthService,
   getExternalRequestsService,
@@ -28,7 +30,7 @@ import {
   type IAccount,
   type IAsset,
 } from './core';
-import { getNetworkRootKey } from './network';
+import { getCurrentNetworkKey, getNetworkRootKey } from './network';
 import { getSignatureRootKey } from './signature';
 import { getTransactionRootKey } from './transaction';
 import { getWalletConnectRootKey } from './walletConnectKeys';
@@ -64,16 +66,14 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
 
   useEffect(() => {
     const syncCurrentAccount = (payload: { account: IAccount }) => {
-      if (payload.account) {
-        queryClient.setQueryData(getCurrentAccountKey(), payload.account);
-      }
-
+      updateAccountSelectionCache(queryClient, payload.account);
       void queryClient.invalidateQueries({ queryKey: getAccountRootKey(), refetchType: 'inactive' });
     };
 
-    const invalidateNetworkRelated = () => {
+    const invalidateNetworkRelated = (payload: CoreEventMap['network/current-changed']) => {
+      queryClient.setQueryData(getCurrentNetworkKey(), payload.network);
       void queryClient.invalidateQueries({ queryKey: getNetworkRootKey() });
-      void queryClient.invalidateQueries({ queryKey: getAccountRootKey() });
+      void queryClient.invalidateQueries({ queryKey: getAddressRootKey() });
       void queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
       void queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
       void queryClient.invalidateQueries({ queryKey: getSignatureRootKey() });
@@ -181,7 +181,8 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
           const handleSendTxRequest = async () => {
             try {
               const account = await getAccountService().getCurrentAccount();
-              const addressId = account?.currentAddressId ?? null;
+              const address = account ? await getAddressService().getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: req.chainId }) : null;
+              const addressId = address?.addressId ?? null;
               if (addressId && (await getTransactionService().isPendingTxsFull({ addressId }))) {
                 if (shouldReplaceLinking) {
                   navigation.dispatch(StackActions.replace(TooManyPendingStackName, { requestId: payload.requestId }));
