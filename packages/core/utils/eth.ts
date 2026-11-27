@@ -1,3 +1,5 @@
+import { NodeRpcError } from '@core/rpc/NodeRpcError';
+
 // shouldDiscard means should stop tracking this tx
 // error from geth txpool error
 // https://github.com/ethereum/go-ethereum/blob/2d20fed893faa894f50af709349b13b6ad9b45db/core/tx_pool.go#L56
@@ -42,6 +44,9 @@ export enum ProcessErrorType {
 }
 
 export const processError = (err: unknown): { errorType: ProcessErrorType; shouldDiscard: boolean } => {
+  if (err instanceof NodeRpcError) {
+    err = err.rpcError;
+  }
   if (typeof (err as any)?.data === 'string' || typeof (err as any)?.message === 'string') {
     const errStr = (err as any).data || (err as any).message || '';
     if (

@@ -6,13 +6,13 @@ import { SheetBody, SheetFooter, SheetHeader, SheetScrollView } from '@component
 import Text from '@components/Text';
 import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { BSIM_MANAGEMENT_ACCOUNT_LIMIT } from '@core/hardware/bsim/constants';
-import { shortenAddress } from '@core/utils/address';
 import { useTheme } from '@react-navigation/native';
 import type { HDSettingStackName, StackScreenProps } from '@router/configs';
 import { useAccountsOfGroup, useApplyGroupVisibleIndexes } from '@service/account';
 import { useAccountGroup } from '@service/accountGroup';
 import { type AccountPreview, getAccountService, getAuthService, getVaultService, VaultType } from '@service/core';
 import { useCurrentNetwork } from '@service/network';
+import { shortenAddress } from '@utils/address';
 import { isSmallDevice } from '@utils/deviceInfo';
 import { getErrorCode } from '@utils/error';
 import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavailable';

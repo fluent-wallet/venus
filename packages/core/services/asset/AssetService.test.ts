@@ -13,7 +13,7 @@ import { NetworkService } from '@core/services/network/NetworkService';
 import { createTestAccount, DEFAULT_ACCOUNTS_FIXTURE_HEX, seedNetwork } from '@core/testUtils/fixtures';
 import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import type { Hex } from '@core/types';
-import { convertHexToBase32 } from '@core/utils/address';
+import { hexAddressToBase32 } from 'cive/utils';
 import { Container } from 'inversify';
 import { AssetService } from './AssetService';
 import { AssetDiscoveryRegistry } from './discovery/AssetDiscoveryRegistry';
@@ -52,7 +52,7 @@ describe('AssetService', () => {
       network,
       assetRule: seeded.assetRule,
       selected: true,
-      address: convertHexToBase32(DEFAULT_ACCOUNTS_FIXTURE_HEX, network.netId),
+      address: hexAddressToBase32({ hexAddress: DEFAULT_ACCOUNTS_FIXTURE_HEX, networkId: network.netId }),
     });
     address = createdAddress;
 

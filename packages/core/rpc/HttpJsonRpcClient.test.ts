@@ -1,4 +1,4 @@
-import { CHAIN_RPC_ERROR_RESPONSE, CHAIN_RPC_HTTP_ERROR, CHAIN_RPC_INVALID_RESPONSE, CHAIN_RPC_TIMEOUT, type CoreError } from '@core/errors';
+import { CHAIN_RPC_ABORTED, CHAIN_RPC_ERROR_RESPONSE, CHAIN_RPC_HTTP_ERROR, CHAIN_RPC_INVALID_RESPONSE, CHAIN_RPC_TIMEOUT, type CoreError } from '@core/errors';
 import { HttpJsonRpcClient } from './HttpJsonRpcClient';
 
 const createJsonResponse = (json: unknown, overrides: Partial<Response> = {}): Response => {
@@ -33,6 +33,22 @@ const createAbortableFetch = (): jest.Mock => {
 
 describe('HttpJsonRpcClient', () => {
   const endpoint = 'https://rpc.example';
+
+  it('request(): preserves an empty byte result', async () => {
+    const fetchFn = jest.fn().mockResolvedValue(createJsonResponse({ jsonrpc: '2.0', id: 1, result: '0x' }));
+    await expect(new HttpJsonRpcClient(endpoint, { fetchFn }).request('eth_getCode')).resolves.toBe('0x');
+  });
+
+  it('request(): does not cache or deduplicate broadcasts', async () => {
+    const fetchFn = jest.fn().mockImplementation(async (_url: unknown, init: RequestInit) => {
+      const { id } = JSON.parse(init.body as string);
+      return createJsonResponse({ jsonrpc: '2.0', id, result: '0xhash' });
+    });
+    const client = new HttpJsonRpcClient(endpoint, { fetchFn });
+    await Promise.all([client.request('eth_sendRawTransaction', ['0xraw']), client.request('eth_sendRawTransaction', ['0xraw'])]);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn.mock.calls.map(([, init]) => JSON.parse(init.body).id)).toEqual([1, 2]);
+  });
 
   it('request(): returns result on success', async () => {
     const fetchFn = jest.fn().mockResolvedValue(createJsonResponse({ jsonrpc: '2.0', id: 1, result: '0x1' }));
@@ -88,7 +104,7 @@ describe('HttpJsonRpcClient', () => {
     });
   });
 
-  it('request(): throws CHAIN_RPC_TIMEOUT when timeoutMs elapses', async () => {
+  it('request(): distinguishes caller cancellation from timeout', async () => {
     jest.useFakeTimers();
 
     const fetchFn = createAbortableFetch();
@@ -101,6 +117,15 @@ describe('HttpJsonRpcClient', () => {
     await expect(promise).rejects.toMatchObject<Partial<CoreError>>({
       code: CHAIN_RPC_TIMEOUT,
     });
+
+    const controller = new AbortController();
+    const canceledRequest = client.request('eth_blockNumber', [], { signal: controller.signal, timeoutMs: 100 });
+    controller.abort();
+    await expect(canceledRequest).rejects.toMatchObject<Partial<CoreError>>({ code: CHAIN_RPC_ABORTED });
+    await expect(client.request('eth_blockNumber', [], { signal: controller.signal })).rejects.toMatchObject<Partial<CoreError>>({
+      code: CHAIN_RPC_ABORTED,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
 
     jest.useRealTimers();
   });

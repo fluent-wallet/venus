@@ -9,11 +9,11 @@ import type { Vault } from '@core/database/models/Vault';
 import { VaultSourceType } from '@core/database/models/Vault/VaultSourceType';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
-import { convertHexToBase32 } from '@core/utils/address';
 import { Networks } from '@core/utils/consts';
 import type { Database } from '@nozbe/watermelondb';
+import { hexAddressToBase32 } from 'cive/utils';
 
-export const DEFAULT_ACCOUNTS_FIXTURE_BASE32 = convertHexToBase32('0x19D6c0CE28d68B0e94C97Dde714a260672f317cF', 1);
+export const DEFAULT_ACCOUNTS_FIXTURE_BASE32 = hexAddressToBase32({ hexAddress: '0x19D6c0CE28d68B0e94C97Dde714a260672f317cF', networkId: 1 });
 export const DEFAULT_ACCOUNTS_FIXTURE_HEX = '0x19D6c0CE28d68B0e94C97Dde714a260672f317cF'; // 64ce5801197a5e99e4f378a8cf5454f323b4b4553e16a5b7d75567991feee4df
 
 type NetworkDefinitionKey = keyof typeof Networks;

@@ -30,9 +30,10 @@ import { createMockHardwareWallet, createStrictTestCryptoTool, MOCK_HARDWARE_PUB
 import { DEFAULT_HEX_ADDRESS, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { AssetType, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
 import type { CryptoTool } from '@core/types/crypto';
-import { convertHexToBase32 } from '@core/utils/address';
+import { toAccountAddress } from '@core/utils/account';
 import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
 import { getNthAccountOfHDKey } from '@core/utils/hdkey';
+import { hexAddressToBase32 } from 'cive/utils';
 import { Container } from 'inversify';
 
 const TEST_PASSWORD = 'test-password';
@@ -101,7 +102,7 @@ describe('Service integration', () => {
       nth: 0,
     });
 
-    expect(dbAddress.address).toBe(convertHexToBase32(hexAddress, network.netId));
+    expect(dbAddress.address).toBe(hexAddressToBase32({ hexAddress: toAccountAddress(hexAddress) as `0x${string}`, networkId: network.netId }));
 
     const addressService = container.get(AddressService);
     const publicAddress = {

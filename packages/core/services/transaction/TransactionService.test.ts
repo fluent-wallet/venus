@@ -27,8 +27,9 @@ import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { createMockHardwareWallet, createSilentLogger, DEFAULT_PRIVATE_KEY, mockDatabase } from '@core/testUtils/mocks';
 import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { AssetType, type EvmRpcTransactionRequest, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
-import { type Base32Address, convertBase32ToHex, encode } from '@core/utils/address';
 import { Q } from '@nozbe/watermelondb';
+import type { Address as Base32Address } from 'cive';
+import { base32AddressToHex, hexAddressToBase32 } from 'cive/utils';
 import { Container } from 'inversify';
 import { ChainStatusService } from '../chain/ChainStatusService';
 import { SignatureRecordService } from '../signing/SignatureRecordService';
@@ -988,11 +989,15 @@ describe('TransactionService', () => {
 
     const ownerAddress = owner.address;
     const localPeerValue = await localPeer.address.getValue();
-    const ownerHex = convertBase32ToHex(ownerAddress.address as Base32Address);
-    const peerHex = convertBase32ToHex(localPeerValue as Base32Address);
+    const ownerHex = base32AddressToHex({ address: ownerAddress.address as Base32Address });
+    const peerHex = base32AddressToHex({ address: localPeerValue as Base32Address });
     const externalHex = '0x1222222222222222222222222222222222222222';
     const mainnet = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
-    await createTestAccount(database, { ...mainnet, address: encode(externalHex, mainnet.network.netId), selected: false });
+    await createTestAccount(database, {
+      ...mainnet,
+      address: hexAddressToBase32({ hexAddress: externalHex, networkId: mainnet.network.netId }),
+      selected: false,
+    });
     const ethereum = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
     await createTestAccount(database, { ...ethereum, address: externalHex, selected: false });
 
@@ -1000,7 +1005,7 @@ describe('TransactionService', () => {
       database,
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
-      from: encode(ownerHex, network.netId, true),
+      from: hexAddressToBase32({ hexAddress: ownerHex, networkId: network.netId, verbose: true }),
       to: externalHex,
       hash: '0xhash_out',
       sendAt: new Date('2025-11-01T00:00:00Z'),
@@ -1020,7 +1025,7 @@ describe('TransactionService', () => {
       database,
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
-      from: encode(peerHex, network.netId, true),
+      from: hexAddressToBase32({ hexAddress: peerHex, networkId: network.netId, verbose: true }),
       to: ownerAddress.address,
       hash: '0xhash_in_older',
       sendAt: new Date('2024-03-01T00:00:00Z'),

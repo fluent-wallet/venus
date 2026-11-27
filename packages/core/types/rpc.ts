@@ -28,6 +28,7 @@ export type JsonRpcErrorResponse = {
 export type JsonRpcResponse<T = unknown> = JsonRpcSuccessResponse<T> | JsonRpcErrorResponse;
 
 export type ChainRpcRequestOptions = {
+  signal?: AbortSignal;
   timeoutMs?: number;
 };
 

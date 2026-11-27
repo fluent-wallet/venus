@@ -1,4 +1,4 @@
-import { CHAIN_RPC_ERROR_RESPONSE, CHAIN_RPC_HTTP_ERROR, CHAIN_RPC_INVALID_RESPONSE, CHAIN_RPC_TIMEOUT, CoreError } from '@core/errors';
+import { CHAIN_RPC_ABORTED, CHAIN_RPC_ERROR_RESPONSE, CHAIN_RPC_HTTP_ERROR, CHAIN_RPC_INVALID_RESPONSE, CHAIN_RPC_TIMEOUT, CoreError } from '@core/errors';
 import type { ChainRpcRequestOptions, IChainRpc, JsonRpcError, JsonRpcId, JsonRpcRequest, JsonRpcResponse } from '@core/types';
 import { NodeRpcError } from './NodeRpcError';
 
@@ -222,6 +222,15 @@ export class HttpJsonRpcClient implements IChainRpc {
   }
 
   private async fetchJsonRpc(payload: unknown, meta: Pick<PostMeta, 'methods' | 'requestIds'>, options?: ChainRpcRequestOptions): Promise<unknown> {
+    const { signal, timeoutMs } = options ?? {};
+    if (signal?.aborted) {
+      throw new CoreError({
+        code: CHAIN_RPC_ABORTED,
+        message: 'JSON-RPC request aborted.',
+        context: { endpoint: this.endpoint, methods: meta.methods, requestIds: meta.requestIds },
+      });
+    }
+
     const headers: Record<string, string> = {
       accept: 'application/json',
       'content-type': 'application/json',
@@ -240,9 +249,17 @@ export class HttpJsonRpcClient implements IChainRpc {
       });
     }
 
-    const timeoutMs = options?.timeoutMs;
-    const controller = timeoutMs === undefined ? undefined : new AbortController();
-    const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+    const controller = signal || timeoutMs !== undefined ? new AbortController() : undefined;
+    let timedOut = false;
+    const onAbort = () => controller?.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timeoutId =
+      controller && timeoutMs !== undefined
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : undefined;
 
     try {
       const response = await this.fetchFn(this.endpoint, {
@@ -276,12 +293,21 @@ export class HttpJsonRpcClient implements IChainRpc {
         });
       }
     } catch (error) {
-      if (controller?.signal.aborted) {
+      if (timedOut) {
         throw new CoreError({
           code: CHAIN_RPC_TIMEOUT,
           message: 'JSON-RPC request timed out.',
           cause: error,
           context: { endpoint: this.endpoint, methods: meta.methods, requestIds: meta.requestIds, timeoutMs },
+        });
+      }
+
+      if (controller?.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        throw new CoreError({
+          code: CHAIN_RPC_ABORTED,
+          message: 'JSON-RPC request aborted.',
+          cause: error,
+          context: { endpoint: this.endpoint, methods: meta.methods, requestIds: meta.requestIds },
         });
       }
 
@@ -295,6 +321,7 @@ export class HttpJsonRpcClient implements IChainRpc {
       });
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 }
