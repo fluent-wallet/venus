@@ -33,6 +33,7 @@ import {
 } from './core';
 import { getCurrentNetworkKey, getNetworkRootKey } from './network';
 import { getSignatureRootKey } from './signature';
+import { getSiteConnectionKey, getSiteConnectionRootKey } from './siteConnection';
 import { getTransactionRootKey } from './transaction';
 import { getWalletConnectRootKey } from './walletConnectKeys';
 
@@ -247,6 +248,9 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
       }),
       eventBus.on('account/current-changed', syncCurrentAccount),
       eventBus.on('network/current-changed', invalidateNetworkRelated),
+      eventBus.on('site-connection/changed', ({ origin }) => {
+        void queryClient.invalidateQueries({ queryKey: origin ? getSiteConnectionKey(origin) : getSiteConnectionRootKey() });
+      }),
 
       eventBus.on('tx/created', invalidateTx),
       eventBus.on('tx/updated', invalidateTx),

@@ -24,7 +24,7 @@ type PendingConnection = { requestId: string; result: Promise<string[]> };
 type DocumentConnection = { id: string; origin: string; requests: Map<ProviderProtocol, PendingConnection> };
 type MessageSender = { url: URL; isMainFrame?: boolean };
 type ProviderOptions = { sendMessage: (message: ProviderMessage, origin: string) => void; canRequest: () => boolean };
-type Connections = Pick<SiteConnectionService, 'getState' | 'connect' | 'disconnect'>;
+type Connections = Pick<SiteConnectionService, 'getProviderNetwork' | 'getProviderConnection' | 'approveConnection' | 'selectNetwork' | 'disconnect'>;
 
 const networkTypes = { ethereum: NetworkType.Ethereum, conflux: NetworkType.Conflux };
 const accountMethods = {
@@ -72,6 +72,7 @@ function toProviderError(error: unknown): JsonRpcError {
 export class DappProvider {
   private document: DocumentConnection | null = null;
   private closed = false;
+  // Service change events enqueue refreshes before their mutations return.
   private stateUpdates: Promise<void> = Promise.resolve();
 
   constructor(
@@ -141,7 +142,7 @@ export class DappProvider {
       .then(async () => {
         const states = await Promise.all(
           Object.entries(networkTypes).map(async ([provider, networkType]) => {
-            const state = await this.connections.getState(document.origin, networkType);
+            const state = await this.connections.getProviderConnection(document.origin, networkType);
             return {
               provider: provider as ProviderProtocol,
               state: { ...toInitialState(state.network), accounts: state.address ? [state.address.address] : [] },
@@ -185,19 +186,27 @@ export class DappProvider {
         }
         if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
         await this.connections.disconnect(document.origin);
-        await this.refreshState();
+        await this.stateUpdates;
         return { ...envelope, result: null };
       }
-      const state = await this.connections.getState(document.origin, networkTypes[provider]);
-      if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
       if (method === methods.read || method === methods.connect) {
         if (params !== undefined && (!Array.isArray(params) || params.length !== 0)) throw new DappRequestError(-32602, 'This method takes no parameters.');
-        if (state.address) return { ...envelope, result: [state.address.address] };
-        if (method === methods.read) return { ...envelope, result: [] };
+        const state = await this.connections.getProviderConnection(document.origin, networkTypes[provider]);
+        if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
+        if (method === methods.read) return { ...envelope, result: state.address ? [state.address.address] : [] };
+        if (state.address) {
+          await this.connections.selectNetwork({
+            origin: document.origin,
+            caip2ChainId: state.address.caip2ChainId,
+          });
+          await this.stateUpdates;
+          return { ...envelope, result: [state.address.address] };
+        }
         if (!state.network?.endpoint) throw new DappRequestError(4900, 'The provider is disconnected.');
         return { ...envelope, result: await this.requestConnection(document, provider, state.network, state.accountId) };
       }
-      const network = state.network;
+      const network = await this.connections.getProviderNetwork(document.origin, networkTypes[provider]);
+      if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
       const result = await this.externalRpc.request(networkTypes[provider], network, method, params);
       return { ...envelope, result };
     } catch (error) {
@@ -222,13 +231,13 @@ export class DappProvider {
             try {
               if (!isRecord(data) || typeof data.accountId !== 'string' || typeof data.addressId !== 'string')
                 throw new DappRequestError(-32602, 'Select an account and address.');
-              const address = await this.connections.connect({
+              const address = await this.connections.approveConnection({
                 origin: document.origin,
                 caip2ChainId: network.caip2ChainId,
                 accountId: data.accountId,
                 addressId: data.addressId,
               });
-              await this.refreshState();
+              await this.stateUpdates;
               resolve([address.address]);
             } catch (error) {
               reject(error);

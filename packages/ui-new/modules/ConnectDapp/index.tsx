@@ -1,13 +1,12 @@
-import ArrowRight from '@assets/icons/arrow-right2.svg';
 import Button from '@components/Button';
 import Icon from '@components/Icon';
 import { SheetBody, SheetFooter, SheetHandle, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
-import { shortenAddress } from '@utils/address';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import AccountField from './AccountField';
 
 type Props = {
   name: string;
@@ -55,18 +54,7 @@ export default function ConnectDapp({
               <Text style={{ color: isHTTPS ? colors.up : colors.down, textDecorationLine: isHTTPS ? 'none' : 'underline' }}>{url}</Text>
             </View>
           </View>
-          <Pressable onPress={() => onSelectAccount()} testID="account">
-            <View>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('wc.proposal.accountSelected')}</Text>
-              <View style={[styles.account, { borderColor: colors.borderFourth }]}>
-                <Text style={[styles.textStrong, { color: colors.textPrimary, marginRight: 4 }]}>
-                  {accountName}
-                  {`(${shortenAddress(address)})`}
-                </Text>
-                <ArrowRight color={colors.textPrimary} width={16} height={16} />
-              </View>
-            </View>
-          </Pressable>
+          <AccountField accountName={accountName} address={address} onSelect={onSelectAccount} />
           <View style={styles.networkWarp}>
             <Text style={[styles.label, { color: colors.textSecondary }]}>{t('common.network')}</Text>
             <View style={styles.network}>
@@ -141,14 +129,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '300',
     marginBottom: 16,
-  },
-  account: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    borderWidth: 1,
-    borderRadius: 6,
   },
   networkWarp: {
     marginTop: 16,

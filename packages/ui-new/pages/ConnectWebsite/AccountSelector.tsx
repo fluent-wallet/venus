@@ -25,7 +25,7 @@ export default function ConnectionAccountSelector({ navigation, route }: StackSc
         currentAddressId={addressId}
         onSelectAccount={(accountId, addressId) => {
           if (!addressId) return;
-          navigation.dispatch({ ...CommonActions.setParams({ selection: { accountId, addressId } }), source: returnRouteKey });
+          navigation.dispatch({ ...CommonActions.setParams({ selection: { accountId, addressId, caip2ChainId } }), source: returnRouteKey });
           navigation.goBack();
         }}
       />

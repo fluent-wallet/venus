@@ -1,8 +1,11 @@
 import ArrowLeft from '@assets/icons/arrow-left.svg';
+import BrowserDisconnected from '@assets/icons/browser-disconnected.svg';
 import Clear from '@assets/icons/clear.svg';
 import Search from '@assets/icons/search.svg';
+import NetworkIcon from '@components/NetworkIcon';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
+import type { INetwork } from '@service/core';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -18,6 +21,9 @@ type Props = {
   onCancel: () => void;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  network: INetwork | null;
+  isConnected: boolean;
+  onShowConnection: () => void;
 };
 
 export function BrowserToolbar({
@@ -32,6 +38,9 @@ export function BrowserToolbar({
   onCancel,
   onChange,
   onSubmit,
+  network,
+  isConnected,
+  onShowConnection,
 }: Props) {
   const { colors, mode, palette } = useTheme();
   const { t } = useTranslation();
@@ -107,6 +116,17 @@ export function BrowserToolbar({
             >
               <Text style={[styles.count, { color: colors.textPrimary }]}>{tabCount}</Text>
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isConnected && network ? `${t('browser.switchWallet')}, ${network.name}` : t('browser.notConnected')}
+              accessibilityState={{ disabled: !isConnected }}
+              disabled={!isConnected}
+              onPress={onShowConnection}
+              testID="site-connection"
+              style={({ pressed }) => [styles.connection, { borderColor: colors.borderThird, backgroundColor: pressed ? colors.underlay : 'transparent' }]}
+            >
+              {isConnected && network ? <NetworkIcon network={network} /> : <BrowserDisconnected />}
+            </Pressable>
           </>
         )}
       </View>
@@ -168,6 +188,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     fontWeight: '300',
+  },
+  connection: {
+    width: 40,
+    minHeight: 40,
+    marginLeft: 2,
+    borderWidth: 1,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   editField: {
     flex: 1,

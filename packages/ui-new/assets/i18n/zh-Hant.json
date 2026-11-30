@@ -350,6 +350,9 @@
     "recently" : "最近交易"
   },
   "browser" : {
+    "switchWallet" : "切換錢包網路/帳戶",
+    "networkSelected" : "已選網路",
+    "notConnected" : "錢包未連接",
     "openTabs" : "已開啟的分頁",
     "newTab" : "新分頁",
     "closeTab" : "關閉分頁",

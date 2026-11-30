@@ -1,6 +1,8 @@
-import { usePreventRemove, useTheme } from '@react-navigation/native';
+import { useNavigation, usePreventRemove, useTheme } from '@react-navigation/native';
+import { type StackNavigation, SwitchWebsiteStackName } from '@router/configs';
 import { useBrowserHistory } from '@service/browserHistory';
 import type { BrowserTab as SavedBrowserTab } from '@service/core';
+import { useSiteConnection } from '@service/siteConnection';
 import { type ComponentRef, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -54,6 +56,7 @@ export function BrowserTab({
   onUpdateTab,
 }: Props) {
   const { colors, mode } = useTheme();
+  const navigation = useNavigation<StackNavigation>();
   const insets = useSafeAreaInsets();
   const { history, addHistory, removeHistory } = useBrowserHistory();
   const contentRef = useRef<ComponentRef<typeof View>>(null);
@@ -95,6 +98,8 @@ export function BrowserTab({
   }, [tabId, recordInitialVisit, onInitialVisitStarted]);
 
   const currentUrl = page?.currentUrl ?? null;
+  const origin = currentUrl && isWebUrl(currentUrl) ? new URL(currentUrl).origin : null;
+  const { data: site } = useSiteConnection(origin);
   useEffect(() => {
     if (tabId && savedUrl !== currentUrl) {
       onUpdateTab(tabId, currentUrl ? { url: currentUrl } : { url: null, iconUrl: undefined, previewUri: undefined });
@@ -228,6 +233,11 @@ export function BrowserTab({
           onCancel={cancelEditing}
           onChange={changeAddress}
           onSubmit={submitAddress}
+          network={site?.network ?? null}
+          isConnected={!!site?.accountId && !!site.network}
+          onShowConnection={() => {
+            if (origin) navigation.navigate(SwitchWebsiteStackName, { origin });
+          }}
         />
         {page?.loading && !isEditingAddress && <View style={[styles.progress, { backgroundColor: colors.actionPrimary, width: `${page.progress * 100}%` }]} />}
       </View>

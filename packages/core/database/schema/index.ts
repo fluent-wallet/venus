@@ -14,6 +14,7 @@ const schema = appSchema({
       columns: [
         { name: 'origin', type: 'string', isIndexed: true },
         { name: 'account_id', type: 'string', isIndexed: true, isOptional: true },
+        { name: 'selected_network_id', type: 'string', isOptional: true },
       ],
     }),
     tableSchema({

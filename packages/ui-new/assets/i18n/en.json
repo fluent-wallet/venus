@@ -350,6 +350,9 @@
     "recently" : "Recently"
   },
   "browser" : {
+    "switchWallet" : "Switch wallet network/account",
+    "networkSelected" : "Network Selected",
+    "notConnected" : "Wallet not connected",
     "openTabs" : "Open tabs",
     "newTab" : "New tab",
     "closeTab" : "Close tab",

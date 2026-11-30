@@ -37,6 +37,8 @@ import Appearance from '@pages/Settings/Appearance';
 import Language from '@pages/Settings/Language';
 import Preferences from '@pages/Settings/Preferences';
 import SignatureRecords from '@pages/SignatureRecords';
+import SwitchWebsite from '@pages/SwitchWebsite';
+import WebsiteNetworkSelector from '@pages/SwitchWebsite/NetworkSelector';
 import TooManyPending from '@pages/TooManyPending';
 import TransactionDetail from '@pages/TransactionDetail';
 import WalletConnectProposal from '@pages/WalletConnect/Proposal';
@@ -96,6 +98,7 @@ import {
   SignatureRecordsStackName,
   SpeedUpStackName,
   type StackNavigation,
+  SwitchWebsiteStackName,
   TooManyPendingStackName,
   TransactionDetailStackName,
   UpdateVersionStackName,
@@ -104,6 +107,7 @@ import {
   WalletConnectSignMessageStackName,
   WalletConnectTransactionStackName,
   WayToInitWalletStackName,
+  WebsiteNetworkSelectorStackName,
   WelcomeStackName,
 } from './configs';
 import Header from './Header';
@@ -186,8 +190,17 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={AccountSelectorStackName} component={AccountSelector} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen name={ConnectionAccountSelectorStackName} component={ConnectionAccountSelector} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen name={ConnectWebsiteStackName} options={largeFormSheetOptions}>
-          {(props) => <ConnectWebsite key={props.route.params.requestId} {...props} />}
+          {(props) => <ConnectWebsite key={'requestId' in props.route.params ? props.route.params.requestId : props.route.key} {...props} />}
         </RootStack.Screen>
+        <RootStack.Screen
+          name={SwitchWebsiteStackName}
+          component={SwitchWebsite}
+          options={{
+            ...formSheetOptions,
+            contentStyle: [formSheetOptions.contentStyle, { height: resolveSheetHeight({ height: 323 }, sheetDimensions) }],
+          }}
+        />
+        <RootStack.Screen name={WebsiteNetworkSelectorStackName} component={WebsiteNetworkSelector} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen
           name={AccountManagementStackName}
           component={AccountManagement}

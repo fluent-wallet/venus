@@ -54,8 +54,14 @@ function setup(get: jest.Mock) {
     maxActiveRequests: 1,
   });
   const connections = {
-    getState: async (_origin: string, networkType: NetworkType) => ({ accountId: null, network: await getDefaultNetwork(networkType), address: null }),
-    connect: jest.fn(),
+    getProviderNetwork: async (_origin: string, networkType: NetworkType) => getDefaultNetwork(networkType),
+    getProviderConnection: async (_origin: string, networkType: NetworkType) => ({
+      accountId: null,
+      network: await getDefaultNetwork(networkType),
+      address: null,
+    }),
+    approveConnection: jest.fn(),
+    selectNetwork: jest.fn(),
     disconnect: jest.fn(),
   };
   const service = new DappProviderService({ getDefaultNetwork }, externalRpc, createSilentLogger(), connections, externalRequests, eventBus);

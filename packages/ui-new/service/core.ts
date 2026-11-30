@@ -41,6 +41,7 @@ import {
   VaultService,
   WalletMaintenanceService,
 } from '@core/services';
+import { SiteConnectionService, type SiteProviderConnection } from '@core/services/connection/SiteConnectionService';
 import { HardwareWalletService } from '@core/services/hardware/HardwareWalletService';
 import { QueryClient } from '@tanstack/react-query';
 import type { Container } from 'inversify';
@@ -54,6 +55,7 @@ export type { INftCollection, INftItem, INftItemsPage };
 export type { IActivityTransaction, ITransactionDetail };
 export type { BrowserHistoryItem };
 export type { BrowserTab, BrowserTabsState };
+export type { SiteProviderConnection };
 export { VaultSourceType, VaultType } from '@core/types/vault';
 
 export function setUiServiceContainer(container: Container) {
@@ -146,6 +148,10 @@ export function getWalletConnectService(): WalletConnectService {
 
 export function getDappProviderService(): DappProviderService {
   return getContainer().get(DappProviderService);
+}
+
+export function getSiteConnectionService(): SiteConnectionService {
+  return getContainer().get(SiteConnectionService);
 }
 
 export function getRuntimeConfig(): RuntimeConfig {
