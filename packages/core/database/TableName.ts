@@ -15,6 +15,10 @@ enum TableName {
   App = 'app',
   Request = 'request',
   Permission = 'permission',
+  SiteConnection = 'site_connection',
+  SiteNetwork = 'site_network',
+  SiteAccountPermission = 'site_account_permission',
+  SiteChainPermission = 'site_chain_permission',
 }
 
 export default TableName;

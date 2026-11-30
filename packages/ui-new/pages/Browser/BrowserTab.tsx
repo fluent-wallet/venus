@@ -82,6 +82,7 @@ export function BrowserTab({
     webViewHandlers,
     handleScroll,
   } = useBrowserPage({
+    isInteractive,
     initialUrl: tab?.url ?? undefined,
     recordInitialVisit,
     addHistory,

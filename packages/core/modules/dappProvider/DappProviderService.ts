@@ -1,19 +1,45 @@
-import { CHAIN_PROVIDER_NOT_FOUND, CoreError, EXTERNAL_RPC_INVALID_PARAMS, EXTERNAL_RPC_METHOD_NOT_FOUND } from '@core/errors';
+import {
+  CHAIN_PROVIDER_NOT_FOUND,
+  CoreError,
+  EXTERNAL_RPC_INVALID_PARAMS,
+  EXTERNAL_RPC_METHOD_NOT_FOUND,
+  EXTREQ_REQUEST_CANCELED,
+  EXTREQ_REQUEST_TIMEOUT,
+} from '@core/errors';
 import { NodeRpcError } from '@core/rpc/NodeRpcError';
 import type { Logger } from '@core/runtime/types';
+import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
 import type { INetwork, NetworkService } from '@core/services/network';
 import type { JsonRpcError, JsonRpcRequest } from '@core/types/rpc';
 import { NetworkType } from '@core/utils/consts';
 import type { ProviderInitialState, ProviderMessage, RequestBridgeResponse } from '@venus/providers/types';
+import type { CoreEventMap, EventBus, Subscription } from '../eventBus';
+import type { ExternalRequestsService } from '../externalRequests';
 import type { ExternalRpcService } from '../externalRpc/ExternalRpcService';
 
 type ProviderProtocol = keyof ProviderInitialState;
 type DefaultNetworks = Record<ProviderProtocol, INetwork | null>;
 
-type DocumentConnection = { id: string; origin: string };
+type PendingConnection = { requestId: string; result: Promise<string[]> };
+type DocumentConnection = { id: string; origin: string; requests: Map<ProviderProtocol, PendingConnection> };
 type MessageSender = { url: URL; isMainFrame?: boolean };
+type ProviderOptions = { sendMessage: (message: ProviderMessage, origin: string) => void; canRequest: () => boolean };
+type Connections = Pick<SiteConnectionService, 'getState' | 'connect' | 'disconnect'>;
 
 const networkTypes = { ethereum: NetworkType.Ethereum, conflux: NetworkType.Conflux };
+const accountMethods = {
+  ethereum: { read: 'eth_accounts', connect: 'eth_requestAccounts' },
+  conflux: { read: 'cfx_accounts', connect: 'wallet_requestAccounts' },
+};
+
+class DappRequestError extends Error {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 function toInitialState(network: INetwork | null): ProviderInitialState[ProviderProtocol] {
   if (!network) return { connected: false, chainId: null, accounts: [] };
@@ -25,9 +51,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function toProviderError(error: unknown): JsonRpcError {
+  if (error instanceof DappRequestError) return { code: error.code, message: error.message };
   if (error instanceof NodeRpcError) return error.rpcError;
   if (error instanceof CoreError) {
     switch (error.code) {
+      case EXTREQ_REQUEST_CANCELED:
+      case EXTREQ_REQUEST_TIMEOUT:
+        return { code: 4001, message: error.message };
       case EXTERNAL_RPC_METHOD_NOT_FOUND:
         return { code: -32601, message: error.message };
       case EXTERNAL_RPC_INVALID_PARAMS:
@@ -42,12 +72,16 @@ function toProviderError(error: unknown): JsonRpcError {
 export class DappProvider {
   private document: DocumentConnection | null = null;
   private closed = false;
+  private stateUpdates: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly networks: Promise<DefaultNetworks>,
     private readonly externalRpc: ExternalRpcService,
     private readonly logger: Logger,
     private readonly onClose: () => void,
+    private readonly connections: Connections,
+    private readonly externalRequests: ExternalRequestsService,
+    private readonly options: ProviderOptions,
   ) {}
 
   async getInitialState(): Promise<ProviderInitialState> {
@@ -70,7 +104,11 @@ export class DappProvider {
     const document = this.document;
     const matchesDocument = document?.id === documentId && document.origin === origin;
     if (type === 'bim-wallet:document-opened') {
-      if (!matchesDocument) this.document = { id: documentId, origin };
+      if (!matchesDocument) {
+        this.closeDocument();
+        this.document = { id: documentId, origin, requests: new Map() };
+      }
+      await this.refreshState();
       return;
     }
 
@@ -90,7 +128,32 @@ export class DappProvider {
   }
 
   closeDocument(): void {
+    const document = this.document;
     this.document = null;
+    if (document) for (const pending of document.requests.values()) this.externalRequests.cancel({ requestId: pending.requestId });
+  }
+
+  refreshState(change?: CoreEventMap['site-connection/changed']): Promise<void> {
+    const document = this.document;
+    if (!document || (change?.origin && change.origin !== document.origin)) return Promise.resolve();
+    if (change?.disconnected) for (const pending of document.requests.values()) this.externalRequests.cancel({ requestId: pending.requestId });
+    this.stateUpdates = this.stateUpdates
+      .then(async () => {
+        const states = await Promise.all(
+          Object.entries(networkTypes).map(async ([provider, networkType]) => {
+            const state = await this.connections.getState(document.origin, networkType);
+            return {
+              provider: provider as ProviderProtocol,
+              state: { ...toInitialState(state.network), accounts: state.address ? [state.address.address] : [] },
+            };
+          }),
+        );
+        if (this.document !== document) return;
+        for (const { provider, state } of states)
+          this.options.sendMessage({ type: 'bim-wallet:state', documentId: document.id, provider, state }, document.origin);
+      })
+      .catch((error) => this.logger.warn('DappProvider:state-update-failed', { error }));
+    return this.stateUpdates;
   }
 
   close(): void {
@@ -106,35 +169,118 @@ export class DappProvider {
     { id, jsonrpc, method, params }: JsonRpcRequest,
   ): Promise<RequestBridgeResponse> {
     const envelope = { id, jsonrpc };
-    const network = (await this.networks)[provider];
     try {
+      const methods = accountMethods[provider];
+      if (method === 'wallet_revokePermissions') {
+        const permission = Array.isArray(params) && isRecord(params[0]) ? params[0][methods.read] : undefined;
+        if (
+          !Array.isArray(params) ||
+          params.length !== 1 ||
+          !isRecord(params[0]) ||
+          Object.keys(params[0]).length !== 1 ||
+          !isRecord(permission) ||
+          Object.keys(permission).length
+        ) {
+          throw new DappRequestError(-32602, 'An account permission is required.');
+        }
+        if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
+        await this.connections.disconnect(document.origin);
+        await this.refreshState();
+        return { ...envelope, result: null };
+      }
+      const state = await this.connections.getState(document.origin, networkTypes[provider]);
+      if (this.document !== document) throw new DappRequestError(4001, 'The requesting document closed.');
+      if (method === methods.read || method === methods.connect) {
+        if (params !== undefined && (!Array.isArray(params) || params.length !== 0)) throw new DappRequestError(-32602, 'This method takes no parameters.');
+        if (state.address) return { ...envelope, result: [state.address.address] };
+        if (method === methods.read) return { ...envelope, result: [] };
+        if (!state.network?.endpoint) throw new DappRequestError(4900, 'The provider is disconnected.');
+        return { ...envelope, result: await this.requestConnection(document, provider, state.network, state.accountId) };
+      }
+      const network = state.network;
       const result = await this.externalRpc.request(networkTypes[provider], network, method, params);
       return { ...envelope, result };
     } catch (error) {
       if (this.document === document) {
-        this.logger.debug('DappProvider:query-failed', { network, method, code: error instanceof CoreError ? error.code : undefined });
+        this.logger.debug('DappProvider:query-failed', { method, code: error instanceof CoreError ? error.code : undefined });
       }
       return { ...envelope, error: toProviderError(error) };
+    }
+  }
+
+  private async requestConnection(document: DocumentConnection, provider: ProviderProtocol, network: INetwork, accountId: string | null): Promise<string[]> {
+    const pending = document.requests.get(provider);
+    if (pending) return pending.result;
+    if (!this.options.canRequest()) throw new DappRequestError(4100, 'Open this website to connect your wallet.');
+    let requestId = '';
+    const result = new Promise<string[]>((resolve, reject) => {
+      requestId = this.externalRequests.request({
+        key: `browser:${document.origin}`,
+        request: { provider: 'browser', origin: document.origin, caip2ChainId: network.caip2ChainId, accountId },
+        handlers: {
+          onApprove: async (data) => {
+            try {
+              if (!isRecord(data) || typeof data.accountId !== 'string' || typeof data.addressId !== 'string')
+                throw new DappRequestError(-32602, 'Select an account and address.');
+              const address = await this.connections.connect({
+                origin: document.origin,
+                caip2ChainId: network.caip2ChainId,
+                accountId: data.accountId,
+                addressId: data.addressId,
+              });
+              await this.refreshState();
+              resolve([address.address]);
+            } catch (error) {
+              reject(error);
+              throw error;
+            }
+          },
+          onReject: reject,
+        },
+      });
+    });
+    document.requests.set(provider, { requestId, result });
+    try {
+      return await result;
+    } finally {
+      document.requests.delete(provider);
     }
   }
 }
 
 export class DappProviderService {
   private readonly providers = new Set<DappProvider>();
+  private readonly connectionChanges: Subscription;
 
   constructor(
     private readonly networks: Pick<NetworkService, 'getDefaultNetwork'>,
     private readonly externalRpc: ExternalRpcService,
     private readonly logger: Logger,
-  ) {}
+    private readonly connections: Connections,
+    private readonly externalRequests: ExternalRequestsService,
+    eventBus: EventBus<CoreEventMap>,
+  ) {
+    this.connectionChanges = eventBus.on('site-connection/changed', (change) => {
+      for (const provider of this.providers) void provider.refreshState(change);
+    });
+  }
 
-  createProvider(): DappProvider {
-    const provider = new DappProvider(this.getDefaultNetworks(), this.externalRpc, this.logger, () => this.providers.delete(provider));
+  createProvider(options: ProviderOptions): DappProvider {
+    const provider = new DappProvider(
+      this.getDefaultNetworks(),
+      this.externalRpc,
+      this.logger,
+      () => this.providers.delete(provider),
+      this.connections,
+      this.externalRequests,
+      options,
+    );
     this.providers.add(provider);
     return provider;
   }
 
   stop(): void {
+    this.connectionChanges.unsubscribe();
     for (const provider of this.providers) provider.close();
   }
 

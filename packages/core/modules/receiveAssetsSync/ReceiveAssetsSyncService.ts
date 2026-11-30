@@ -302,12 +302,12 @@ export class ReceiveAssetsSyncService {
       let createdCount = 0;
       let updatedCount = 0;
 
-      for (const token of tokens) {
+      tokens.forEach((token) => {
         let contract: string;
         try {
           contract = convertToChecksum(token.contractAddress.trim());
         } catch {
-          continue;
+          return;
         }
 
         const found = byAddress.get(contract.toLowerCase());
@@ -327,7 +327,7 @@ export class ReceiveAssetsSyncService {
             }),
           );
           createdCount += 1;
-          continue;
+          return;
         }
         const nextName = token.name || null;
         const nextSymbol = token.symbol || null;
@@ -340,7 +340,7 @@ export class ReceiveAssetsSyncService {
           found.name !== nextName || found.symbol !== nextSymbol || found.decimals !== nextDecimals || found.icon !== nextIcon || found.source !== nextSource;
 
         if (!changed) {
-          continue;
+          return;
         }
 
         ops.push(
@@ -357,7 +357,7 @@ export class ReceiveAssetsSyncService {
           }),
         );
         updatedCount += 1;
-      }
+      });
 
       if (ops.length > 0) {
         await this.db.batch(...ops);

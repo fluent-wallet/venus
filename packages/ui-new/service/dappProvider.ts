@@ -1,20 +1,30 @@
 import type { DappProvider } from '@core/modules/dappProvider/DappProviderService';
+import { useIsFocused } from '@react-navigation/native';
 import { createProviderMessageScript, createProviderScript } from '@venus/providers/injected-script';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import type WebView from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { getDappProviderService } from './core';
 
-export function useDappProvider(enabled: boolean, webViewRef: RefObject<WebView<unknown> | null>) {
+export function useDappProvider(enabled: boolean, webViewRef: RefObject<WebView<unknown> | null>, isInteractive: boolean) {
   const [documentStartScript, setDocumentStartScript] = useState<string | null>(null);
   const providerRef = useRef<DappProvider | null>(null);
+  const focused = useIsFocused();
+  const canRequestRef = useRef(false);
+  canRequestRef.current = isInteractive && focused;
 
   useEffect(() => {
     if (!enabled) {
       setDocumentStartScript(null);
       return;
     }
-    const provider = getDappProviderService().createProvider();
+    const provider = getDappProviderService().createProvider({
+      canRequest: () => canRequestRef.current && AppState.currentState === 'active',
+      sendMessage: (message, origin) => {
+        if (providerRef.current === provider) webViewRef.current?.injectJavaScript(createProviderMessageScript(message, origin));
+      },
+    });
     providerRef.current = provider;
     void provider.getInitialState().then((initialState) => {
       if (providerRef.current === provider) setDocumentStartScript(createProviderScript(initialState));
@@ -23,7 +33,7 @@ export function useDappProvider(enabled: boolean, webViewRef: RefObject<WebView<
       providerRef.current = null;
       provider.close();
     };
-  }, [enabled]);
+  }, [enabled, webViewRef]);
 
   const closeDocument = useCallback(() => providerRef.current?.closeDocument(), []);
   const handleNavigation = useCallback((origin: string) => providerRef.current?.handleNavigation(origin), []);

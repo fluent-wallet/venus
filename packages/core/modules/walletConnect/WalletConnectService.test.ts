@@ -451,9 +451,9 @@ describe('WalletConnectService', () => {
     await flushPromises();
 
     expect(requested).toHaveLength(1);
-    expect(requested[0].request.kind).toBe('session_proposal');
+    expect(requested[0].request).toMatchObject({ kind: 'session_proposal' });
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(approveSession).toHaveBeenCalledWith({
@@ -508,7 +508,7 @@ describe('WalletConnectService', () => {
 
     expect(requested).toHaveLength(1);
     expect(requested[0]?.request.provider).toBe('wallet-connect');
-    expect(requested[0]?.request.kind).toBe('session_request');
+    expect(requested[0]?.request).toMatchObject({ kind: 'session_request' });
     expect((requested[0]?.request as any).method).toBe('personal_sign');
 
     await service.stop();
@@ -560,7 +560,7 @@ describe('WalletConnectService', () => {
 
     expect(requested).toHaveLength(1);
     expect(requested[0]?.request.provider).toBe('wallet-connect');
-    expect(requested[0]?.request.kind).toBe('session_proposal');
+    expect(requested[0]?.request).toMatchObject({ kind: 'session_proposal' });
 
     await service.start();
     await flushPromises();
@@ -676,7 +676,7 @@ describe('WalletConnectService', () => {
 
     expect(requested).toHaveLength(1);
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(approveSession).toHaveBeenCalledTimes(0);
@@ -757,10 +757,10 @@ describe('WalletConnectService', () => {
     await flushPromises();
 
     expect(requested).toHaveLength(1);
-    expect(requested[0].request.kind).toBe('session_request');
+    expect(requested[0].request).toMatchObject({ kind: 'session_request' });
     expect(requested[0].request.origin).toBe('https://a.example');
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(1);
@@ -794,7 +794,7 @@ describe('WalletConnectService', () => {
     await flushPromises();
 
     expect(requested).toHaveLength(2);
-    externalRequests.approve({ requestId: requested[1].requestId });
+    await externalRequests.approve({ requestId: requested[1].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(2);
@@ -829,7 +829,7 @@ describe('WalletConnectService', () => {
     await flushPromises();
 
     expect(requested).toHaveLength(3);
-    externalRequests.approve({ requestId: requested[2].requestId });
+    await externalRequests.approve({ requestId: requested[2].requestId });
     await flushPromises();
 
     expect(transactionService.sendDappTransaction).toHaveBeenCalledTimes(1);
@@ -911,7 +911,7 @@ describe('WalletConnectService', () => {
       params: { chainId: 'eip155:1', request: { method: 'eth_sendTransaction', params: [] } },
     } as unknown as WalletKitTypes.SessionRequest);
     await flushPromises();
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(transactionService.sendDappTransaction).toHaveBeenCalledTimes(0);
@@ -991,7 +991,7 @@ describe('WalletConnectService', () => {
     expect(requested).toHaveLength(1);
     expect(requested[0].request).toMatchObject({ kind: 'session_request', sessionId: 't1' });
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(1);
@@ -1002,7 +1002,7 @@ describe('WalletConnectService', () => {
 
     expect(requested).toHaveLength(2);
 
-    externalRequests.approve({ requestId: requested[1].requestId });
+    await externalRequests.approve({ requestId: requested[1].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(2);
@@ -1085,7 +1085,7 @@ describe('WalletConnectService', () => {
     expect(requested).toHaveLength(1);
     expect(requested[0].request).toMatchObject({ kind: 'session_request', sessionId: 't1' });
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(1);
@@ -1097,7 +1097,7 @@ describe('WalletConnectService', () => {
     expect(requested).toHaveLength(2);
     expect(requested[1].request).toMatchObject({ kind: 'session_request', sessionId: 't2' });
 
-    externalRequests.approve({ requestId: requested[1].requestId });
+    await externalRequests.approve({ requestId: requested[1].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(2);
@@ -1263,7 +1263,7 @@ describe('WalletConnectService', () => {
 
     await service.stop();
 
-    externalRequests.approve({ requestId: requested[0].requestId });
+    await externalRequests.approve({ requestId: requested[0].requestId });
     await flushPromises();
 
     expect(respondSessionRequest).toHaveBeenCalledTimes(0);

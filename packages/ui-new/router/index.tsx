@@ -4,6 +4,8 @@ import PasswordVerify from '@modules/PasswordVerify';
 import AccountSelector from '@pages/AccountSelector';
 import Browser from '@pages/Browser';
 import { BSIMAvailability } from '@pages/BSIMAvailability';
+import ConnectWebsite from '@pages/ConnectWebsite';
+import ConnectionAccountSelector from '@pages/ConnectWebsite/AccountSelector';
 import ExternalInputHandler from '@pages/ExternalInputHandler';
 import Home from '@pages/Home';
 import BiometricsWay from '@pages/InitWallet/BiometricsWay';
@@ -68,6 +70,8 @@ import {
   BrowserStackName,
   BSIMAvailabilityStackName,
   ChangeBPinStackName,
+  ConnectionAccountSelectorStackName,
+  ConnectWebsiteStackName,
   EraseAllWalletStackName,
   ExternalInputHandlerStackName,
   GroupSettingStackName,
@@ -180,6 +184,10 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={BiometricsWayStackName} component={BiometricsWay} options={{ animation: 'fade' }} />
         <RootStack.Screen name={PasswordWayStackName} component={PasswordWay} />
         <RootStack.Screen name={AccountSelectorStackName} component={AccountSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={ConnectionAccountSelectorStackName} component={ConnectionAccountSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={ConnectWebsiteStackName} options={largeFormSheetOptions}>
+          {(props) => <ConnectWebsite key={props.route.params.requestId} {...props} />}
+        </RootStack.Screen>
         <RootStack.Screen
           name={AccountManagementStackName}
           component={AccountManagement}

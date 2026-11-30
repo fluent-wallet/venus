@@ -45,6 +45,8 @@ export const WalletConnectProposalStackName = 'WalletConnectProposal';
 export const WalletConnectSessionsStackName = 'WalletConnectSessions';
 export const WalletConnectSignMessageStackName = 'WalletConnectSignMessage';
 export const WalletConnectTransactionStackName = 'WalletConnectTransaction';
+export const ConnectWebsiteStackName = 'ConnectWebsite';
+export const ConnectionAccountSelectorStackName = 'ConnectionAccountSelector';
 
 type RuntimeWcProposalParams = {
   requestId: string;
@@ -99,6 +101,18 @@ export type RootStackParamList = {
   [AppearanceStackName]: undefined;
   [LanguageStackName]: undefined;
   [WalletConnectProposalStackName]: RuntimeWcProposalParams;
+  [ConnectWebsiteStackName]: {
+    requestId: string;
+    request: Extract<ExternalRequestSnapshot, { provider: 'browser' }>;
+    selection?: { accountId: string; addressId: string };
+  };
+  [ConnectionAccountSelectorStackName]: {
+    requestId: string;
+    caip2ChainId: string;
+    accountId: string | null;
+    addressId: string | null;
+    returnRouteKey: string;
+  };
   [WalletConnectSignMessageStackName]: RuntimeWcSignMessageParams;
   [WalletConnectTransactionStackName]: RuntimeWcSendTxParams;
   [WalletConnectSessionsStackName]: undefined;

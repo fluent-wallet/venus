@@ -21,7 +21,7 @@ type RequestRecord = {
   request: ExternalRequestSnapshot;
   createdAt: number;
   expiresAt: number;
-  state: 'queued' | 'active';
+  state: 'queued' | 'active' | 'approving';
   handlers: ExternalRequestHandlers;
 };
 
@@ -46,6 +46,7 @@ export class ExternalRequestsService {
   private readonly sweepIntervalMs: number;
 
   private counter = 0;
+  private stopped = false;
   private sweepTimerId: ReturnType<RuntimeScheduler['setInterval']> | null = null;
 
   private readonly records = new Map<string, RequestRecord>();
@@ -73,6 +74,7 @@ export class ExternalRequestsService {
   }
 
   public start(): void {
+    this.stopped = false;
     if (this.sweepTimerId) return;
 
     // Sweep interval is lifecycle-managed by ModuleManager via ExternalRequestsModule.start/stop.
@@ -83,53 +85,27 @@ export class ExternalRequestsService {
   }
 
   public stop(): void {
+    this.stopped = true;
     // Must release all timers and pending work to avoid open handles in tests/runtime.
     if (this.sweepTimerId) {
       this.scheduler.clearInterval(this.sweepTimerId);
       this.sweepTimerId = null;
     }
 
-    // Cancel active requests first.
-    for (const id of Array.from(this.activeIds)) {
-      const record = this.records.get(id);
-      if (!record) continue;
-
-      const activeForKey = this.activeByKey.get(record.key);
-      if (activeForKey === id) this.activeByKey.delete(record.key);
-
-      void record.handlers.onReject(
-        new CoreError({
+    for (const record of Array.from(this.records.values())) {
+      this.cancel({
+        requestId: record.id,
+        error: new CoreError({
           code: EXTREQ_REQUEST_CANCELED,
           message: 'External request canceled.',
-          context: { requestId: id, reason: 'stopped' },
+          context: { requestId: record.id, reason: 'stopped' },
         }),
-      );
+      });
     }
-
-    // Cancel queued requests.
-    for (const [, ids] of this.queueByKey.entries()) {
-      for (const id of ids) {
-        const record = this.records.get(id);
-        if (!record) continue;
-
-        void record.handlers.onReject(
-          new CoreError({
-            code: EXTREQ_REQUEST_CANCELED,
-            message: 'External request canceled.',
-            context: { requestId: id, reason: 'stopped' },
-          }),
-        );
-      }
-    }
-
-    this.records.clear();
-    this.queueByKey.clear();
-    this.activeByKey.clear();
-    this.activeIds.clear();
-    this.keyRoundRobin.length = 0;
   }
 
   public request(input: CreateExternalRequestInput): string {
+    if (this.stopped) throw new CoreError({ code: EXTREQ_REQUEST_CANCELED, message: 'External requests stopped.' });
     const createdAt = this.now();
     const ttlMs = typeof input.ttlMs === 'number' && input.ttlMs > 0 ? input.ttlMs : this.defaultTtlMs;
 
@@ -153,30 +129,23 @@ export class ExternalRequestsService {
     return id;
   }
 
-  public approve(params: { requestId: string; data?: unknown }): void {
+  public async approve(params: { requestId: string; data?: unknown }): Promise<void> {
     const record = this.requireActive(params.requestId);
-
-    this.records.delete(record.id);
-    this.activeIds.delete(record.id);
-
-    const activeForKey = this.activeByKey.get(record.key);
-    if (activeForKey === record.id) this.activeByKey.delete(record.key);
-
-    void record.handlers.onApprove(params.data);
-    this.purgeExpired('approve');
-    this.tryActivate();
+    record.state = 'approving';
+    try {
+      await record.handlers.onApprove(params.data);
+    } finally {
+      this.finish(record);
+      this.purgeExpired('approve');
+      this.tryActivate();
+    }
   }
 
   public reject(params: { requestId: string; error?: unknown }): void {
     const record = this.requireActive(params.requestId);
 
-    this.records.delete(record.id);
-    this.activeIds.delete(record.id);
-
-    const activeForKey = this.activeByKey.get(record.key);
-    if (activeForKey === record.id) this.activeByKey.delete(record.key);
-
-    void record.handlers.onReject(
+    this.rejectRecord(
+      record,
       params.error ??
         new CoreError({
           code: EXTREQ_REQUEST_CANCELED,
@@ -187,6 +156,39 @@ export class ExternalRequestsService {
 
     this.purgeExpired('reject');
     this.tryActivate();
+  }
+
+  public cancel(params: { requestId: string; error?: unknown }): void {
+    const record = this.records.get(params.requestId);
+    // A decision already being executed owns its result, even when its document closes.
+    if (!record || record.state === 'approving') return;
+    this.rejectRecord(record, params.error ?? new CoreError({ code: EXTREQ_REQUEST_CANCELED, message: 'External request canceled.' }));
+    this.tryActivate();
+  }
+
+  private rejectRecord(record: RequestRecord, error: unknown): void {
+    try {
+      void Promise.resolve(record.handlers.onReject(error)).catch((error) => this.logger?.warn('ExternalRequestsService:reject-failed', { error }));
+    } catch (error) {
+      this.logger?.warn('ExternalRequestsService:reject-failed', { error });
+    } finally {
+      this.finish(record);
+    }
+  }
+
+  private finish(record: RequestRecord): void {
+    this.records.delete(record.id);
+    this.activeIds.delete(record.id);
+    if (this.activeByKey.get(record.key) === record.id) this.activeByKey.delete(record.key);
+    const queued = this.queueByKey.get(record.key)?.filter((id) => id !== record.id) ?? [];
+    if (queued.length) this.queueByKey.set(record.key, queued);
+    else {
+      this.queueByKey.delete(record.key);
+      const index = this.keyRoundRobin.indexOf(record.key);
+      if (index >= 0) this.keyRoundRobin.splice(index, 1);
+    }
+    // The current approval route must close before the next request is presented.
+    this.eventBus.emit('external-requests/finished', { requestId: record.id });
   }
 
   public hasActiveRequests(params?: { provider?: ExternalRequestSnapshot['provider'] }): boolean {
@@ -234,7 +236,7 @@ export class ExternalRequestsService {
     }
 
     const record = this.records.get(requestId);
-    if (!record) {
+    if (!record || record.state !== 'active') {
       this.logger?.warn('ExternalRequestsService:request-record-missing', { requestId });
       throw new CoreError({
         code: EXTREQ_REQUEST_NOT_FOUND,
@@ -258,6 +260,7 @@ export class ExternalRequestsService {
   }
 
   private tryActivate(): void {
+    if (this.stopped) return;
     // Activates requests up to the global cap, while keeping same-key serial (activeByKey).
     while (this.activeIds.size < this.maxActiveRequests) {
       const activated = this.activateNextKeyRoundRobin();
@@ -296,70 +299,16 @@ export class ExternalRequestsService {
   }
   private purgeExpired(source: 'sweep' | 'enqueue' | 'approve' | 'reject'): void {
     const now = this.now();
-
-    //  Expire active requests (must also release per-key active lock).
-    for (const id of Array.from(this.activeIds)) {
-      const record = this.records.get(id);
-
-      if (!record) {
-        this.activeIds.delete(id);
-        continue;
-      }
-
-      if (record.expiresAt > now) continue;
-
-      this.records.delete(id);
-      this.activeIds.delete(id);
-
-      const activeForKey = this.activeByKey.get(record.key);
-      if (activeForKey === id) this.activeByKey.delete(record.key);
-
-      void record.handlers.onReject(
+    for (const record of Array.from(this.records.values())) {
+      if (record.state === 'approving' || record.expiresAt > now) continue;
+      this.rejectRecord(
+        record,
         new CoreError({
           code: EXTREQ_REQUEST_TIMEOUT,
           message: 'External request timed out.',
-          context: { requestId: id, key: record.key, source },
+          context: { requestId: record.id, key: record.key, source },
         }),
       );
-    }
-
-    //  Expire queued requests per key.
-    for (const [key, ids] of this.queueByKey.entries()) {
-      const next: string[] = [];
-
-      for (const id of ids) {
-        const record = this.records.get(id);
-        if (!record) continue;
-
-        if (record.expiresAt <= now) {
-          this.records.delete(id);
-
-          void record.handlers.onReject(
-            new CoreError({
-              code: EXTREQ_REQUEST_TIMEOUT,
-              message: 'External request timed out.',
-              context: { requestId: id, key, source },
-            }),
-          );
-
-          continue;
-        }
-
-        next.push(id);
-      }
-
-      if (next.length === 0) {
-        this.queueByKey.delete(key);
-
-        // If the key has no queued items and is not active, remove it from round-robin list.
-        if (!this.activeByKey.has(key)) {
-          for (let i = this.keyRoundRobin.length - 1; i >= 0; i -= 1) {
-            if (this.keyRoundRobin[i] === key) this.keyRoundRobin.splice(i, 1);
-          }
-        }
-      } else {
-        this.queueByKey.set(key, next);
-      }
     }
   }
 }

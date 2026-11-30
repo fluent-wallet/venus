@@ -10,6 +10,39 @@ const schema = appSchema({
   version: 4,
   tables: [
     tableSchema({
+      name: TableName.SiteConnection,
+      columns: [
+        { name: 'origin', type: 'string', isIndexed: true },
+        { name: 'account_id', type: 'string', isIndexed: true, isOptional: true },
+      ],
+    }),
+    tableSchema({
+      name: TableName.SiteNetwork,
+      columns: [
+        { name: 'site_id', type: 'string', isIndexed: true },
+        { name: 'network_type', type: 'string' },
+        { name: 'caip2_chain_id', type: 'string' },
+        { name: 'address_id', type: 'string', isOptional: true },
+      ],
+    }),
+    tableSchema({
+      name: TableName.SiteAccountPermission,
+      columns: [
+        { name: 'site_id', type: 'string', isIndexed: true },
+        { name: 'account_id', type: 'string', isIndexed: true },
+        { name: 'network_type', type: 'string' },
+        { name: 'caip2_chain_id', type: 'string' },
+        { name: 'address', type: 'string' },
+      ],
+    }),
+    tableSchema({
+      name: TableName.SiteChainPermission,
+      columns: [
+        { name: 'site_id', type: 'string', isIndexed: true },
+        { name: 'caip2_chain_id', type: 'string' },
+      ],
+    }),
+    tableSchema({
       name: TableName.Network,
       columns: [
         { name: 'name', type: 'string' },

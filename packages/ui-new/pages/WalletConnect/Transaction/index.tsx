@@ -208,11 +208,11 @@ function WalletConnectTransaction({ navigation, route }: StackScreenProps<typeof
         clearHardwareSignState();
         if (navigation.isFocused()) navigation.goBack();
       }
-      try {
-        getExternalRequestsService().approve({ requestId, data: { result } });
-      } catch (error) {
-        showMessage({ message: matchRPCErrorMessage(error as { message?: string; data?: string; code?: number }), type: 'danger' });
-      }
+      void getExternalRequestsService()
+        .approve({ requestId, data: { result } })
+        .catch((error) => {
+          showMessage({ message: matchRPCErrorMessage(error as { message?: string; data?: string; code?: number }), type: 'danger' });
+        });
     },
     [clearHardwareSignState, navigation, requestId],
   );

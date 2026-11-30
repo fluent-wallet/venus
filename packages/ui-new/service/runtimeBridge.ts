@@ -4,6 +4,7 @@ import type { ExternalRequestSnapshot } from '@core/modules/externalRequests';
 import { parseEvmRpcTransactionRequest } from '@core/services/transaction';
 import { StackActions } from '@react-navigation/native';
 import {
+  ConnectWebsiteStackName,
   ExternalInputHandlerStackName,
   PasswordVerifyStackName,
   type StackNavigation,
@@ -136,9 +137,6 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
     const handleExternalRequest = (payload: { requestId: string; request: ExternalRequestSnapshot }) => {
       const req = payload.request;
 
-      // Only route WalletConnect requests here; other providers should be handled elsewhere.
-      if (req.provider !== 'wallet-connect') return;
-
       if (routedRequestIdsRef.current.has(payload.requestId)) return;
       if (routedRequestIdsRef.current.size >= MAX_ROUTED_REQUEST_IDS) {
         // Prune oldest half to keep memory bounded.
@@ -150,6 +148,11 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
         }
       }
       routedRequestIdsRef.current.add(payload.requestId);
+
+      if (req.provider === 'browser') {
+        navigation.navigate(ConnectWebsiteStackName, { requestId: payload.requestId, request: req });
+        return;
+      }
 
       const activeRouterName = getActiveRouteName(navigation.getState());
       const shouldReplaceLinking = activeRouterName === ExternalInputHandlerStackName;
@@ -234,6 +237,14 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
     };
 
     const subs = [
+      eventBus.on('external-requests/finished', ({ requestId }) => {
+        routedRequestIdsRef.current.delete(requestId);
+        const state = navigation.getState();
+        const index = state.routes.findIndex(
+          (route) => route.name === ConnectWebsiteStackName && route.params && 'requestId' in route.params && route.params.requestId === requestId,
+        );
+        if (index >= 0) navigation.dispatch({ ...StackActions.pop(state.routes.length - index), target: state.key });
+      }),
       eventBus.on('account/current-changed', syncCurrentAccount),
       eventBus.on('network/current-changed', invalidateNetworkRelated),
 
@@ -253,7 +264,7 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
     ];
 
     try {
-      const active = externalRequests.getActiveRequests({ provider: 'wallet-connect' });
+      const active = externalRequests.getActiveRequests();
       for (const item of active) handleExternalRequest(item);
     } catch {
       // ignore

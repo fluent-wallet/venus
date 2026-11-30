@@ -9,6 +9,10 @@ import { Network as NetworkModel } from './Network';
 import { Permission as PermissionModel } from './Permission';
 import { Request as RequestModel } from './Request';
 import { Signature as SignatureModel } from './Signature';
+import { SiteAccountPermission } from './SiteAccountPermission';
+import { SiteChainPermission } from './SiteChainPermission';
+import { SiteConnection } from './SiteConnection';
+import { SiteNetwork } from './SiteNetwork';
 import { Tx as TxModel } from './Tx';
 import { TxExtra as TxExtraModel } from './TxExtra';
 import { TxPayload as TxPayloadModel } from './TxPayload';
@@ -30,4 +34,8 @@ export const modelClasses = [
   PermissionModel,
   RequestModel,
   AddressBookModel,
+  SiteConnection,
+  SiteNetwork,
+  SiteAccountPermission,
+  SiteChainPermission,
 ];

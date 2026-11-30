@@ -20,6 +20,7 @@ type PendingVisit = {
   pageInfo?: PageIconMessage;
 };
 type Props = {
+  isInteractive: boolean;
   initialUrl?: string;
   recordInitialVisit?: boolean;
   addHistory: (page: Pick<BrowserHistoryItem, 'url' | 'title' | 'iconUrl'>) => Promise<void>;
@@ -35,7 +36,7 @@ function isHistoryChange(event: object): boolean {
   return Platform.OS === 'ios' && 'navigationType' in event;
 }
 
-export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHistory, onAddressErrorChange, onIconChange }: Props) {
+export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHistory, onAddressErrorChange, onIconChange, isInteractive }: Props) {
   const webViewRef = useRef<WebView<unknown>>(null);
   const [page, setPage] = useState<BrowserPage | null>(() => (initialUrl ? createPage(initialUrl) : null));
   const [atTop, setAtTop] = useState(true);
@@ -46,7 +47,7 @@ export function useBrowserPage({ initialUrl, recordInitialVisit = false, addHist
     handleMessage: handleProviderMessage,
     handleNavigation: handleProviderNavigation,
     closeDocument,
-  } = useDappProvider(page !== null, webViewRef);
+  } = useDappProvider(page !== null, webViewRef, isInteractive);
 
   const saveLoadedVisit = useCallback(() => {
     const visit = pendingVisit.current;

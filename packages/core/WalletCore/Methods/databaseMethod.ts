@@ -56,6 +56,10 @@ export class DatabaseMethod {
   async clearAccountData() {
     try {
       await clearTables([
+        TableName.SiteConnection,
+        TableName.SiteNetwork,
+        TableName.SiteAccountPermission,
+        TableName.SiteChainPermission,
         TableName.Address,
         TableName.Account,
         TableName.AccountGroup,

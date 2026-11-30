@@ -1,11 +1,16 @@
 import type { Database } from '@core/database';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
-import { inject, injectable } from 'inversify';
+import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
+import { inject, injectable, optional } from 'inversify';
 import { BrowserHistoryService } from './BrowserHistoryService';
 import { BrowserTabsService } from './BrowserTabsService';
 
 const DEFAULT_CLEAR_TABLES: TableName[] = [
+  TableName.SiteConnection,
+  TableName.SiteNetwork,
+  TableName.SiteAccountPermission,
+  TableName.SiteChainPermission,
   TableName.AddressBook,
   TableName.Signature,
   TableName.TxExtra,
@@ -31,23 +36,27 @@ export class WalletMaintenanceService {
   @inject(BrowserTabsService)
   private readonly browserTabs!: BrowserTabsService;
 
+  @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
+
   async clearWalletData(options: { tables?: TableName[] } = {}): Promise<void> {
     const tables = options.tables ?? DEFAULT_CLEAR_TABLES;
 
-    const recordFetchingPromises = tables.map(async (tableName) => {
-      const collection = this.database.get(tableName);
-      const allRecords = await collection.query().fetch();
-      return allRecords.map((record) => record.prepareDestroyPermanently());
-    });
-
-    const allDeletions = await Promise.all(recordFetchingPromises);
-    const deletions = allDeletions.flat();
-
     await this.database.write(async () => {
+      const recordFetchingPromises = tables.map(async (tableName) => {
+        const collection = this.database.get(tableName);
+        const allRecords = await collection.query().fetch();
+        return allRecords.map((record) => record.prepareDestroyPermanently());
+      });
+
+      const allDeletions = await Promise.all(recordFetchingPromises);
+      const deletions = allDeletions.flat();
+
       if (deletions.length) {
         await this.database.batch(...deletions);
       }
     });
+
+    if (!options.tables) this.eventBus?.emit('site-connection/changed', { origin: null, disconnected: true });
 
     if (!options.tables) {
       await this.browserHistory.clear();

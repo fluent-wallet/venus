@@ -104,6 +104,7 @@ function WarningContent({ url, showNotice, onShowNotice, isConfirming, onConfirm
                   components={{
                     notice: (
                       <Text
+                        key="risk-notice"
                         accessibilityRole="link"
                         onPress={isConfirming ? undefined : onShowNotice}
                         style={[styles.noticeLink, { color: colors.textNotice }]}

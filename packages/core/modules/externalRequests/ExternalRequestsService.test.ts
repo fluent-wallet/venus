@@ -82,7 +82,13 @@ describe('ExternalRequestsService', () => {
         requested.push(payload);
       });
 
-      const onApprove1 = jest.fn();
+      let finishApproval: (() => void) | undefined;
+      const onApprove1 = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishApproval = resolve;
+          }),
+      );
       const onReject1 = jest.fn();
       const onApprove2 = jest.fn();
       const onReject2 = jest.fn();
@@ -96,8 +102,11 @@ describe('ExternalRequestsService', () => {
       expect(requested).toHaveLength(1);
       expect(requested[0].requestId).toBe(id1);
 
-      service.approve({ requestId: id1 });
+      const approval = service.approve({ requestId: id1 });
       expect(onApprove1).toHaveBeenCalledTimes(1);
+      expect(requested).toHaveLength(1);
+      finishApproval?.();
+      await approval;
 
       expect(requested).toHaveLength(2);
       expect(requested[1].requestId).toBe(id2);
@@ -234,7 +243,8 @@ describe('ExternalRequestsService', () => {
     expect(requested).toHaveLength(2);
 
     const aCount = requested.filter(
-      ({ request }) => request.kind === 'session_request' && (request.sessionId === 's_a1' || request.sessionId === 's_a2'),
+      ({ request }) =>
+        request.provider === 'wallet-connect' && request.kind === 'session_request' && (request.sessionId === 's_a1' || request.sessionId === 's_a2'),
     ).length;
     expect(aCount).toBe(1);
 

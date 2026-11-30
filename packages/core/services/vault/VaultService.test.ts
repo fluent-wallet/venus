@@ -25,7 +25,9 @@ import { DEFAULT_CFX_HDPATH, Networks } from '@core/utils/consts';
 import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { Container } from 'inversify';
 import { AddressService } from '../address/AddressService';
+import { SiteConnectionService } from '../connection/SiteConnectionService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
+import { NetworkService } from '../network/NetworkService';
 import { VaultService } from './VaultService';
 
 const TEST_PASSWORD = 'test-password';
@@ -51,6 +53,8 @@ describe('VaultService', () => {
     container.bind(HardwareWalletService).toConstantValue(hardwareWalletService as unknown as HardwareWalletService);
     container.bind(ChainRegistry).toSelf().inSingletonScope();
     container.bind(AddressService).toSelf();
+    container.bind(NetworkService).toSelf();
+    container.bind(SiteConnectionService).toSelf();
     container.bind(VaultService).toSelf();
 
     service = container.get(VaultService);

@@ -1,7 +1,15 @@
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
+export type BrowserConnectionRequest = {
+  provider: 'browser';
+  origin: string;
+  caip2ChainId: string;
+  accountId: string | null;
+};
+
 export type ExternalRequestSnapshot =
+  | BrowserConnectionRequest
   | {
       provider: 'wallet-connect';
       kind: 'session_proposal';

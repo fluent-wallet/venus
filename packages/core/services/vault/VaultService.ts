@@ -17,14 +17,16 @@ import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { HARDWARE_WALLET_TYPES } from '@core/hardware/bsim/constants';
+import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { CryptoTool } from '@core/types/crypto';
 import { addHexPrefix, stripHexPrefix } from '@core/utils/base';
 import { generateMnemonic } from '@core/utils/hdkey';
 import { type Model, Q } from '@nozbe/watermelondb';
 import { Mnemonic } from 'ethers';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import { getGroupedAccountNickname } from '../account/naming';
 import { AddressService } from '../address/AddressService';
+import { SiteConnectionService } from '../connection/SiteConnectionService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
 import { VAULT_ACCOUNT_PREFIX, VAULT_DEFAULTS, VAULT_GROUP_LABEL } from './constants';
 import type { CreateBSIMVaultInput, CreateHDVaultInput, CreatePrivateKeyVaultInput, CreatePublicAddressVaultInput, DeleteVaultPlan, IVault } from './types';
@@ -46,6 +48,9 @@ export class VaultService {
 
   @inject(ChainRegistry)
   private readonly chainRegistry!: ChainRegistry;
+
+  @inject(SiteConnectionService) private readonly siteConnections!: SiteConnectionService;
+  @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
   private async toInterface(vault: Vault, accountGroupId?: string): Promise<IVault> {
     const group = accountGroupId ? await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroupId) : await vault.getAccountGroup();
@@ -505,11 +510,14 @@ export class VaultService {
   }
 
   async deleteVault(vaultId: string): Promise<void> {
-    await this.database.write(async () => {
+    const origins = await this.database.write(async () => {
       const vault = await this.database.get<Vault>(TableName.Vault).find(vaultId);
-      const operations = this.toVaultDeletionOperations(await this.buildVaultDeletionPlan(vault));
-      await this.database.batch(...operations);
+      const plan = await this.buildVaultDeletionPlan(vault);
+      const removal = await this.siteConnections.prepareAccountRemoval(plan.accounts.map((account) => account.id));
+      await this.database.batch(...this.toVaultDeletionOperations(plan), ...removal.operations);
+      return removal.origins;
     });
+    for (const origin of origins) this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
   }
 
   async finishBackup(vaultId: string): Promise<void> {

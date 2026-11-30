@@ -21,6 +21,7 @@ import { AddressValidationService } from './address/AddressValidationService';
 import { AssetDiscoveryRegistry, AssetService } from './asset';
 import { ESpaceAssetDiscoveryProvider } from './asset/discovery/providers/ESpaceAssetDiscoveryProvider';
 import { ChainStatusService } from './chain/ChainStatusService';
+import { SiteConnectionService } from './connection/SiteConnectionService';
 import { HardwareWalletService } from './hardware/HardwareWalletService';
 import { NetworkService } from './network';
 import { NftService } from './nft/NftService';
@@ -45,6 +46,7 @@ export function registerServices(target: Container): void {
   target.bind(ChainStatusService).toSelf().inSingletonScope();
   target.bind(AddressValidationService).toSelf().inSingletonScope();
   target.bind(AddressService).toSelf().inSingletonScope();
+  target.bind(SiteConnectionService).toSelf().inSingletonScope();
   target.bind(VaultService).toSelf().inSingletonScope();
   target.bind(AccountGroupService).toSelf().inSingletonScope();
   target.bind(AccountService).toSelf().inSingletonScope();

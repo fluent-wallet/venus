@@ -1,20 +1,11 @@
-import ArrowRight from '@assets/icons/arrow-right2.svg';
-import Button from '@components/Button';
-import Icon from '@components/Icon';
-import { SheetBody, SheetFooter, SheetHandle, SheetScrollView } from '@components/Sheet';
-import Text from '@components/Text';
 import { NetworkType } from '@core/utils/consts';
 import useInAsync from '@hooks/useInAsync';
-import { useTheme } from '@react-navigation/native';
+import ConnectDapp from '@modules/ConnectDapp';
 import { AccountSelectorStackName, type StackScreenProps, type WalletConnectProposalStackName } from '@router/configs';
 import { useCurrentAccount, useCurrentAddress } from '@service/account';
 import { getExternalRequestsService, getRuntimeConfig } from '@service/core';
 import { useNetworks } from '@service/network';
-import { shortenAddress } from '@utils/address';
-import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, View } from 'react-native';
 
 const extractEip155Chains = (requiredNamespaces: unknown, optionalNamespaces: unknown): string[] => {
   const chains = new Set<string>();
@@ -67,21 +58,16 @@ export default function WalletConnectProposal({ navigation, route }: StackScreen
     .filter((n) => n.networkType === NetworkType.Ethereum && displayChains.includes(n.caip2ChainId))
     .map((n) => ({ icon: n.icon ?? '', name: n.name, netId: n.netId, id: n.id, networkType: n.networkType }));
 
-  const { colors } = useTheme();
-  const { t } = useTranslation();
-
   const { data: currentAccount } = useCurrentAccount();
   const { data: currentAddress } = useCurrentAddress();
   const currentAddressValue = currentAddress?.value ?? '';
-
-  const isHTTPS = url.startsWith('https://');
 
   const _handleApprove = useCallback(async () => {
     if (requestSettledRef.current) return;
     requestSettledRef.current = true;
     navigation.goBack();
     try {
-      getExternalRequestsService().approve({ requestId: runtimeRequestId });
+      await getExternalRequestsService().approve({ requestId: runtimeRequestId });
     } catch (error) {
       console.log(error);
     }
@@ -109,134 +95,18 @@ export default function WalletConnectProposal({ navigation, route }: StackScreen
   const { inAsync: inRejecting, execAsync: handleReject } = useInAsync(_handleReject);
 
   return (
-    <View style={styles.container} collapsable={false}>
-      <SheetHandle />
-      <SheetScrollView>
-        <SheetBody>
-          <View style={styles.info}>
-            <Image source={icons[0]} style={styles.icon} />
-            <Text style={[styles.textStrong, styles.name, { color: colors.textPrimary }]}>{name}</Text>
-            <Text style={[styles.describe, { color: colors.textPrimary }]}>{t('wc.proposal.describe')}</Text>
-            <View style={styles.url}>
-              {!isHTTPS ? <Text style={[styles.urlWarning, { borderColor: colors.down, color: colors.down }]}>{t('common.unsafe')}</Text> : null}
-              <Text style={{ color: isHTTPS ? colors.up : colors.down, textDecorationLine: isHTTPS ? 'none' : 'underline' }}>{url}</Text>
-            </View>
-          </View>
-          <Pressable onPress={() => navigation.navigate(AccountSelectorStackName)} testID="account">
-            <View>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('wc.proposal.accountSelected')}</Text>
-              <View style={[styles.account, { borderColor: colors.borderFourth }]}>
-                <Text style={[styles.textStrong, { color: colors.textPrimary, marginRight: 4 }]}>
-                  {currentAccount?.nickname}
-                  {`(${shortenAddress(currentAddressValue)})`}
-                </Text>
-                <ArrowRight color={colors.textPrimary} width={16} height={16} />
-              </View>
-            </View>
-          </Pressable>
-          <View style={styles.networkWarp}>
-            <Text style={[styles.label, { color: colors.textSecondary }]}>{t('common.network')}</Text>
-            <View style={styles.network}>
-              {connectedNetworks.map((network: any) => (
-                <Icon source={network.icon} width={22} height={22} style={{ borderRadius: 11 }} key={network.id} />
-              ))}
-              {connectedNetworks.length === 1 && <Text style={{ color: colors.textPrimary }}>{connectedNetworks[0]?.name}</Text>}
-            </View>
-          </View>
-        </SheetBody>
-      </SheetScrollView>
-      <SheetFooter>
-        <View style={styles.btnArea}>
-          <Button
-            style={[styles.btn, { backgroundColor: isHTTPS ? undefined : colors.down }]}
-            onPress={handleReject}
-            testID="reject"
-            disabled={inRejecting}
-            loading={inRejecting}
-          >
-            {t('common.cancel')}
-          </Button>
-          <Button style={styles.btn} onPress={handleApprove} testID="approve" disabled={inApproving} loading={inApproving}>
-            {t('common.connect')}
-          </Button>
-        </View>
-      </SheetFooter>
-    </View>
+    <ConnectDapp
+      name={name}
+      url={url}
+      icons={icons}
+      accountName={currentAccount?.nickname ?? ''}
+      address={currentAddressValue}
+      networks={connectedNetworks}
+      onSelectAccount={() => navigation.navigate(AccountSelectorStackName)}
+      onApprove={handleApprove}
+      onReject={handleReject}
+      approving={inApproving}
+      rejecting={inRejecting}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  info: {
-    marginTop: 80,
-    display: 'flex',
-    alignItems: 'center',
-  },
-  textStrong: {
-    fontSize: 16,
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  name: {
-    marginTop: 16,
-  },
-  describe: {
-    fontSize: 14,
-    fontWeight: '300',
-    marginBottom: 16,
-  },
-  url: {
-    display: 'flex',
-    flexDirection: 'row',
-    marginBottom: 60,
-    gap: 8,
-  },
-  urlWarning: {
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  icon: {
-    width: 61,
-    height: 61,
-    borderRadius: 30,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: '300',
-    marginBottom: 16,
-  },
-  account: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    borderWidth: 1,
-    borderRadius: 6,
-  },
-  networkWarp: {
-    marginTop: 16,
-  },
-  network: {
-    display: 'flex',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  networkIcon: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
-  btnArea: {
-    display: 'flex',
-    flexDirection: 'row',
-    gap: 16,
-  },
-  btn: {
-    width: '50%',
-    flexShrink: 1,
-  },
-});

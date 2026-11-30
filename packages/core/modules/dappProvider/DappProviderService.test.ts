@@ -3,6 +3,8 @@ import type { INetwork } from '@core/services/network';
 import { createSilentLogger } from '@core/testUtils/mocks';
 import type { IChainRegistry } from '@core/types';
 import { ChainType, NetworkType } from '@core/utils/consts';
+import { type CoreEventMap, InMemoryEventBus } from '../eventBus';
+import { ExternalRequestsService } from '../externalRequests';
 import { ExternalRpcService } from '../externalRpc/ExternalRpcService';
 import { type DappProvider, DappProviderService } from './DappProviderService';
 
@@ -42,7 +44,21 @@ function query(documentId: string, provider: 'ethereum' | 'conflux', method: str
 function setup(get: jest.Mock) {
   const getDefaultNetwork = jest.fn(async (networkType: NetworkType): Promise<INetwork | null> => (networkType === NetworkType.Ethereum ? ethereum : conflux));
   const externalRpc = new ExternalRpcService({ get: get as IChainRegistry['get'] });
-  const service = new DappProviderService({ getDefaultNetwork }, externalRpc, createSilentLogger());
+  const eventBus = new InMemoryEventBus<CoreEventMap>();
+  const externalRequests = new ExternalRequestsService({
+    eventBus,
+    scheduler: { setTimeout, clearTimeout, setInterval, clearInterval },
+    now: Date.now,
+    defaultTtlMs: 300000,
+    sweepIntervalMs: 60000,
+    maxActiveRequests: 1,
+  });
+  const connections = {
+    getState: async (_origin: string, networkType: NetworkType) => ({ accountId: null, network: await getDefaultNetwork(networkType), address: null }),
+    connect: jest.fn(),
+    disconnect: jest.fn(),
+  };
+  const service = new DappProviderService({ getDefaultNetwork }, externalRpc, createSilentLogger(), connections, externalRequests, eventBus);
   return { service, getDefaultNetwork };
 }
 
@@ -50,7 +66,7 @@ function defaultProviders(rpc: { request: (method: string, params?: unknown) => 
   return jest.fn((_chainId: string, networkType: NetworkType) => ({ networkId: networkType === NetworkType.Conflux ? conflux.id : ethereum.id, rpc }));
 }
 
-it('binds the initial state and queries to the same default networks for each WebView', async () => {
+it('starts with each protocol default and reads its effective network after the origin handshake', async () => {
   const mainnetRpc = { request: jest.fn(async () => '0xa123') };
   const confluxRpc = { request: jest.fn(async () => '0xb456') };
   const get = jest.fn((_chainId: string, networkType: NetworkType) => {
@@ -58,7 +74,7 @@ it('binds the initial state and queries to the same default networks for each We
     return { networkId: ethereum.id, rpc: mainnetRpc };
   });
   const { service, getDefaultNetwork } = setup(get);
-  const provider = service.createProvider();
+  const provider = service.createProvider({ sendMessage: jest.fn(), canRequest: () => true });
   try {
     await expect(provider.getInitialState()).resolves.toEqual({
       ethereum: { connected: true, accounts: [], chainId: '0x1' },
@@ -79,9 +95,11 @@ it('binds the initial state and queries to the same default networks for each We
 
     getDefaultNetwork.mockImplementation(async (networkType) => (networkType === NetworkType.Ethereum ? null : conflux));
     await open(provider, 'next-document');
-    await expect(provider.handleMessage(query('next-document', 'ethereum', 'eth_chainId'), sender)).resolves.toMatchObject({ response: { result: '0x1' } });
+    await expect(provider.handleMessage(query('next-document', 'ethereum', 'eth_chainId'), sender)).resolves.toMatchObject({
+      response: { error: { code: 4900 } },
+    });
 
-    const nextProvider = service.createProvider();
+    const nextProvider = service.createProvider({ sendMessage: jest.fn(), canRequest: () => true });
     await expect(nextProvider.getInitialState()).resolves.toMatchObject({ ethereum: { connected: false, chainId: null } });
     await open(nextProvider, 'new-webview');
     await expect(nextProvider.handleMessage(query('new-webview', 'ethereum', 'eth_chainId'), sender)).resolves.toMatchObject({
@@ -102,7 +120,7 @@ it('serves local chain state, forwards node results and errors, and blocks unlis
   const rpc = new HttpJsonRpcClient(ethereum.endpoint, { fetchFn });
   const { service } = setup(defaultProviders(rpc));
   try {
-    const provider = service.createProvider();
+    const provider = service.createProvider({ sendMessage: jest.fn(), canRequest: () => true });
     await open(provider, 'document');
 
     await expect(provider.handleMessage(query('document', 'ethereum', 'eth_chainId'), sender)).resolves.toMatchObject({ response: { result: '0x1' } });
@@ -136,15 +154,15 @@ it.each([origin, 'https://other.example'])('drops an obsolete reply when navigat
   const request = jest.fn(() => new Promise((resolve) => completions.push(() => resolve('0x91'))));
   const { service } = setup(defaultProviders({ request }));
   try {
-    const first = service.createProvider();
-    const second = service.createProvider();
+    const first = service.createProvider({ sendMessage: jest.fn(), canRequest: () => true });
+    const second = service.createProvider({ sendMessage: jest.fn(), canRequest: () => true });
     await Promise.all([first.getInitialState(), second.getInitialState()]);
     await open(first, 'first-document');
     await open(second, 'second-document');
     const firstQuery = first.handleMessage(query('first-document', 'ethereum', 'eth_blockNumber'), sender);
     const secondQuery = second.handleMessage(query('second-document', 'ethereum', 'eth_blockNumber'), sender);
 
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     first.handleNavigation(nextOrigin);
     if (nextOrigin === origin) await open(first, 'next-document');
     for (const complete of completions) complete();

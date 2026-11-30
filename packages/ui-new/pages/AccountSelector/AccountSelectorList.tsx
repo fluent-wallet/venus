@@ -17,13 +17,14 @@ type AccountListRow =
 type Props = {
   sections: readonly AccountSection[];
   currentAccountId?: string;
-  onSelectAccount: (accountId: string) => void;
+  currentAddressId?: string | null;
+  onSelectAccount: (accountId: string, addressId: string | null) => void;
 };
 
 const keyExtractor = (row: AccountListRow) => row.key;
 const getItemType = (row: AccountListRow) => row.type;
 
-export default function AccountSelectorList({ sections, currentAccountId, onSelectAccount }: Props) {
+export default function AccountSelectorList({ sections, currentAccountId, currentAddressId, onSelectAccount }: Props) {
   const { rows, groupIndices } = useMemo(() => {
     const rows: AccountListRow[] = [];
     const groupIndices: number[] = [];
@@ -31,7 +32,7 @@ export default function AccountSelectorList({ sections, currentAccountId, onSele
       groupIndices.push(rows.length);
       rows.push({ type: 'group', key: `group:${section.key}`, group: section.group });
       for (const account of section.data) {
-        rows.push({ type: 'account', key: `account:${account.id}`, account });
+        rows.push({ type: 'account', key: `account:${account.id}:${account.addressId ?? ''}`, account });
       }
       rows.push({ type: 'spacing', key: `spacing:${section.key}` });
     }
@@ -44,14 +45,14 @@ export default function AccountSelectorList({ sections, currentAccountId, onSele
         case 'group':
           return <AccountGroupHeader {...item.group} type="selector" />;
         case 'account': {
-          const isCurrent = item.account.id === currentAccountId;
+          const isCurrent = item.account.id === currentAccountId && (currentAddressId === undefined || item.account.addressId === currentAddressId);
           return (
             <AccountItemView
               nickname={item.account.nickname}
               addressValue={item.account.address}
               showSelect={isCurrent}
               disabled={isCurrent}
-              onPress={() => onSelectAccount(item.account.id)}
+              onPress={() => onSelectAccount(item.account.id, item.account.addressId)}
             />
           );
         }
@@ -59,14 +60,14 @@ export default function AccountSelectorList({ sections, currentAccountId, onSele
           return <View pointerEvents="none" style={styles.placeholder} />;
       }
     },
-    [currentAccountId, onSelectAccount],
+    [currentAccountId, currentAddressId, onSelectAccount],
   );
 
   return (
     <FlashList
       testID="accountsList"
       data={rows}
-      extraData={currentAccountId}
+      extraData={`${currentAccountId ?? ''}:${currentAddressId ?? ''}`}
       keyExtractor={keyExtractor}
       getItemType={getItemType}
       renderItem={renderItem}

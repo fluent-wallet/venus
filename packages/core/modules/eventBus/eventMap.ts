@@ -20,6 +20,7 @@ export type CoreEventMap = {
   'account/current-changed': { account: IAccount };
   'network/current-changed': { network: INetwork };
   'network/endpoint-changed': { network: INetwork };
+  'site-connection/changed': { origin: string | null; disconnected: boolean };
 
   'signature/changed': {
     addressId: string;
@@ -56,6 +57,7 @@ export type CoreEventMap = {
 
   'auth/credential-requested': { requestId: string; kind: 'password' | 'biometrics'; reason?: AuthReason };
   'external-requests/requested': { requestId: string; request: ExternalRequestSnapshot };
+  'external-requests/finished': { requestId: string };
 
   'wallet-connect/sessions-changed': {
     reason: 'init' | 'session_delete' | 'disconnect' | 'approve';
