@@ -351,6 +351,8 @@
   },
   "browser" : {
     "switchWallet" : "切換錢包網路/帳戶",
+    "switchNetwork" : "切換",
+    "switchNetworkDescription" : "想要切換至此網路",
     "networkSelected" : "已選網路",
     "notConnected" : "錢包未連接",
     "openTabs" : "已開啟的分頁",

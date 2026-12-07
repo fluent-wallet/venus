@@ -1,6 +1,24 @@
-import type { Address, AssetType, AssetTypeValue, Hex, SpeedUpAction, TransactionStateSnapshot } from '@core/types';
+import type {
+  Address,
+  AssetType,
+  AssetTypeValue,
+  DappInfo,
+  EvmRpcTransactionRequest,
+  Hex,
+  ISigner,
+  SpeedUpAction,
+  TransactionStateSnapshot,
+} from '@core/types';
 import type { NetworkType } from '@core/utils/consts';
-import type { EvmRpcTransactionRequest } from './dappTypes';
+
+export type GasEstimateTransaction = {
+  from?: string;
+  to?: string;
+  value?: string;
+  data?: string;
+  type?: string;
+  accessList?: EvmRpcTransactionRequest['accessList'];
+};
 
 export interface TransactionFilter {
   addressId: string;
@@ -110,6 +128,7 @@ export type TransactionPayloadSnapshot = {
   storageLimit?: string | null;
   epochHeight?: string | null;
   type?: string | null;
+  accessList?: EvmRpcTransactionRequest['accessList'] | null;
 };
 
 export type TransactionExtraSnapshot = {
@@ -128,6 +147,7 @@ export type TransactionDisplaySnapshot = {
  * Activity list row snapshot for UI.
  */
 export interface IActivityTransaction {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   state: TransactionStateSnapshot;
@@ -151,6 +171,7 @@ export interface IActivityTransaction {
  * Transaction detail snapshot for UI.
  */
 export interface ITransactionDetail {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   state: TransactionStateSnapshot;
@@ -220,7 +241,9 @@ export interface EstimateDappTransactionInput {
 export interface SendDappTransactionInput {
   addressId: string;
   request: EvmRpcTransactionRequest;
-  app?: { identity: string; origin?: string; name?: string; icon?: string } | null;
+  dapp?: DappInfo | null;
+  // A caller may authenticate before submitting approval.
+  signer?: ISigner;
   signal?: AbortSignal;
 }
 
@@ -248,6 +271,7 @@ export type SpeedUpTxContext = {
     chainId: string;
     nonce: number;
     type?: string | null;
+    accessList?: EvmRpcTransactionRequest['accessList'] | null;
     gasPrice?: string | null;
     maxFeePerGas?: string | null;
     maxPriorityFeePerGas?: string | null;
@@ -278,6 +302,7 @@ export type SpeedUpTxInput = {
  * Plain transaction snapshot for UI
  */
 export interface ITransaction {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   from: Address;

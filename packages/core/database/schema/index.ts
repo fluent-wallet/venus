@@ -27,13 +27,12 @@ const schema = appSchema({
       ],
     }),
     tableSchema({
-      name: TableName.SiteAccountPermission,
+      name: TableName.DappAccountPermission,
       columns: [
-        { name: 'site_id', type: 'string', isIndexed: true },
+        { name: 'connection_key', type: 'string', isIndexed: true },
         { name: 'account_id', type: 'string', isIndexed: true },
+        { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'network_type', type: 'string' },
-        { name: 'caip2_chain_id', type: 'string' },
-        { name: 'address', type: 'string' },
       ],
     }),
     tableSchema({
@@ -87,12 +86,11 @@ const schema = appSchema({
     tableSchema({
       name: TableName.Signature,
       columns: [
-        { name: 'app_id', type: 'string', isIndexed: true, isOptional: true },
+        { name: 'dapp', type: 'string', isOptional: true },
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'sign_type', type: 'string' },
         { name: 'message', type: 'string', isOptional: true },
-        { name: 'block_number', type: 'string' },
         { name: 'created_at', type: 'number' },
       ],
     }),
@@ -121,7 +119,7 @@ const schema = appSchema({
         { name: 'resend_count', type: 'number', isOptional: true },
         { name: 'polling_count', type: 'number', isOptional: true },
         { name: 'is_temp_replaced', type: 'boolean', isOptional: true },
-        { name: 'app_id', type: 'string', isIndexed: true, isOptional: true },
+        { name: 'dapp', type: 'string', isOptional: true },
         { name: 'asset_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_extra_id', type: 'string', isIndexed: true },
@@ -218,36 +216,6 @@ const schema = appSchema({
         { name: 'name', type: 'string' },
         { name: 'address_value', type: 'string' },
         { name: 'type', type: 'string' },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Permission,
-      columns: [
-        { name: 'type', type: 'string' },
-        { name: 'rule', type: 'string' },
-        { name: 'created_at', type: 'number' },
-        { name: 'app_id', type: 'string', isIndexed: true },
-        { name: 'network_id', type: 'string', isIndexed: true },
-        { name: 'account_id', type: 'string', isIndexed: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.App,
-      columns: [
-        { name: 'identity', type: 'string', isIndexed: true },
-        { name: 'origin', type: 'string', isIndexed: true },
-        { name: 'name', type: 'string' },
-        { name: 'icon', type: 'string', isOptional: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Request,
-      columns: [
-        { name: 'type', type: 'string' },
-        { name: 'value', type: 'string', isOptional: true },
-        { name: 'status', type: 'string' },
-        { name: 'created_at', type: 'number' },
-        { name: 'app_id', type: 'string', isIndexed: true },
       ],
     }),
   ],

@@ -1,9 +1,10 @@
 import { CORE_IDENTIFIERS } from '@core/di';
+import type { ApprovalService } from '@core/modules/approvals';
 import { AssetsSyncService } from '@core/modules/assetsSync';
 import type { AuthService } from '@core/modules/auth';
 import { DappProviderService } from '@core/modules/dappProvider/DappProviderService';
+import { DappRpcService } from '@core/modules/dappRpc/DappRpcService';
 import type { CoreEventMap } from '@core/modules/eventBus';
-import type { ExternalRequestsService } from '@core/modules/externalRequests';
 import { WalletConnectService } from '@core/modules/walletConnect';
 import type { RuntimeConfig } from '@core/runtime/types';
 import {
@@ -34,7 +35,7 @@ import {
   NetworkService,
   NftService,
   type RecentlyAddress,
-  SignatureRecordService,
+  SigningHistoryService,
   SigningService,
   TransactionService,
   UiPreferencesService,
@@ -126,8 +127,8 @@ export function getHardwareWalletService(): HardwareWalletService {
   return getContainer().get(HardwareWalletService);
 }
 
-export function getSignatureRecordService(): SignatureRecordService {
-  return getContainer().get(SignatureRecordService);
+export function getSigningHistoryService(): SigningHistoryService {
+  return getContainer().get(SigningHistoryService);
 }
 
 export function getSigningService(): SigningService {
@@ -138,8 +139,12 @@ export function getAuthService(): AuthService {
   return getContainer().get<AuthService>(CORE_IDENTIFIERS.AUTH);
 }
 
-export function getExternalRequestsService(): ExternalRequestsService {
-  return getContainer().get<ExternalRequestsService>(CORE_IDENTIFIERS.EXTERNAL_REQUESTS);
+export function getApprovalService(): ApprovalService {
+  return getContainer().get<ApprovalService>(CORE_IDENTIFIERS.APPROVALS);
+}
+
+export function getDappRpcService(): DappRpcService {
+  return getContainer().get(DappRpcService);
 }
 
 export function getWalletConnectService(): WalletConnectService {

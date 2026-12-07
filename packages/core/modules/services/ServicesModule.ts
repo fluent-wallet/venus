@@ -4,12 +4,14 @@ import { EndpointManager } from '@core/chains/EndpointManager';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { registerDefaultHardwareWallets } from '@core/hardware';
 import type { RuntimeModule } from '@core/runtime/types';
-import { registerServices } from '@core/services';
+import { AccountService, AddressValidationService, registerServices, SigningHistoryService, SigningService, TransactionService } from '@core/services';
+import { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
 import { NetworkService } from '@core/services/network';
 import { VaultService } from '@core/services/vault';
 import { injectable } from 'inversify';
+import type { ApprovalService } from '../approvals';
+import { DappRpcService } from '../dappRpc/DappRpcService';
 import type { CoreEventMap, EventBus, Subscription } from '../eventBus';
-import { ExternalRpcService } from '../externalRpc/ExternalRpcService';
 import { AUTH_MODULE_ID, CRYPTO_TOOL_MODULE_ID, DB_BOOTSTRAP_MODULE_ID, DB_MODULE_ID, EVENT_BUS_MODULE_ID, SERVICES_MODULE_ID } from '../ids';
 
 @injectable()
@@ -20,7 +22,7 @@ class ServicesModuleState {
 export const ServicesModule: RuntimeModule = {
   id: SERVICES_MODULE_ID,
   dependencies: [DB_MODULE_ID, DB_BOOTSTRAP_MODULE_ID, CRYPTO_TOOL_MODULE_ID, EVENT_BUS_MODULE_ID, AUTH_MODULE_ID],
-  register: ({ container, config }) => {
+  register: ({ container, config, logger }) => {
     if (!container.isBound(CORE_IDENTIFIERS.CONFIG)) {
       container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue(config);
     }
@@ -30,8 +32,25 @@ export const ServicesModule: RuntimeModule = {
     }
 
     if (!container.isBound(VaultService)) registerServices(container);
-    if (!container.isBound(ExternalRpcService)) {
-      container.bind(ExternalRpcService).toConstantValue(new ExternalRpcService(container.get(ChainRegistry)));
+    if (!container.isBound(DappRpcService)) {
+      container
+        .bind(DappRpcService)
+        .toDynamicValue(
+          () =>
+            new DappRpcService({
+              chainRegistry: container.get(ChainRegistry),
+              connections: container.get(SiteConnectionService),
+              networks: container.get(NetworkService),
+              accounts: container.get(AccountService),
+              approvals: container.get<ApprovalService>(CORE_IDENTIFIERS.APPROVALS),
+              signing: container.get(SigningService),
+              transactions: container.get(TransactionService),
+              signingHistory: container.get(SigningHistoryService),
+              addressValidation: container.get(AddressValidationService),
+              logger,
+            }),
+        )
+        .inSingletonScope();
     }
   },
 

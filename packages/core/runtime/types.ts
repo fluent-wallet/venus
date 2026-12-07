@@ -48,12 +48,6 @@ export type AuthRuntimeConfig = {
   passwordRequestTtlMs?: number;
 };
 
-export type ExternalRequestsRuntimeConfig = {
-  requestTtlMs?: number;
-  sweepIntervalMs?: number;
-  maxActiveRequests?: number;
-};
-
 export type WalletConnectRuntimeConfig = {
   // Required when WalletConnectModule is enabled (validated at runtime).
   projectId?: string;
@@ -64,11 +58,6 @@ export type WalletConnectRuntimeConfig = {
    * When provided, proposals requiring chains outside this list will be rejected.
    */
   allowedEip155Chains?: string[];
-
-  // Optional; used by ExternalRequestsModule as a fallback.
-  requestTtlMs?: number;
-  sweepIntervalMs?: number;
-  maxActiveRequests?: number;
 };
 
 export type TxSyncRuntimeConfig = {
@@ -99,7 +88,6 @@ export type RuntimeConfig = {
   wallet?: WalletRuntimeConfig;
   eventBus?: EventBusRuntimeConfig;
   auth?: AuthRuntimeConfig;
-  externalRequests?: ExternalRequestsRuntimeConfig;
   walletConnect?: WalletConnectRuntimeConfig;
   sync?: SyncRuntimeConfig;
   nft?: NftRuntimeConfig;

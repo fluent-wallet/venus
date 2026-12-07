@@ -16,7 +16,6 @@ export class WalletCore {
       } else {
         await this.methods.initDatabaseDefault();
       }
-      await this.methods.rejectAllPendingRequests();
     } catch (error) {
       console.log('WalletCore setup error: ', error);
     }

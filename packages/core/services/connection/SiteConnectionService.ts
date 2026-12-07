@@ -2,7 +2,6 @@ import { ChainRegistry } from '@core/chains';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { Address } from '@core/database/models/Address';
-import type { SiteAccountPermission } from '@core/database/models/SiteAccountPermission';
 import type { SiteChainPermission } from '@core/database/models/SiteChainPermission';
 import type { SiteConnection } from '@core/database/models/SiteConnection';
 import type { SiteNetwork } from '@core/database/models/SiteNetwork';
@@ -15,6 +14,7 @@ import { type Model, Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import type { IAddress } from '../address';
 import { type INetwork, NetworkService } from '../network';
+import { AccountPermissionService } from './AccountPermissionService';
 
 export type SiteProviderConnection = { accountId: string | null; network: INetwork | null; address: IAddress | null };
 type AccountChoice = { origin: string; caip2ChainId: string; accountId: string; addressId: string };
@@ -24,6 +24,7 @@ export class SiteConnectionService {
   @inject(CORE_IDENTIFIERS.DB) private readonly database!: Database;
   @inject(ChainRegistry) private readonly chains!: ChainRegistry;
   @inject(NetworkService) private readonly networks!: NetworkService;
+  @inject(AccountPermissionService) private readonly permissions!: AccountPermissionService;
   @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
   /** Public RPC queries need the site's network, without loading account permissions. */
@@ -33,6 +34,15 @@ export class SiteConnectionService {
       const siteNetwork = await this.findSiteNetwork(site, networkType);
 
       return siteNetwork ? this.networks.getNetworkByCaip2ChainId(siteNetwork.caip2ChainId) : this.networks.getDefaultNetwork(networkType);
+    });
+  }
+
+  /** Webpage network requests need approval only when this site has not allowed the chain. */
+  async hasChainPermission(origin: string, caip2ChainId: string): Promise<boolean> {
+    return this.database.read(async () => {
+      const site = await this.findSite(origin);
+
+      return this.isChainAllowed(site, caip2ChainId);
     });
   }
 
@@ -80,15 +90,7 @@ export class SiteConnectionService {
       });
 
       if (!access.accountAllowed) {
-        operations.push(
-          this.database.get<SiteAccountPermission>(TableName.SiteAccountPermission).prepareCreate((record) => {
-            record.siteId = site.id;
-            record.accountId = input.accountId;
-            record.networkType = access.network.networkType;
-            record.caip2ChainId = access.network.caip2ChainId;
-            record.address = access.address.address;
-          }),
-        );
+        operations.push(...this.permissions.prepareGrant(input.origin, [this.toAddress(access.address)], access.network.networkType));
       }
 
       if (!access.chainAllowed) {
@@ -103,9 +105,9 @@ export class SiteConnectionService {
         await this.database.batch(...operations);
       }
 
-      return { address: this.toAddress(access.address), changed: operations.length > 0 };
+      return { address: this.toAddress(access.address), changed: operations.length > 0, network: access.network };
     });
-    if (result.changed) this.eventBus?.emit('site-connection/changed', { origin: input.origin, disconnected: false });
+    if (result.changed) this.emitConnectionChange(input.origin, result.network);
 
     return result.address;
   }
@@ -116,7 +118,7 @@ export class SiteConnectionService {
       const access = await this.loadAccountAccess(input);
 
       if (!access.accountAllowed || !access.chainAllowed) {
-        return { selected: false, changed: false };
+        return { selected: false, changed: false, network: access.network };
       }
 
       const { operations } = this.prepareConnection(access.site, access.siteNetworks, {
@@ -129,16 +131,16 @@ export class SiteConnectionService {
         await this.database.batch(...operations);
       }
 
-      return { selected: true, changed: operations.length > 0 };
+      return { selected: true, changed: operations.length > 0, network: access.network };
     });
-    if (result.changed) this.eventBus?.emit('site-connection/changed', { origin: input.origin, disconnected: false });
+    if (result.changed) this.emitConnectionChange(input.origin, result.network);
 
     return result.selected;
   }
 
-  /** Native selection is the user's network approval; it never grants account access. */
+  /** Called after native selection, webpage approval, or an existing chain permission. It never grants account access. */
   async selectNetwork(input: { origin: string; caip2ChainId: string }): Promise<void> {
-    const changed = await this.database.write(async () => {
+    const result = await this.database.write(async () => {
       const network = await this.networks.getNetworkByCaip2ChainId(input.caip2ChainId);
       if (!network?.endpoint || !this.chains.getByCaip2ChainId(input.caip2ChainId)) {
         throw new Error('The selected network is unavailable.');
@@ -173,42 +175,35 @@ export class SiteConnectionService {
         await this.database.batch(...prepared.operations);
       }
 
-      return prepared.operations.length > 0;
+      return { changed: prepared.operations.length > 0, network };
     });
-    if (changed) this.eventBus?.emit('site-connection/changed', { origin: input.origin, disconnected: false });
+    if (result.changed) this.emitConnectionChange(input.origin, result.network);
   }
 
   /** Webpage revocation disconnects both protocols at this origin; history and WC are separate. */
   async disconnect(origin: string): Promise<void> {
     await this.database.write(async () => {
       const site = await this.findSite(origin);
-      if (!site) return;
-
-      const children = await Promise.all(
-        [TableName.SiteNetwork, TableName.SiteAccountPermission, TableName.SiteChainPermission].map((table) =>
-          this.database.get(table).query(Q.where('site_id', site.id)).fetch(),
-        ),
-      );
-
-      await this.database.batch(...[...children.flat(), site].map((record) => record.prepareDestroyPermanently()));
+      const children = site
+        ? await Promise.all(
+            [TableName.SiteNetwork, TableName.SiteChainPermission].map((table) => this.database.get(table).query(Q.where('site_id', site.id)).fetch()),
+          )
+        : [];
+      const permissions = await this.permissions.prepareRevoke(origin);
+      const records = [...children.flat(), ...(site ? [site] : [])];
+      await this.database.batch(...records.map((record) => record.prepareDestroyPermanently()), ...permissions);
     });
     this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
   }
 
-  /** Called inside VaultService's writer, so deletion and permission cleanup commit together. */
+  /** Clear browser choices in the same writer that deletes their accounts and permissions. */
   async prepareAccountRemoval(accountIds: string[]): Promise<{ operations: Model[]; origins: string[] }> {
     if (!accountIds.length) return { operations: [], origins: [] };
 
-    const [permissions, sites] = await Promise.all([
-      this.database
-        .get<SiteAccountPermission>(TableName.SiteAccountPermission)
-        .query(Q.where('account_id', Q.oneOf(accountIds)))
-        .fetch(),
-      this.database
-        .get<SiteConnection>(TableName.SiteConnection)
-        .query(Q.where('account_id', Q.oneOf(accountIds)))
-        .fetch(),
-    ]);
+    const sites = await this.database
+      .get<SiteConnection>(TableName.SiteConnection)
+      .query(Q.where('account_id', Q.oneOf(accountIds)))
+      .fetch();
 
     const siteNetworks = sites.length
       ? await this.database
@@ -218,7 +213,6 @@ export class SiteConnectionService {
       : [];
 
     const operations: Model[] = [
-      ...permissions.map((permission) => permission.prepareDestroyPermanently()),
       ...sites.map((site) =>
         site.prepareUpdate((record) => {
           record.accountId = null;
@@ -266,7 +260,7 @@ export class SiteConnectionService {
     if (!chain || !site.accountId) return undefined;
 
     const [permissions, addresses] = await Promise.all([
-      this.getAccountPermissions(site, site.accountId, network.networkType),
+      this.permissions.getApprovedAddresses(site.origin, { accountId: site.accountId, networkType: network.networkType }),
       this.database.get<Address>(TableName.Address).query(Q.where('account_id', site.accountId), Q.where('caip2_chain_id', network.caip2ChainId)).fetch(),
     ]);
     const allowedAddresses = addresses.filter((address) => this.isAddressAllowed(chain, address.address, permissions));
@@ -312,7 +306,7 @@ export class SiteConnectionService {
 
     const [siteNetworks, permissions, chainAllowed] = await Promise.all([
       this.getSiteNetworks(site),
-      this.getAccountPermissions(site, account.id, network.networkType),
+      this.permissions.getApprovedAddresses(input.origin, { accountId: account.id, networkType: network.networkType }),
       this.isChainAllowed(site, network.caip2ChainId),
     ]);
 
@@ -391,15 +385,6 @@ export class SiteConnectionService {
     return this.database.get<SiteNetwork>(TableName.SiteNetwork).query(Q.where('site_id', site.id)).fetch();
   }
 
-  private async getAccountPermissions(site: SiteConnection | undefined, accountId: string, networkType: NetworkType): Promise<SiteAccountPermission[]> {
-    if (!site) return [];
-
-    return this.database
-      .get<SiteAccountPermission>(TableName.SiteAccountPermission)
-      .query(Q.where('site_id', site.id), Q.where('account_id', accountId), Q.where('network_type', networkType))
-      .fetch();
-  }
-
   private async isChainAllowed(site: SiteConnection | undefined, caip2ChainId: string): Promise<boolean> {
     if (!site) return false;
 
@@ -411,7 +396,7 @@ export class SiteConnectionService {
     return count > 0;
   }
 
-  private isAddressAllowed(chain: IChainProvider, address: string, permissions: SiteAccountPermission[]): boolean {
+  private isAddressAllowed(chain: IChainProvider, address: string, permissions: IAddress[]): boolean {
     const key = chain.getAddressComparisonKey(address);
 
     return permissions.some((permission) => {
@@ -422,6 +407,14 @@ export class SiteConnectionService {
 
   private toAddress(address: Address): IAddress {
     return { accountId: address.account.id, addressId: address.id, caip2ChainId: address.caip2ChainId, address: address.address };
+  }
+
+  private emitConnectionChange(origin: string, network: INetwork): void {
+    this.eventBus?.emit('site-connection/changed', {
+      origin,
+      disconnected: false,
+      network: { networkType: network.networkType, caip2ChainId: network.caip2ChainId },
+    });
   }
 
   private async findSite(origin: string): Promise<SiteConnection | undefined> {

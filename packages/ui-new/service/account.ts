@@ -1,19 +1,10 @@
 import { type QueryClient, type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { getAccountGroupRootKey } from './accountGroupKeys';
-import {
-  getAccountGroupService,
-  getAccountService,
-  getAddressService,
-  getAuthService,
-  getNetworkService,
-  getVaultService,
-  type IAccount,
-  type IAddress,
-} from './core';
+import { getAccountGroupService, getAccountService, getAddressService, getAuthService, getVaultService, type IAccount, type IAddress } from './core';
 import { useCurrentNetwork } from './network';
 import { getVaultRootKey } from './vaultKeys';
-import { useDisconnectWalletConnectSessionsByAddresses } from './walletConnect';
+import { useRevokeWalletConnectAccountPermissions } from './walletConnect';
 
 export type AccountQuery = UseQueryResult<IAccount | null>;
 export type AccountsQuery = UseQueryResult<IAccount[]>;
@@ -57,25 +48,9 @@ async function getAccountListItems(accounts: IAccount[], caip2ChainId: string): 
 }
 
 type RemoveAccountMutationResult = {
-  disconnectAddresses: string[];
+  removedAccountIds: string[];
   shouldInvalidateVault: boolean;
 };
-
-function getUniqueAddresses(addresses: Array<string | null | undefined>): string[] {
-  return Array.from(new Set(addresses.filter((address): address is string => typeof address === 'string' && address.length > 0)));
-}
-
-async function tryDisconnectSessions(disconnectByAddresses: (addresses: string[]) => Promise<unknown>, addresses: string[]): Promise<void> {
-  if (!addresses.length) {
-    return;
-  }
-
-  try {
-    await disconnectByAddresses(addresses);
-  } catch (error) {
-    console.warn('[service/account] Failed to disconnect WalletConnect sessions after account removal.', error);
-  }
-}
 
 function updateSelectedAccountSnapshot(data: IAccount | IAccount[] | null | undefined, accountId: string): IAccount | IAccount[] | null | undefined {
   if (Array.isArray(data)) {
@@ -267,7 +242,7 @@ export function useRemoveAccount() {
   const accountService = getAccountService();
   const accountGroupService = getAccountGroupService();
   const vaultService = getVaultService();
-  const disconnectByAddresses = useDisconnectWalletConnectSessionsByAddresses();
+  const revokeWalletConnectAccountPermissions = useRevokeWalletConnectAccountPermissions();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (accountId: string): Promise<RemoveAccountMutationResult> => {
@@ -284,13 +259,10 @@ export function useRemoveAccount() {
         throw new Error(`AccountGroup ${account.accountGroupId} not found.`);
       }
 
-      const network = await getNetworkService().getCurrentNetwork();
-      const address = await getAddressService().getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: network.caip2ChainId });
-
       if (accountGroup.isGroup) {
         await accountService.setAccountHidden(account.id, true);
         return {
-          disconnectAddresses: getUniqueAddresses([address?.address]),
+          removedAccountIds: [account.id],
           shouldInvalidateVault: false,
         };
       }
@@ -298,7 +270,7 @@ export function useRemoveAccount() {
       await getAuthService().getPassword();
       await vaultService.deleteVault(accountGroup.vaultId);
       return {
-        disconnectAddresses: getUniqueAddresses([address?.address]),
+        removedAccountIds: [],
         shouldInvalidateVault: true,
       };
     },
@@ -314,7 +286,13 @@ export function useRemoveAccount() {
       }
 
       await Promise.all(invalidations);
-      await tryDisconnectSessions(disconnectByAddresses, result.disconnectAddresses);
+      if (result.removedAccountIds.length) {
+        try {
+          await revokeWalletConnectAccountPermissions(result.removedAccountIds);
+        } catch (error) {
+          console.warn('[service/account] Failed to remove WalletConnect account authorization.', error);
+        }
+      }
     },
   });
 }

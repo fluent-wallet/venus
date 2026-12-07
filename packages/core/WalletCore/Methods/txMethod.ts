@@ -41,7 +41,7 @@ export class TxMethod {
   createTx(params: SendTransactionParams): Promise<void>;
   async createTx(params: SendTransactionParams, prepareCreate?: true) {
     try {
-      const { address, tx: txData, extraParams, txRaw, txHash, signature, app } = params;
+      const { address, tx: txData, extraParams, txRaw, txHash, signature, dapp } = params;
       const updated = await this.updateTx(params);
       if (updated) return updated;
       const [txPayload, txExtra] = await Promise.all([
@@ -73,7 +73,7 @@ export class TxMethod {
       const tx = _createTx(
         {
           address,
-          app,
+          dapp: dapp ?? null,
           raw: txRaw,
           hash: txHash,
           status: extraParams.err ? TxStatus.SEND_FAILED : isWaitting ? TxStatus.WAITTING : TxStatus.PENDING,
@@ -83,7 +83,7 @@ export class TxMethod {
           asset,
           err: extraParams.err,
           errorType: extraParams.errorType,
-          source: app ? TxSource.DAPP : TxSource.SELF,
+          source: dapp ? TxSource.DAPP : TxSource.SELF,
           method: extraParams.method,
         },
         true,
@@ -99,7 +99,7 @@ export class TxMethod {
   }
 
   async updateTx(params: SendTransactionParams) {
-    const { address, extraParams, txRaw, txHash, signature, app, tx: txData } = params;
+    const { address, extraParams, txRaw, txHash, signature, dapp, tx: txData } = params;
     const sameTx = await queryTxsWithAddress(address.id, {
       raw: txRaw,
     });
@@ -114,13 +114,13 @@ export class TxMethod {
     const isWaitting = await this.isWaitting(address, txData.nonce);
     if (!hasSuccessTx) {
       newTx = await tx.updateSelf((_tx) => {
-        _tx.app.id = app?.id;
+        _tx.dapp = dapp ?? null;
         _tx.hash = txHash;
         _tx.status = extraParams.err ? TxStatus.SEND_FAILED : isWaitting ? TxStatus.WAITTING : TxStatus.PENDING;
         _tx.sendAt = extraParams.sendAt;
         _tx.err = extraParams.err;
         _tx.errorType = extraParams.errorType;
-        _tx.source = app ? TxSource.DAPP : TxSource.SELF;
+        _tx.source = dapp ? TxSource.DAPP : TxSource.SELF;
         _tx.method = extraParams.method;
       });
     }
@@ -183,7 +183,7 @@ export class TxMethod {
   async speedUpTx(params: SpeedUpTransactionParams, prepareCreate?: true) {
     try {
       const { originTx, tx: txData, epochHeight, txRaw, txHash, sendAt, signature, speedupAction } = params;
-      const [address, app] = await Promise.all([originTx.address, originTx.app]);
+      const address = await originTx.address;
       const network = await queryNetworkByCaip2ChainId(address.caip2ChainId);
       const asset = speedupAction === SpeedUpAction.Cancel ? (await network.assets).find((i) => i.type === AssetType.Native) : await originTx.asset;
       const [txPayload, txExtra] = await Promise.all([
@@ -217,8 +217,8 @@ export class TxMethod {
           txExtra,
           asset,
           ...(speedupAction === SpeedUpAction.Cancel
-            ? { source: TxSource.SELF, method: 'transfer' }
-            : { app, source: originTx.source, method: originTx.method }),
+            ? { source: TxSource.SELF, dapp: null, method: 'transfer' }
+            : { dapp: originTx.dapp, source: originTx.source, method: originTx.method }),
         },
         true,
       );

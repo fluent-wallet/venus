@@ -6,7 +6,7 @@ export const EVENT_BUS_MODULE_ID = 'event-bus' as const;
 export const SERVICES_MODULE_ID = 'services' as const;
 
 export const AUTH_MODULE_ID = 'auth' as const;
-export const EXTERNAL_REQUESTS_MODULE_ID = 'external-requests' as const;
+export const APPROVALS_MODULE_ID = 'approvals' as const;
 
 export const WALLET_CONNECT_MODULE_ID = 'wallet-connect' as const;
 export const DAPP_PROVIDER_MODULE_ID = 'dapp-provider' as const;

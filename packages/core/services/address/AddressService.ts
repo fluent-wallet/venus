@@ -43,6 +43,24 @@ export class AddressService {
     return this.toInterface(address);
   }
 
+  /** Keep input order and fail on missing IDs, as getAddressById does. */
+  async getAddressesByIds(addressIds: string[]): Promise<IAddress[]> {
+    if (!addressIds.length) return [];
+
+    const addresses = await this.database
+      .get<Address>(TableName.Address)
+      .query(Q.where('id', Q.oneOf(addressIds)))
+      .fetch();
+    const addressesById = new Map(addresses.map((address) => [address.id, address]));
+
+    return addressIds.map((addressId) => {
+      const address = addressesById.get(addressId);
+      if (!address) throw new Error(`Address ${addressId} not found.`);
+
+      return this.toInterface(address);
+    });
+  }
+
   async getAddressesByAccountAndChain(params: { accountId: string; caip2ChainId: string }): Promise<IAddress[]> {
     return this.getAddressesByAccountsAndChain({ accountIds: [params.accountId], caip2ChainId: params.caip2ChainId });
   }

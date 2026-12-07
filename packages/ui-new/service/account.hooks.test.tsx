@@ -19,7 +19,7 @@ import { mockAccount, mockAddress, mockNetwork } from './mocks/fixtures';
 import { createTestQueryClient, createWrapper } from './mocks/reactQuery';
 import { getCurrentNetworkKey } from './network';
 
-const mockDisconnectByAddresses = jest.fn();
+const mockRevokeWalletConnectAccountPermissions = jest.fn();
 
 jest.mock('./core', () => ({
   getAccountService: jest.fn(),
@@ -31,7 +31,7 @@ jest.mock('./core', () => ({
 }));
 
 jest.mock('./walletConnect', () => ({
-  useDisconnectWalletConnectSessionsByAddresses: () => mockDisconnectByAddresses,
+  useRevokeWalletConnectAccountPermissions: () => mockRevokeWalletConnectAccountPermissions,
 }));
 
 type AccountServiceMock = {
@@ -80,8 +80,8 @@ describe('account service hooks', () => {
       getAddressByAccountAndChain: jest.fn().mockResolvedValue(mockAddress),
       getAddressesByAccountsAndChain: jest.fn().mockResolvedValue([mockAddress]),
     };
-    mockDisconnectByAddresses.mockReset();
-    mockDisconnectByAddresses.mockResolvedValue(undefined);
+    mockRevokeWalletConnectAccountPermissions.mockReset();
+    mockRevokeWalletConnectAccountPermissions.mockResolvedValue(undefined);
     (getAccountService as jest.Mock).mockReturnValue(service);
     (getAddressService as jest.Mock).mockReturnValue(addressService);
     (getNetworkService as jest.Mock).mockReturnValue({ getCurrentNetwork: jest.fn().mockResolvedValue(mockNetwork) });
@@ -189,7 +189,7 @@ describe('account service hooks', () => {
     expect(service.getAccountById).toHaveBeenCalledWith('acc_1');
     expect(accountGroupService.getGroup).toHaveBeenCalledWith('group_1', { includeHidden: true });
     expect(service.setAccountHidden).toHaveBeenCalledWith('acc_1', true);
-    expect(mockDisconnectByAddresses).toHaveBeenCalledWith(['0xabc']);
+    expect(mockRevokeWalletConnectAccountPermissions).toHaveBeenCalledWith(['acc_1']);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountRootKey() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountGroupRootKey() });
     expect(vaultService.deleteVault).not.toHaveBeenCalled();
@@ -222,7 +222,7 @@ describe('account service hooks', () => {
       vaultId: 'vault_1',
       isGroup: true,
     });
-    mockDisconnectByAddresses.mockRejectedValue(new Error('disconnect failed'));
+    mockRevokeWalletConnectAccountPermissions.mockRejectedValue(new Error('disconnect failed'));
     const { result } = renderHook(() => useRemoveAccount(), { wrapper });
 
     await act(async () => {

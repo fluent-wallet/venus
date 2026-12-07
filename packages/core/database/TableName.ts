@@ -12,12 +12,9 @@ enum TableName {
   Vault = 'vault',
   Account = 'account',
   ExtraInfo = 'extra_info',
-  App = 'app',
-  Request = 'request',
-  Permission = 'permission',
   SiteConnection = 'site_connection',
   SiteNetwork = 'site_network',
-  SiteAccountPermission = 'site_account_permission',
+  DappAccountPermission = 'dapp_account_permission',
   SiteChainPermission = 'site_chain_permission',
 }
 

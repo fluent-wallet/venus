@@ -1,10 +1,10 @@
+import type { DappInfo } from '@core/types/dapp';
 import type { ProcessErrorType } from '@core/utils/eth';
 import { Model, type Query, type Relation } from '@nozbe/watermelondb';
-import { children, date, field, immutableRelation, json, reader, readonly, relation, text, writer } from '@nozbe/watermelondb/decorators';
+import { children, date, field, immutableRelation, json, reader, readonly, text, writer } from '@nozbe/watermelondb/decorators';
 import { of } from 'rxjs';
 import TableName from '../../TableName';
 import type { Address } from '../Address';
-import type { App } from '../App';
 import type { Asset } from '../Asset';
 import type { Signature } from '../Signature';
 import type { TxExtra } from '../TxExtra';
@@ -14,7 +14,6 @@ import type { ExecutedStatus, Receipt, TxSource, TxStatus } from './type';
 export class Tx extends Model {
   static table = TableName.Tx;
   static associations = {
-    [TableName.App]: { type: 'belongs_to', key: 'app_id' },
     [TableName.Asset]: { type: 'belongs_to', key: 'asset_id' },
     [TableName.Address]: { type: 'belongs_to', key: 'address_id' },
     [TableName.TxExtra]: { type: 'belongs_to', key: 'tx_extra_id' },
@@ -49,8 +48,7 @@ export class Tx extends Model {
   @field('is_temp_replaced') isTempReplacedByInner?: boolean | null;
   @text('source') source!: TxSource;
   @text('method') method!: string;
-  /** optional, Relation<App | null> */
-  @relation(TableName.App, 'app_id') app!: Relation<App>;
+  @json('dapp', (value) => value ?? null) dapp!: DappInfo | null;
   /** optional, Relation<Asset | null> */
   @immutableRelation(TableName.Asset, 'asset_id') asset!: Relation<Asset>;
   @immutableRelation(TableName.Address, 'address_id') address!: Relation<Address>;
@@ -71,15 +69,5 @@ export class Tx extends Model {
   observeAsset() {
     if (!this.asset.id) return of(null);
     return this.asset.observe();
-  }
-
-  @reader async getApp() {
-    if (!this.app.id) return null;
-    const app = await this.app;
-    return app;
-  }
-  observeApp() {
-    if (!this.app.id) return of(null);
-    return this.app.observe();
   }
 }

@@ -5,6 +5,7 @@ import Sheet, { SheetBody, SheetFooter, SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import _TextInput from '@components/TextInput';
 import { useTheme } from '@react-navigation/native';
+import type { INetwork } from '@service/core';
 import { getTransactionService } from '@service/core';
 import { useCurrentNetwork } from '@service/network';
 import Decimal from 'decimal.js';
@@ -18,6 +19,7 @@ import { StyleSheet, View } from 'react-native';
 import { buildGasSetting, type GasSetting, isEip1559GasSetting } from './gasSetting';
 
 interface Props {
+  network?: INetwork;
   isOpen: boolean;
   customizeGasSetting: GasSetting;
   estimateCurrentGasPrice: string;
@@ -79,10 +81,18 @@ const CustomizeGasSetting: React.FC<Props> = ({ isOpen, ...props }) => {
   );
 };
 
-const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customizeGasSetting, estimateCurrentGasPrice, onClose, onConfirm, force155 }) => {
+const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
+  customizeGasSetting,
+  estimateCurrentGasPrice,
+  onClose,
+  onConfirm,
+  force155,
+  network,
+}) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { data: currentNetwork } = useCurrentNetwork();
+  const { data: homeNetwork } = useCurrentNetwork();
+  const currentNetwork = network ?? homeNetwork;
   const minGasPrice = useMemo(
     () => (currentNetwork ? getTransactionService().getMinGasPriceWei({ chainId: currentNetwork.chainId, networkType: currentNetwork.networkType }) : null),
     [currentNetwork],

@@ -69,6 +69,7 @@ export const mockVault: IVault = {
 };
 
 export const mockTransaction: ITransaction = {
+  dapp: null,
   id: 'tx_1',
   hash: '0xhash',
   from: '0xaaa',

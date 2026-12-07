@@ -1,11 +1,11 @@
 import { SHEET_CORNER_RADIUS } from '@components/Sheet/constants';
 import type { HardwareUnavailableReason as BSIMHardwareReason } from '@core/hardware/bsim/types';
-import type { ExternalRequestSnapshot } from '@core/modules/externalRequests';
 import type { SpeedUpAction } from '@core/types';
 import type { SpeedUpLevel } from '@modules/GasFee/GasFeeSetting';
 import type { VersionJSON } from '@pages/Settings/AboutUs';
 import type { NavigationProp } from '@react-navigation/native';
 import type { NativeStackNavigationOptions, NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { AppApprovalRequest } from '@service/approvalTypes';
 import type { INftItem } from '@service/core';
 import type { AssetInfo } from '@utils/assetInfo';
 
@@ -43,31 +43,29 @@ export const BSIMAvailabilityStackName = 'BSIMAvailability';
 
 export const WalletConnectProposalStackName = 'WalletConnectProposal';
 export const WalletConnectSessionsStackName = 'WalletConnectSessions';
-export const WalletConnectSignMessageStackName = 'WalletConnectSignMessage';
-export const WalletConnectTransactionStackName = 'WalletConnectTransaction';
+export const DappSignMessageStackName = 'DappSignMessage';
+export const DappTransactionStackName = 'DappTransaction';
 export const ConnectWebsiteStackName = 'ConnectWebsite';
+export const SwitchWebsiteNetworkStackName = 'SwitchWebsiteNetwork';
 export const ConnectionAccountSelectorStackName = 'ConnectionAccountSelector';
 export const SwitchWebsiteStackName = 'SwitchWebsite';
 export const WebsiteNetworkSelectorStackName = 'WebsiteNetworkSelector';
 
 type WebsiteAccountChoice = { accountId: string; addressId: string; caip2ChainId: string };
-
 type RuntimeWcProposalParams = {
-  requestId: string;
-  request: Extract<ExternalRequestSnapshot, { provider: 'wallet-connect'; kind: 'session_proposal' }>;
+  approvalId: string;
+  request: Extract<AppApprovalRequest, { provider: 'wallet-connect'; type: 'proposal' }>;
+  selection?: WebsiteAccountChoice;
 };
 
-type RuntimeWcSessionRequest = Extract<ExternalRequestSnapshot, { provider: 'wallet-connect'; kind: 'session_request' }>;
-
-type RuntimeWcSignMessageParams = {
-  requestId: string;
-  request: RuntimeWcSessionRequest & { method: 'personal_sign' | 'eth_signTypedData' | 'eth_signTypedData_v3' | 'eth_signTypedData_v4' };
+type DappSignatureParams = {
+  approvalId: string;
+  request: Extract<AppApprovalRequest, { type: 'signature' }>;
 };
 
-type RuntimeWcSendTxParams = {
-  requestId: string;
-  request: RuntimeWcSessionRequest & { method: 'eth_sendTransaction' };
-  isContract: boolean;
+type DappTransactionParams = {
+  approvalId: string;
+  request: Extract<AppApprovalRequest, { type: 'transaction' }>;
 };
 export type RootStackParamList = {
   [WelcomeStackName]: undefined;
@@ -106,27 +104,31 @@ export type RootStackParamList = {
   [LanguageStackName]: undefined;
   [WalletConnectProposalStackName]: RuntimeWcProposalParams;
   [ConnectWebsiteStackName]: (
-    | { requestId: string; request: Extract<ExternalRequestSnapshot, { provider: 'browser' }> }
+    | { approvalId: string; request: Extract<AppApprovalRequest, { provider: 'browser'; type: 'connection' }> }
     | ({ origin: string } & WebsiteAccountChoice)
-  ) & { selection?: WebsiteAccountChoice };
+  ) & {
+    selection?: WebsiteAccountChoice;
+  };
+  [SwitchWebsiteNetworkStackName]: { approvalId: string; request: Extract<AppApprovalRequest, { provider: 'browser'; type: 'network-switch' }> };
   [ConnectionAccountSelectorStackName]: {
-    requestId?: string;
+    approvalId?: string;
     caip2ChainId: string;
     accountId: string | null;
     addressId: string | null;
+    allowedAddressIds?: string[];
     returnRouteKey: string;
   };
   [SwitchWebsiteStackName]: { origin: string; selection?: WebsiteAccountChoice; networkChoice?: string };
   [WebsiteNetworkSelectorStackName]: { currentNetworkId: string; returnRouteKey: string };
-  [WalletConnectSignMessageStackName]: RuntimeWcSignMessageParams;
-  [WalletConnectTransactionStackName]: RuntimeWcSendTxParams;
+  [DappSignMessageStackName]: DappSignatureParams;
+  [DappTransactionStackName]: DappTransactionParams;
   [WalletConnectSessionsStackName]: undefined;
   [NetworkAddNewEndpointStackName]: undefined;
   [SignatureRecordsStackName]: undefined;
   [SpeedUpStackName]: { txId: string; type: SpeedUpAction; level?: SpeedUpLevel };
   [TransactionDetailStackName]: { txId: string };
   [ExternalInputHandlerStackName]: { data: string } | undefined;
-  [TooManyPendingStackName]: undefined | { requestId?: string };
+  [TooManyPendingStackName]: undefined | { approvalId?: string; networkName?: string };
   [BSIMAvailabilityStackName]: { reason?: BSIMHardwareReason };
 };
 

@@ -2,7 +2,6 @@ import { ChainRegistry } from '@core/chains';
 import { iface721, iface777, iface1155 } from '@core/contracts';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
-import type { App } from '@core/database/models/App';
 import type { Asset } from '@core/database/models/Asset';
 import type { Network } from '@core/database/models/Network';
 import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
@@ -29,21 +28,21 @@ import {
   TX_BUILD_FAILED,
   TX_ESTIMATE_FAILED,
   TX_INVALID_PARAMS,
-  TX_SAVE_FAILED,
   TX_SIGN_ADDRESS_MISMATCH,
   TX_SIGN_TRANSACTION_FAILED,
   TX_SIGN_UNSUPPORTED_NETWORK,
 } from '@core/errors';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
-import type { RuntimeConfig } from '@core/runtime/types';
+import type { Logger, RuntimeConfig } from '@core/runtime/types';
 import { AddressValidationService } from '@core/services/address/AddressValidationService';
 import { SigningService } from '@core/services/signing';
-import { SignatureRecordService } from '@core/services/signing/SignatureRecordService';
+import { SigningHistoryService } from '@core/services/signing/SigningHistoryService';
 import {
   ASSET_TYPE,
   AssetType,
   type AssetTypeValue,
   type ChainType,
+  type DappInfo,
   type EvmChainProviderLike,
   type EvmRpcTransactionRequest,
   type EvmUnsignedTransaction,
@@ -70,6 +69,7 @@ import * as OxHex from 'ox/Hex';
 import * as OxValue from 'ox/Value';
 import { resolveTransactionMethod } from './methodResolver';
 import type {
+  GasEstimateTransaction,
   GasPricingEstimate,
   IActivityTransaction,
   ITransaction,
@@ -96,18 +96,13 @@ const SERVICE_FINISHED_ACTIVITY_TX_STATUSES = FINISHED_IN_ACTIVITY_TX_STATUSES.f
 const SERVICE_PENDING_ACTIVITY_TX_STATUS_SET = new Set<DbTxStatus>(SERVICE_PENDING_ACTIVITY_TX_STATUSES);
 const SERVICE_FINISHED_ACTIVITY_TX_STATUS_SET = new Set<DbTxStatus>(SERVICE_FINISHED_ACTIVITY_TX_STATUSES);
 
-type TxLike = {
-  from?: string;
-  to?: string;
-  value?: string;
-  data?: string;
-};
-
 const GAS_LEVELS = ['low', 'medium', 'high'] as const;
 type GasLevel = (typeof GAS_LEVELS)[number];
 
 @injectable()
 export class TransactionService {
+  @inject(CORE_IDENTIFIERS.LOGGER) @optional() private readonly logger?: Logger;
+
   @inject(CORE_IDENTIFIERS.DB)
   private readonly database!: Database;
 
@@ -124,8 +119,8 @@ export class TransactionService {
   @inject(SigningService)
   private readonly signingService!: SigningService;
 
-  @inject(SignatureRecordService)
-  private readonly signatureRecordService!: SignatureRecordService;
+  @inject(SigningHistoryService)
+  private readonly signingHistory!: SigningHistoryService;
 
   @inject(CORE_IDENTIFIERS.EVENT_BUS)
   @optional()
@@ -152,7 +147,7 @@ export class TransactionService {
     return count >= limit;
   }
 
-  async estimateGasPricing(params: { addressId: string; tx: TxLike; withNonce?: boolean }): Promise<GasPricingEstimate> {
+  async estimateGasPricing(params: { addressId: string; tx: GasEstimateTransaction; withNonce?: boolean }): Promise<GasPricingEstimate> {
     const { addressId, tx, withNonce = true } = params;
 
     const address = await this.findAddress(addressId);
@@ -281,7 +276,7 @@ export class TransactionService {
   /**
    * @deprecated Legacy UI adapter. Prefer `estimateGasPricing`.
    */
-  async estimateLegacyGasForUi(params: { addressId: string; tx: TxLike; withNonce?: boolean }): Promise<LegacyLikeGasEstimate> {
+  async estimateLegacyGasForUi(params: { addressId: string; tx: GasEstimateTransaction; withNonce?: boolean }): Promise<LegacyLikeGasEstimate> {
     const res = await this.estimateGasPricing(params);
     const { gasLimit, storageLimit, gasPrice, nonce, pricing } = res;
 
@@ -337,7 +332,7 @@ export class TransactionService {
 
     // get signer
     const account = await address.account.fetch();
-    const signer = await this.signingService.getSigner(account.id, address.id, { signal: input.signal });
+    const signer = await this.signingService.getSigner(account.id, address.id);
 
     // sign
     const requestId = this.createRequestId();
@@ -386,12 +381,12 @@ export class TransactionService {
     }
     let signatureId: string | null = null;
     try {
-      signatureId = await this.signatureRecordService.createRecord({
+      signatureId = await this.signingHistory.add({
         addressId: address.id,
         signType: SignType.TX,
       });
-    } catch {
-      signatureId = null;
+    } catch (error) {
+      this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
     }
 
     const sendAt = new Date();
@@ -414,7 +409,7 @@ export class TransactionService {
       });
 
       if (signatureId) {
-        await this.signatureRecordService.linkTx({ signatureId, txId: tx.id });
+        await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -434,7 +429,7 @@ export class TransactionService {
       });
 
       if (signatureId) {
-        await this.signatureRecordService.linkTx({ signatureId, txId: tx.id });
+        await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
       }
 
       this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
@@ -499,7 +494,7 @@ export class TransactionService {
     }
   }
 
-  async sendDappTransaction(input: SendDappTransactionInput): Promise<ITransaction> {
+  async sendDappTransaction(input: SendDappTransactionInput): Promise<string> {
     const address = await this.findAddress(input.addressId);
     const network = await this.getNetwork(address);
 
@@ -537,7 +532,7 @@ export class TransactionService {
     }
 
     const account = await address.account.fetch();
-    const signer = await this.signingService.getSigner(account.id, address.id, { signal: input.signal });
+    const signer = input.signer ?? (await this.signingService.getSigner(account.id, address.id));
 
     const requestId = this.createRequestId();
     let signedTx: Awaited<ReturnType<IChainProvider['signTransaction']>>;
@@ -596,35 +591,20 @@ export class TransactionService {
     }
     let signatureId: string | null = null;
     try {
-      signatureId = await this.signatureRecordService.createRecord({
+      signatureId = await this.signingHistory.add({
         addressId: address.id,
         signType: SignType.TX,
-        app: input.app ?? null,
+        dapp: input.dapp ?? null,
       });
-    } catch {
-      signatureId = null;
+    } catch (error) {
+      this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
     }
 
     const sendAt = new Date();
 
+    let txHash: string;
     try {
-      const txHash = await chainProvider.broadcastTransaction(signedTx);
-
-      const tx = await this.saveDappTx({
-        address,
-        unsignedTx,
-        txHash,
-        txRaw: signedTx.rawTransaction,
-        sendAt,
-        app: input.app ?? null,
-      });
-
-      if (signatureId) {
-        await this.signatureRecordService.linkTx({ signatureId, txId: tx.id });
-      }
-
-      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
-      return this.toInterface(tx);
+      txHash = await chainProvider.broadcastTransaction(signedTx);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 
@@ -638,22 +618,16 @@ export class TransactionService {
           isFailed: true,
           err: message,
           errorType: null,
-          app: input.app ?? null,
+          dapp: input.dapp ?? null,
         });
 
         if (signatureId) {
-          await this.signatureRecordService.linkTx({ signatureId, txId: tx.id });
+          await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
         }
 
         this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
       } catch (saveError) {
-        if (saveError instanceof CoreError) throw saveError;
-        throw new CoreError({
-          code: TX_SAVE_FAILED,
-          message: 'Failed to save dApp transaction after broadcast failure.',
-          cause: saveError,
-          context: { chainId: network.chainId },
-        });
+        this.logger?.warn('TransactionService:failed-broadcast-record-failed', { error: saveError });
       }
 
       if (error instanceof CoreError) throw error;
@@ -664,6 +638,16 @@ export class TransactionService {
         context: { chainId: network.chainId },
       });
     }
+
+    // A local history failure must not turn a successful broadcast into a failed send.
+    try {
+      const tx = await this.saveDappTx({ address, unsignedTx, txHash, txRaw: signedTx.rawTransaction, sendAt, dapp: input.dapp ?? null });
+      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
+      if (signatureId) await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
+    } catch (error) {
+      this.logger?.warn('TransactionService:broadcast-history-failed', { txHash, error });
+    }
+    return txHash;
   }
 
   async getSpeedUpTxContext(txId: string): Promise<SpeedUpTxContext | null> {
@@ -775,7 +759,7 @@ export class TransactionService {
 
     // get signer
     const account = await address.account.fetch();
-    const signer = await this.signingService.getSigner(account.id, address.id, { signal: input.signal });
+    const signer = await this.signingService.getSigner(account.id, address.id);
 
     const requestId = this.createRequestId();
     let signedTx: Awaited<ReturnType<IChainProvider['signTransaction']>>;
@@ -826,12 +810,12 @@ export class TransactionService {
 
     let signatureId: string | null = null;
     try {
-      signatureId = await this.signatureRecordService.createRecord({
+      signatureId = await this.signingHistory.add({
         addressId: address.id,
         signType: SignType.TX,
       });
-    } catch {
-      signatureId = null;
+    } catch (error) {
+      this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
     }
 
     const sendAt = new Date();
@@ -854,7 +838,7 @@ export class TransactionService {
       });
 
       if (signatureId) {
-        await this.signatureRecordService.linkTx({ signatureId, txId: newTx.id });
+        await this.signingHistory.linkTransaction({ signatureId, txId: newTx.id });
       }
 
       this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: newTx.id });
@@ -877,7 +861,7 @@ export class TransactionService {
       });
 
       if (signatureId) {
-        await this.signatureRecordService.linkTx({ signatureId, txId: failed.id });
+        await this.signingHistory.linkTransaction({ signatureId, txId: failed.id });
       }
 
       this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: failed.id });
@@ -1049,6 +1033,7 @@ export class TransactionService {
       err: err ?? null,
       errorType: errorType ?? null,
       source: TxSource.SELF,
+      dapp: null,
       method: txMethod,
     });
     if (updated) {
@@ -1106,6 +1091,7 @@ export class TransactionService {
       record.resendCount = null;
       record.isTempReplacedByInner = null;
       record.source = TxSource.SELF;
+      record.dapp = null;
       record.method = txMethod;
       record.address.set(address);
       record.txPayload.set(txPayload);
@@ -1131,14 +1117,13 @@ export class TransactionService {
     isFailed?: boolean;
     err?: string;
     errorType?: ProcessErrorType | null;
-    app?: { identity: string; origin?: string; name?: string; icon?: string } | null;
+    dapp?: DappInfo | null;
   }): Promise<Tx> {
-    const { address, unsignedTx, txHash, txRaw, sendAt, isFailed = false, err, errorType, app = null } = params;
+    const { address, unsignedTx, txHash, txRaw, sendAt, isFailed = false, err, errorType, dapp = null } = params;
 
     const payload = unsignedTx.payload ?? {};
     const txMethod = resolveTransactionMethod({ payload });
     const network = await this.getNetwork(address);
-    const txApp = await this.resolveTxAppRecord(app);
     const status = await this.resolveInitialTxStatus({
       address,
       network,
@@ -1157,8 +1142,7 @@ export class TransactionService {
       errorType: errorType ?? null,
       source: TxSource.DAPP,
       method: txMethod,
-      appRecord: txApp.appRecord,
-      preparedApp: txApp.preparedApp,
+      dapp,
     });
     if (updated) {
       return updated;
@@ -1209,13 +1193,11 @@ export class TransactionService {
       record.address.set(address);
       record.txPayload.set(txPayload);
       record.txExtra.set(txExtra);
-      if (txApp.appRecord) {
-        record.app.set(txApp.appRecord);
-      }
+      record.dapp = dapp;
     });
 
     await this.database.write(async () => {
-      await this.database.batch(...(txApp.preparedApp ? [txApp.preparedApp] : []), txPayload, txExtra, tx);
+      await this.database.batch(txPayload, txExtra, tx);
     });
 
     return tx;
@@ -1822,8 +1804,7 @@ export class TransactionService {
     errorType: ProcessErrorType | null;
     source: TxSource;
     method: string;
-    appRecord?: App | null;
-    preparedApp?: App | null;
+    dapp: DappInfo | null;
   }): Promise<Tx | null> {
     const existingTx = await this.findTxByRawAndPayload(params.address.id, params.txRaw, params.pendingPayload);
     if (!existingTx) {
@@ -1835,66 +1816,26 @@ export class TransactionService {
     }
 
     await this.database.write(async () => {
-      const ops: Array<Tx | App> = [];
-      if (params.preparedApp) {
-        ops.push(params.preparedApp);
-      }
-
-      ops.push(
-        existingTx.prepareUpdate((record) => {
-          record.raw = params.txRaw;
-          record.hash = params.txHash;
-          record.status = params.status;
-          record.executedStatus = null;
-          record.receipt = null;
-          record.executedAt = null;
-          record.errorType = params.errorType;
-          record.err = params.err;
-          record.sendAt = params.sendAt;
-          record.resendAt = null;
-          record.resendCount = null;
-          record.isTempReplacedByInner = null;
-          record.source = params.source;
-          record.method = params.method;
-          record.app.id = params.appRecord?.id;
-        }),
-      );
-
-      await this.database.batch(...ops);
+      await existingTx.update((record) => {
+        record.raw = params.txRaw;
+        record.hash = params.txHash;
+        record.status = params.status;
+        record.executedStatus = null;
+        record.receipt = null;
+        record.executedAt = null;
+        record.errorType = params.errorType;
+        record.err = params.err;
+        record.sendAt = params.sendAt;
+        record.resendAt = null;
+        record.resendCount = null;
+        record.isTempReplacedByInner = null;
+        record.source = params.source;
+        record.method = params.method;
+        record.dapp = params.dapp;
+      });
     });
 
     return existingTx;
-  }
-
-  private async resolveTxAppRecord(
-    input: { identity: string; origin?: string; name?: string; icon?: string } | null,
-  ): Promise<{ appRecord: App | null; preparedApp: App | null }> {
-    if (!input?.identity) {
-      return { appRecord: null, preparedApp: null };
-    }
-
-    const existingApp = await this.findAppByIdentity(input.identity);
-    if (existingApp) {
-      return { appRecord: existingApp, preparedApp: null };
-    }
-
-    const preparedApp = this.database.get<App>(TableName.App).prepareCreate((record) => {
-      record.identity = input.identity;
-      record.origin = input.origin;
-      record.name = input.name ?? input.identity;
-      record.icon = input.icon;
-    });
-
-    return { appRecord: preparedApp, preparedApp };
-  }
-
-  private async findAppByIdentity(identity: string): Promise<App | null> {
-    if (!identity) {
-      return null;
-    }
-
-    const rows = await this.database.get<App>(TableName.App).query(Q.where('identity', identity)).fetch();
-    return rows[0] ?? null;
   }
 
   private async findTxByRawAndPayload(addressId: string, txRaw: string, pendingPayload: any): Promise<Tx | null> {
@@ -1952,7 +1893,6 @@ export class TransactionService {
 
     const originExtra = await originTx.txExtra.fetch();
     const originAsset = await originTx.asset.fetch().catch(() => null);
-    const originApp = await originTx.app.fetch().catch(() => null);
     const network = await this.getNetwork(address);
 
     const payload: any = unsignedTx.payload ?? {};
@@ -2025,12 +1965,13 @@ export class TransactionService {
 
       if (sendAction === SPEED_UP_ACTION.Cancel) {
         record.source = TxSource.SELF;
+        record.dapp = null;
         record.method = 'transfer';
         if (nativeAsset) record.asset.set(nativeAsset);
       } else {
         record.source = originTx.source;
         record.method = originTx.method;
-        if (originApp) record.app.set(originApp);
+        record.dapp = originTx.dapp;
         if (originAsset) record.asset.set(originAsset);
       }
     });
@@ -2111,6 +2052,7 @@ export class TransactionService {
       state,
       timestamp: tx.createdAt.getTime(),
       networkId: network.id,
+      dapp: tx.dapp,
     };
   }
 
@@ -2299,6 +2241,7 @@ export class TransactionService {
       hash: tx.hash ?? '',
       state,
       source: this.normalizeSource(tx.source),
+      dapp: tx.dapp,
       method: tx.method,
 
       createdAtMs,
@@ -2334,6 +2277,7 @@ export class TransactionService {
       hash: tx.hash ?? '',
       state,
       source: this.normalizeSource(tx.source),
+      dapp: tx.dapp,
       method: tx.method,
 
       createdAtMs,

@@ -12,13 +12,15 @@ import Text from '@components/Text';
 import { ASSET_TYPE } from '@core/types';
 import { numberFormat, trimDecimalZeros } from '@core/utils/balance';
 import { useTheme } from '@react-navigation/native';
-import { useAssetsOfCurrentAddress } from '@service/asset';
-import type { IAsset } from '@service/core';
+import { useCurrentAddress } from '@service/account';
+import { useAssetsOfAddress } from '@service/asset';
+import type { IAsset, INetwork } from '@service/core';
+import { useCurrentNetwork } from '@service/network';
 import { type Level, usePollingGasEstimateAndNonce } from '@service/transaction';
 import { calculateTokenPrice } from '@utils/calculateTokenPrice';
 import Decimal from 'decimal.js';
 import { Image } from 'expo-image';
-import { has, isEqual, keys, omit } from 'lodash-es';
+import { has, isEqual, keys } from 'lodash-es';
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import type React from 'react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
@@ -56,6 +58,8 @@ interface Props {
   dappCustomizeGasSetting?: Partial<GasSetting>;
   dappCustomizeAdvanceSetting?: Partial<AdvanceSetting>;
   force155?: boolean;
+  addressId?: string;
+  network?: INetwork;
 }
 
 export interface GasFeeSettingMethods {
@@ -63,14 +67,17 @@ export interface GasFeeSettingMethods {
 }
 
 const GasFeeSetting = forwardRef<GasFeeSettingMethods, Props>(
-  ({ show, tx, onClose, onConfirm, dappCustomizeGasSetting, dappCustomizeAdvanceSetting, force155 }, ref) => {
+  ({ show, tx, onClose, onConfirm, dappCustomizeGasSetting, dappCustomizeAdvanceSetting, force155, addressId, network: networkOverride }, ref) => {
     const { t } = useTranslation();
     const { colors } = useTheme();
 
-    const { data: assets } = useAssetsOfCurrentAddress();
+    const { data: currentAddress } = useCurrentAddress();
+    const { data: homeNetwork } = useCurrentNetwork();
+    const network = networkOverride ?? homeNetwork ?? undefined;
+    const { data: assets } = useAssetsOfAddress(addressId ?? currentAddress?.id ?? '');
     const nativeAsset = useMemo(() => assets?.find((a) => a.type === ASSET_TYPE.Native) ?? null, [assets]);
 
-    const estimateRes = usePollingGasEstimateAndNonce(tx);
+    const estimateRes = usePollingGasEstimateAndNonce(tx, true, addressId);
     const estimateGasSettings = estimateRes?.levels ?? null;
     const is1559Estimate = estimateRes?.pricingKind === 'eip1559';
     const estimateCurrentGasPrice = estimateRes?.gasPrice ?? null;
@@ -256,6 +263,7 @@ const GasFeeSetting = forwardRef<GasFeeSettingMethods, Props>(
             )}
             {estimateRes && (
               <CustomizeGasSetting
+                network={network}
                 isOpen={showCustomizeSetting}
                 force155={force155}
                 customizeGasSetting={customizeGasSetting ?? defaultCustomizeGasSetting!}
@@ -269,6 +277,7 @@ const GasFeeSetting = forwardRef<GasFeeSettingMethods, Props>(
             )}
             {estimateRes && (
               <CustomizeAdvanceSetting
+                network={network}
                 isOpen={showCustomizeAdvanceSetting}
                 customizeAdvanceSetting={customizeAdvanceSetting}
                 estimateNonce={estimateRes.nonce}

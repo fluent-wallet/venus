@@ -4,6 +4,7 @@ import Button from '@components/Button';
 import Sheet, { SheetBody, SheetFooter, SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
+import type { INetwork } from '@service/core';
 import { useCurrentNetwork } from '@service/network';
 import Decimal from 'decimal.js';
 /* eslint-disable react-hooks/exhaustive-deps */
@@ -17,6 +18,7 @@ import { controlRule, styles, TextInput } from './CustomizeGasSetting';
 import type { AdvanceSetting } from './index';
 
 interface Props {
+  network?: INetwork;
   isOpen: boolean;
   customizeAdvanceSetting: AdvanceSetting | null;
   estimateGasLimit: string;
@@ -46,6 +48,7 @@ const CustomizeAdvanceSetting: React.FC<Props> = ({ isOpen, ...props }) => {
 
 const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
   customizeAdvanceSetting,
+  network,
   estimateGasLimit,
   estimateNonce,
   nonceDisabled,
@@ -54,7 +57,8 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
 }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { data: currentNetwork } = useCurrentNetwork();
+  const { data: homeNetwork } = useCurrentNetwork();
+  const currentNetwork = network ?? homeNetwork;
 
   const {
     control,

@@ -6,7 +6,6 @@ import type { Address } from '@core/database/models/Address';
 import type { AddressBook } from '@core/database/models/AddressBook';
 import type { Network } from '@core/database/models/Network';
 import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
-import type { Permission } from '@core/database/models/Permission';
 import type { Signature } from '@core/database/models/Signature';
 import type { Tx } from '@core/database/models/Tx';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -26,6 +25,7 @@ import { Mnemonic } from 'ethers';
 import { inject, injectable, optional } from 'inversify';
 import { getGroupedAccountNickname } from '../account/naming';
 import { AddressService } from '../address/AddressService';
+import { AccountPermissionService } from '../connection/AccountPermissionService';
 import { SiteConnectionService } from '../connection/SiteConnectionService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
 import { VAULT_ACCOUNT_PREFIX, VAULT_DEFAULTS, VAULT_GROUP_LABEL } from './constants';
@@ -50,6 +50,7 @@ export class VaultService {
   private readonly chainRegistry!: ChainRegistry;
 
   @inject(SiteConnectionService) private readonly siteConnections!: SiteConnectionService;
+  @inject(AccountPermissionService) private readonly accountPermissions!: AccountPermissionService;
   @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
   private async toInterface(vault: Vault, accountGroupId?: string): Promise<IVault> {
@@ -455,10 +456,7 @@ export class VaultService {
     const accounts = await this.queryByIds<Account>(TableName.Account, 'account_group_id', [accountGroup.id]);
     const accountIds = accounts.map((account) => account.id);
 
-    const [permissions, addresses] = await Promise.all([
-      this.queryByIds<Permission>(TableName.Permission, 'account_id', accountIds),
-      this.queryByIds<Address>(TableName.Address, 'account_id', accountIds),
-    ]);
+    const addresses = await this.queryByIds<Address>(TableName.Address, 'account_id', accountIds);
     const addressIds = addresses.map((address) => address.id);
 
     const [signatures, addressBooks, txs] = await Promise.all([
@@ -484,7 +482,6 @@ export class VaultService {
       vault,
       accountGroup,
       accounts,
-      permissions,
       addresses,
       signatures,
       addressBooks,
@@ -498,7 +495,6 @@ export class VaultService {
     return [
       ...plan.signatures.map((signature) => signature.prepareDestroyPermanently()),
       ...plan.addressBooks.map((addressBook) => addressBook.prepareDestroyPermanently()),
-      ...plan.permissions.map((permission) => permission.prepareDestroyPermanently()),
       ...plan.txs.map((tx) => tx.prepareDestroyPermanently()),
       ...plan.txPayloads.map((txPayload) => txPayload.prepareDestroyPermanently()),
       ...plan.txExtras.map((txExtra) => txExtra.prepareDestroyPermanently()),
@@ -510,14 +506,17 @@ export class VaultService {
   }
 
   async deleteVault(vaultId: string): Promise<void> {
-    const origins = await this.database.write(async () => {
+    const removed = await this.database.write(async () => {
       const vault = await this.database.get<Vault>(TableName.Vault).find(vaultId);
       const plan = await this.buildVaultDeletionPlan(vault);
-      const removal = await this.siteConnections.prepareAccountRemoval(plan.accounts.map((account) => account.id));
-      await this.database.batch(...this.toVaultDeletionOperations(plan), ...removal.operations);
-      return removal.origins;
+      const accountIds = plan.accounts.map((account) => account.id);
+      const permissions = await this.accountPermissions.prepareAccountRemoval(accountIds);
+      const removal = await this.siteConnections.prepareAccountRemoval(accountIds);
+      await this.database.batch(...this.toVaultDeletionOperations(plan), ...permissions.operations, ...removal.operations);
+      return { origins: removal.origins, accountIds, connectionKeys: permissions.connectionKeys };
     });
-    for (const origin of origins) this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
+    for (const origin of removed.origins) this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
+    this.eventBus?.emit('account/removed', { accountIds: removed.accountIds, connectionKeys: removed.connectionKeys });
   }
 
   async finishBackup(vaultId: string): Promise<void> {

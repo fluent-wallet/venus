@@ -351,6 +351,8 @@
   },
   "browser" : {
     "switchWallet" : "Switch wallet network/account",
+    "switchNetwork" : "Switch",
+    "switchNetworkDescription" : "Wants to switch to this network",
     "networkSelected" : "Network Selected",
     "notConnected" : "Wallet not connected",
     "openTabs" : "Open tabs",

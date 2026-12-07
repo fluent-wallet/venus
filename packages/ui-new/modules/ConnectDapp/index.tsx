@@ -12,10 +12,10 @@ type Props = {
   name: string;
   url: string;
   icons: string[];
-  accountName: string;
-  address: string;
+  account?: { name: string; address: string; onSelect: () => void };
   networks: Array<{ id: string; icon: string; name: string }>;
-  onSelectAccount: () => void;
+  description?: string;
+  approveLabel?: string;
   onApprove: () => void;
   onReject: () => void;
   approving: boolean;
@@ -27,10 +27,10 @@ export default function ConnectDapp({
   name,
   url,
   icons,
-  accountName,
-  address,
+  account,
   networks,
-  onSelectAccount,
+  description,
+  approveLabel,
   onApprove,
   onReject,
   approving,
@@ -48,13 +48,13 @@ export default function ConnectDapp({
           <View style={styles.info}>
             <Image source={icons[0]} style={styles.icon} />
             <Text style={[styles.textStrong, styles.name, { color: colors.textPrimary }]}>{name}</Text>
-            <Text style={[styles.describe, { color: colors.textPrimary }]}>{t('wc.proposal.describe')}</Text>
+            <Text style={[styles.describe, { color: colors.textPrimary }]}>{description ?? t('wc.proposal.describe')}</Text>
             <View style={styles.url}>
               {!isHTTPS ? <Text style={[styles.urlWarning, { borderColor: colors.down, color: colors.down }]}>{t('common.unsafe')}</Text> : null}
               <Text style={{ color: isHTTPS ? colors.up : colors.down, textDecorationLine: isHTTPS ? 'none' : 'underline' }}>{url}</Text>
             </View>
           </View>
-          <AccountField accountName={accountName} address={address} onSelect={onSelectAccount} />
+          {account && <AccountField accountName={account.name} address={account.address} onSelect={account.onSelect} />}
           <View style={styles.networkWarp}>
             <Text style={[styles.label, { color: colors.textSecondary }]}>{t('common.network')}</Text>
             <View style={styles.network}>
@@ -78,7 +78,7 @@ export default function ConnectDapp({
             {t('common.cancel')}
           </Button>
           <Button style={styles.btn} onPress={onApprove} testID="approve" disabled={disabled || approving} loading={approving}>
-            {t('common.connect')}
+            {approveLabel ?? t('common.connect')}
           </Button>
         </View>
       </SheetFooter>

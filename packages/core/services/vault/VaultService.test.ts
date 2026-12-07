@@ -5,12 +5,11 @@ import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { AddressBook } from '@core/database/models/AddressBook';
 import { AddressType } from '@core/database/models/AddressBook';
-import type { App } from '@core/database/models/App';
+import type { DappAccountPermission } from '@core/database/models/DappAccountPermission';
 import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
-import type { Permission } from '@core/database/models/Permission';
-import { Permissions } from '@core/database/models/Permission';
 import type { Signature } from '@core/database/models/Signature';
 import { SignType } from '@core/database/models/Signature/type';
+import type { SiteConnection } from '@core/database/models/SiteConnection';
 import type { Tx } from '@core/database/models/Tx';
 import { TxSource, TxStatus } from '@core/database/models/Tx/type';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -25,6 +24,7 @@ import { DEFAULT_CFX_HDPATH, Networks } from '@core/utils/consts';
 import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { Container } from 'inversify';
 import { AddressService } from '../address/AddressService';
+import { AccountPermissionService } from '../connection/AccountPermissionService';
 import { SiteConnectionService } from '../connection/SiteConnectionService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
 import { NetworkService } from '../network/NetworkService';
@@ -53,6 +53,7 @@ describe('VaultService', () => {
     container.bind(HardwareWalletService).toConstantValue(hardwareWalletService as unknown as HardwareWalletService);
     container.bind(ChainRegistry).toSelf().inSingletonScope();
     container.bind(AddressService).toSelf();
+    container.bind(AccountPermissionService).toSelf();
     container.bind(NetworkService).toSelf();
     container.bind(SiteConnectionService).toSelf();
     container.bind(VaultService).toSelf();
@@ -271,20 +272,19 @@ describe('VaultService', () => {
     const network = (await findNetworkByCaip2ChainId(database, address.caip2ChainId))!;
 
     await database.write(async () => {
-      const app = await database.get<App>(TableName.App).create((record) => {
-        record.identity = 'wc:test';
+      const site = await database.get<SiteConnection>(TableName.SiteConnection).create((record) => {
         record.origin = 'https://example.com';
-        record.name = 'Example';
-        record.icon = 'https://example.com/icon.png';
+        record.accountId = account.id;
+        record.selectedNetworkId = null;
       });
-
-      await database.get<Permission>(TableName.Permission).create((record) => {
-        record.type = Permissions.Accounts;
-        record.rule = '[]';
-        record.app.set(app);
-        record.network.set(network);
-        record.account.set(account);
-      });
+      for (const connectionKey of [site.origin, 'wc:deleted-account-session']) {
+        await database.get<DappAccountPermission>(TableName.DappAccountPermission).create((record) => {
+          record.connectionKey = connectionKey;
+          record.accountId = account.id;
+          record.networkType = network.networkType;
+          record.addressId = address.id;
+        });
+      }
 
       const txPayload = await database.get<TxPayload>(TableName.TxPayload).create((record) => {
         record.type = 'legacy';
@@ -340,8 +340,7 @@ describe('VaultService', () => {
       await database.get<Signature>(TableName.Signature).create((record) => {
         record.signType = SignType.TX;
         record.message = '0x';
-        record.blockNumber = '0';
-        record.app.set(app);
+        record.dapp = { origin: 'https://example.com', name: 'Example', icon: null };
         record.address.set(address);
         record.tx.set(tx);
       });
@@ -361,7 +360,9 @@ describe('VaultService', () => {
     await expect(database.get(TableName.AccountGroup).find(vault.accountGroupId)).rejects.toThrow();
     await expect(database.get(TableName.Account).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.Address).query().fetch()).resolves.toHaveLength(0);
-    await expect(database.get(TableName.Permission).query().fetch()).resolves.toHaveLength(0);
+    await expect(database.get(TableName.DappAccountPermission).query().fetch()).resolves.toHaveLength(0);
+    const [site] = await database.get<SiteConnection>(TableName.SiteConnection).query().fetch();
+    expect(site.accountId).toBeNull();
     await expect(database.get(TableName.Tx).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.TxPayload).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.TxExtra).query().fetch()).resolves.toHaveLength(0);

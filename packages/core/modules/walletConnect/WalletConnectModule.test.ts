@@ -1,6 +1,9 @@
 import 'reflect-metadata';
 
 import { CORE_IDENTIFIERS } from '@core/di';
+import type { DappAccountPermission } from '@core/database/models/DappAccountPermission';
+import TableName from '@core/database/TableName';
+import { NetworkType } from '@core/utils/consts';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import { EventBusModule } from '@core/modules/eventBus';
 import { ModuleManager } from '@core/runtime/ModuleManager';
@@ -9,10 +12,10 @@ import { createPassthroughTestCryptoTool, createSilentLogger, mockDatabase } fro
 import { WalletKit } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
 import { Container } from 'inversify';
+import { ApprovalModule } from '../approvals';
 import { AuthModule } from '../auth';
 import { createCryptoToolModule } from '../crypto';
 import { createDbModule, DbBootstrapModule } from '../db';
-import { ExternalRequestsModule } from '../externalRequests';
 import { ServicesModule } from '../services';
 import { WalletConnectModule } from './WalletConnectModule';
 import { WalletConnectService } from './WalletConnectService';
@@ -60,6 +63,8 @@ describe('WalletConnectModule', () => {
         set.delete(listener);
       }),
       getActiveSessions: jest.fn(() => ({ t1: session('t1', 'https://a.example') })),
+      getPendingSessionProposals: jest.fn(() => []),
+      getPendingSessionRequests: jest.fn(() => []),
       core: { relayer: { transportClose: jest.fn().mockResolvedValue(undefined) } },
     };
 
@@ -79,6 +84,14 @@ describe('WalletConnectModule', () => {
 
     const busEvents: CoreEventMap['wallet-connect/sessions-changed'][] = [];
     const database = mockDatabase();
+    await database.write(() =>
+      database.get<DappAccountPermission>(TableName.DappAccountPermission).create((record) => {
+        record.connectionKey = 'wc:t1';
+        record.accountId = 'account1';
+        record.addressId = 'addr1';
+        record.networkType = NetworkType.Ethereum;
+      }),
+    );
     const cryptoTool = createPassthroughTestCryptoTool();
     manager.register([
       EventBusModule,
@@ -87,7 +100,7 @@ describe('WalletConnectModule', () => {
       DbBootstrapModule,
       createCryptoToolModule({ cryptoTool }),
       ServicesModule,
-      ExternalRequestsModule,
+      ApprovalModule,
       WalletConnectModule,
     ]);
 
@@ -99,7 +112,7 @@ describe('WalletConnectModule', () => {
     const service = container.get(WalletConnectService);
     await service.start();
 
-    expect(service.getSessions().map((s) => s.topic)).toEqual(['t1']);
+    expect((await service.getSessions()).map((s) => s.topic)).toEqual(['t1']);
 
     expect((Core as unknown as jest.Mock).mock.calls[0]?.[0]).toEqual({ projectId: 'test_project_id' });
     expect((WalletKit.init as unknown as jest.Mock).mock.calls.length).toBe(1);
@@ -107,17 +120,26 @@ describe('WalletConnectModule', () => {
     const deleteListeners = listeners.get('session_delete');
     expect(deleteListeners?.size).toBe(1);
 
+    await database.write(() =>
+      database.get<DappAccountPermission>(TableName.DappAccountPermission).create((record) => {
+        record.connectionKey = 'wc:t2';
+        record.accountId = 'account2';
+        record.addressId = 'addr2';
+        record.networkType = NetworkType.Ethereum;
+      }),
+    );
     mockClient.getActiveSessions.mockReturnValue({ t2: session('t2', 'https://b.example') });
 
     for (const fn of Array.from(deleteListeners ?? [])) fn({ id: 1, topic: 't1' });
 
-    expect(service.getSessions().map((s) => s.topic)).toEqual(['t2']);
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect((await service.getSessions()).map((s) => s.topic)).toEqual(['t2']);
 
     await manager.stop();
 
-    expect(mockClient.off).toHaveBeenCalledTimes(3);
+    expect(mockClient.off).toHaveBeenCalledTimes(5);
     const offEvents = (mockClient.off as jest.Mock).mock.calls.map((call) => call[0]).sort();
-    expect(offEvents).toEqual(['session_delete', 'session_proposal', 'session_request']);
+    expect(offEvents).toEqual(['proposal_expire', 'session_delete', 'session_proposal', 'session_request', 'session_request_expire']);
 
     expect(mockClient.core.relayer.transportClose).toHaveBeenCalledTimes(1);
   });

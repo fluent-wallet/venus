@@ -1,12 +1,12 @@
-import { type ISignatureRecord, SignatureFilterOption } from '@core/services/signing/types';
+import { type ISigningHistoryEntry, SignatureFilterOption } from '@core/services/signing/types';
 import { type InfiniteData, type UseInfiniteQueryResult, type UseQueryResult, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { useCurrentAddress } from './account';
-import { getSignatureRecordService } from './core';
+import { getSigningHistoryService } from './core';
 
-export type SignatureRecordsQuery = UseQueryResult<ISignatureRecord[]>;
+export type SignatureRecordsQuery = UseQueryResult<ISigningHistoryEntry[]>;
 export type SignatureRecordsCountQuery = UseQueryResult<number>;
-export type InfiniteSignatureRecordsQuery = UseInfiniteQueryResult<InfiniteData<ISignatureRecord[], number>>;
+export type InfiniteSignatureRecordsQuery = UseInfiniteQueryResult<InfiniteData<ISigningHistoryEntry[], number>>;
 
 // Key helpers
 export const getSignatureRootKey = () => ['signature'] as const;
@@ -19,12 +19,12 @@ export const getInfiniteSignatureRecordsKey = (addressId: string, filter: Signat
 export async function fetchSignatureRecords(
   addressId: string,
   params: { current: number; pageSize: number; offset?: number; filter?: SignatureFilterOption },
-): Promise<ISignatureRecord[]> {
+): Promise<ISigningHistoryEntry[]> {
   const current = Math.max(0, params.current);
   const pageSize = Math.max(0, params.pageSize);
   const offset = Math.max(0, params.offset ?? 0);
 
-  return getSignatureRecordService().listRecords({
+  return getSigningHistoryService().list({
     addressId,
     filter: params.filter ?? SignatureFilterOption.All,
     limit: pageSize,
@@ -41,12 +41,12 @@ export function useSignatureRecordsOfAddress(
   addressId: string,
   options: { filter?: SignatureFilterOption; limit?: number; offset?: number } = {},
 ): SignatureRecordsQuery {
-  const service = getSignatureRecordService();
+  const service = getSigningHistoryService();
   const filter = options.filter ?? SignatureFilterOption.All;
 
   return useQuery({
     queryKey: getSignatureRecordsKey(addressId || 'none', filter, options.limit, options.offset),
-    queryFn: () => service.listRecords({ addressId, filter, limit: options.limit, offset: options.offset }),
+    queryFn: () => service.list({ addressId, filter, limit: options.limit, offset: options.offset }),
     enabled: !!addressId,
     initialData: [],
   });
@@ -58,11 +58,11 @@ export function useSignatureRecordsOfAddress(
  * const { data: total } = useSignatureRecordsCountOfAddress(addressId, SignatureFilterOption.All);
  */
 export function useSignatureRecordsCountOfAddress(addressId: string, filter: SignatureFilterOption = SignatureFilterOption.All): SignatureRecordsCountQuery {
-  const service = getSignatureRecordService();
+  const service = getSigningHistoryService();
 
   return useQuery({
     queryKey: getSignatureRecordsCountKey(addressId || 'none', filter),
-    queryFn: () => service.countRecords({ addressId, filter }),
+    queryFn: () => service.count({ addressId, filter }),
     enabled: !!addressId,
     initialData: 0,
   });
@@ -75,7 +75,7 @@ export function useInfiniteSignatureRecordsOfAddress(
   addressId: string,
   options: { filter?: SignatureFilterOption; pageSize?: number } = {},
 ): InfiniteSignatureRecordsQuery {
-  const service = getSignatureRecordService();
+  const service = getSigningHistoryService();
   const queryClient = useQueryClient();
   const filter = options.filter ?? SignatureFilterOption.All;
   const pageSize = Math.max(1, options.pageSize ?? 20);
@@ -93,7 +93,7 @@ export function useInfiniteSignatureRecordsOfAddress(
 
   const countQuery = useQuery({
     queryKey: countQueryKey,
-    queryFn: () => service.countRecords({ addressId, filter }),
+    queryFn: () => service.count({ addressId, filter }),
     enabled: !!addressId,
   });
 
@@ -123,7 +123,7 @@ export function useInfiniteSignatureRecordsOfAddress(
       const snapshotCount = countSnapshotRef.current.initialCount;
       const offsetCompensation = typeof currentCount === 'number' && typeof snapshotCount === 'number' ? Math.max(0, currentCount - snapshotCount) : 0;
 
-      return service.listRecords({
+      return service.list({
         addressId,
         filter,
         limit: pageSize,

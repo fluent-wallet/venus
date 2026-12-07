@@ -52,11 +52,6 @@ const RUNTIME_CONFIG: RuntimeConfig = {
   auth: {
     passwordRequestTtlMs: 2 * 60 * 1000,
   },
-  externalRequests: {
-    requestTtlMs: 5 * 60 * 1000,
-    sweepIntervalMs: 60 * 1000,
-    maxActiveRequests: 1,
-  },
   walletConnect: {
     projectId: WALLET_CONNECT_PROJECT_ID,
     metadata: WALLET_CONNECT_METADATA,

@@ -1,13 +1,13 @@
 import 'reflect-metadata';
 
 import defaultDatabase from '@core/database';
+import { ApprovalModule } from '@core/modules/approvals';
 import { AssetsSyncModule } from '@core/modules/assetsSync';
 import { AuthModule } from '@core/modules/auth';
 import { CryptoToolServer, createCryptoToolModule } from '@core/modules/crypto';
 import { DappProviderModule } from '@core/modules/dappProvider/DappProviderModule';
 import { createDbModule, DbBootstrapModule } from '@core/modules/db';
 import { EventBusModule } from '@core/modules/eventBus';
-import { ExternalRequestsModule } from '@core/modules/externalRequests';
 import { ReceiveAssetsSyncModule } from '@core/modules/receiveAssetsSync';
 import { ServicesModule } from '@core/modules/services';
 import { TxSyncModule } from '@core/modules/txSync';
@@ -31,7 +31,7 @@ export function createAppRuntime(options: CreateAppRuntimeOptions): ModuleManage
 
     EventBusModule,
     AuthModule,
-    ExternalRequestsModule,
+    ApprovalModule,
 
     WalletConnectModule,
 

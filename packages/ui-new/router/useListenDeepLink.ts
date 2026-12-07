@@ -1,7 +1,7 @@
 import i18n from '@assets/i18n';
 import { StackActions } from '@react-navigation/native';
 import { ExternalInputHandlerStackName, type StackNavigation } from '@router/configs';
-import { getExternalRequestsService } from '@service/core';
+import { getApprovalService } from '@service/core';
 import { handleWalletConnectLink, parseWalletConnectLink } from '@service/walletConnectLink';
 import { getActiveRouteName } from '@utils/backToHome';
 import { useEffect } from 'react';
@@ -34,7 +34,8 @@ export const useListenDeepLink = (navigation: StackNavigation) => {
         if (!data) return;
 
         const walletConnectLink = parseWalletConnectLink(data);
-        if (walletConnectLink && (walletConnectLink.type === 'wakeup' || getExternalRequestsService().hasActiveRequests({ provider: 'wallet-connect' }))) {
+        const hasApproval = walletConnectLink && getApprovalService().activeApproval !== null;
+        if (walletConnectLink && (walletConnectLink.type === 'wakeup' || hasApproval)) {
           // The existing request queue decides when to show a confirmation screen.
           void handleWalletConnectLink(walletConnectLink).catch((error) => {
             console.log('handleWalletConnectLink error', error);

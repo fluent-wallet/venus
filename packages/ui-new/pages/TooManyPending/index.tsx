@@ -4,11 +4,10 @@ import { SheetBody, SheetFooter, SheetHeader, SheetScrollView } from '@component
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
 import type { StackScreenProps, TooManyPendingStackName } from '@router/configs';
-import { getExternalRequestsService } from '@service/core';
+import { useDismissApprovalOnUnmount } from '@service/approval';
 import { useCurrentNetwork } from '@service/network';
 import { Image } from 'expo-image';
 import type React from 'react';
-import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 
@@ -16,19 +15,8 @@ const TooManyPending: React.FC<StackScreenProps<typeof TooManyPendingStackName>>
   const { t } = useTranslation();
   const { colors } = useTheme();
   const { data: currentNetwork } = useCurrentNetwork();
-  const requestId = route.params && typeof route.params === 'object' ? route.params.requestId : undefined;
-
-  useEffect(
-    () => () => {
-      if (!requestId) return;
-      try {
-        getExternalRequestsService().reject({ requestId, error: new Error('Too many pending transactions.') });
-      } catch {
-        // ignore
-      }
-    },
-    [requestId],
-  );
+  const networkName = route.params?.networkName ?? currentNetwork?.name;
+  useDismissApprovalOnUnmount(route.params?.approvalId);
 
   return (
     <View collapsable={false} style={styles.container}>
@@ -38,7 +26,7 @@ const TooManyPending: React.FC<StackScreenProps<typeof TooManyPendingStackName>>
           <Image style={styles.img} source={Img} contentFit="contain" />
           <Text style={[styles.text, { color: colors.textPrimary }]}>
             {t('tx.tooManyPending.description', {
-              network: currentNetwork?.name,
+              network: networkName,
             })}
           </Text>
         </SheetBody>

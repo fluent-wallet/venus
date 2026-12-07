@@ -9,7 +9,7 @@ import { BrowserTabsService } from './BrowserTabsService';
 const DEFAULT_CLEAR_TABLES: TableName[] = [
   TableName.SiteConnection,
   TableName.SiteNetwork,
-  TableName.SiteAccountPermission,
+  TableName.DappAccountPermission,
   TableName.SiteChainPermission,
   TableName.AddressBook,
   TableName.Signature,
@@ -17,12 +17,9 @@ const DEFAULT_CLEAR_TABLES: TableName[] = [
   TableName.TxPayload,
   TableName.Tx,
   TableName.Address,
-  TableName.Permission,
   TableName.Account,
   TableName.AccountGroup,
   TableName.Vault,
-  TableName.App,
-  TableName.Request,
 ];
 
 @injectable()

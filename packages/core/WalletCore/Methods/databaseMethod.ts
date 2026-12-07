@@ -58,7 +58,7 @@ export class DatabaseMethod {
       await clearTables([
         TableName.SiteConnection,
         TableName.SiteNetwork,
-        TableName.SiteAccountPermission,
+        TableName.DappAccountPermission,
         TableName.SiteChainPermission,
         TableName.Address,
         TableName.Account,
@@ -67,9 +67,6 @@ export class DatabaseMethod {
         TableName.TxExtra,
         TableName.TxPayload,
         TableName.Tx,
-        TableName.App,
-        TableName.Permission,
-        TableName.Request,
       ]);
       await database.localStorage.remove('SettleAuthentication');
       dbRefresh$.next(null);

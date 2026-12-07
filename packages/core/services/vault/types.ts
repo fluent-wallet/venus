@@ -2,7 +2,6 @@ import type { Account } from '@core/database/models/Account';
 import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { AddressBook } from '@core/database/models/AddressBook';
-import type { Permission } from '@core/database/models/Permission';
 import type { Signature } from '@core/database/models/Signature';
 import type { Tx } from '@core/database/models/Tx';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -33,7 +32,6 @@ export type DeleteVaultPlan = {
   vault: Vault;
   accountGroup: AccountGroup;
   accounts: Account[];
-  permissions: Permission[];
   addresses: Address[];
   signatures: Signature[];
   addressBooks: AddressBook[];

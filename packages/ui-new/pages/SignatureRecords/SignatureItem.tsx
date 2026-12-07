@@ -1,7 +1,7 @@
 import Copy from '@assets/icons/copy.svg';
 import { PlaintextMessage } from '@components/PlaintextMessage';
 import Text from '@components/Text';
-import type { ISignatureRecord } from '@core/services/signing/types';
+import type { ISigningHistoryEntry } from '@core/services/signing/types';
 import { SignType } from '@core/services/signing/types';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useTheme } from '@react-navigation/native';
@@ -35,7 +35,7 @@ const substrWithChinese = (str: string, start: number, n: number, suffix = '...'
   return result;
 };
 
-export const SignatureItem: React.FC<{ item: ISignatureRecord; maxMessageLength: number }> = ({ item, maxMessageLength }) => {
+export const SignatureItem: React.FC<{ item: ISigningHistoryEntry; maxMessageLength: number }> = ({ item, maxMessageLength }) => {
   const [folded, setFolded] = useState(true);
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -109,10 +109,10 @@ export const SignatureItem: React.FC<{ item: ISignatureRecord; maxMessageLength:
           )}
         </View>
       )}
-      {item.app && (
-        <View style={styles.app}>
-          {item.app.icon ? <Image style={styles.icon} source={item.app.icon} contentFit="contain" /> : <View style={styles.icon} />}
-          <Text style={[styles.url, { color: colors.textPrimary }]}>{item.app.origin}</Text>
+      {!!item.dapp?.origin && (
+        <View style={styles.source}>
+          {item.dapp.icon ? <Image style={styles.icon} source={item.dapp.icon} contentFit="contain" /> : <View style={styles.icon} />}
+          <Text style={[styles.url, { color: colors.textPrimary }]}>{item.dapp.origin}</Text>
         </View>
       )}
     </View>
@@ -163,7 +163,7 @@ export const styles = StyleSheet.create({
     width: 24,
     height: 24,
   },
-  app: {
+  source: {
     display: 'flex',
     flexDirection: 'row',
     gap: 4,

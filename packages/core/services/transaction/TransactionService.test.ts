@@ -32,7 +32,7 @@ import type { Address as Base32Address } from 'cive';
 import { base32AddressToHex, hexAddressToBase32 } from 'cive/utils';
 import { Container } from 'inversify';
 import { ChainStatusService } from '../chain/ChainStatusService';
-import { SignatureRecordService } from '../signing/SignatureRecordService';
+import { SigningHistoryService } from '../signing/SigningHistoryService';
 import { TransactionService } from './TransactionService';
 import type { ITransaction, SendERC20Input, SendTransactionInput } from './types';
 
@@ -175,7 +175,7 @@ describe('TransactionService', () => {
 
     container.bind(ChainStatusService).toSelf();
     container.bind(AddressValidationService).toSelf();
-    container.bind(SignatureRecordService).toSelf();
+    container.bind(SigningHistoryService).toSelf();
     container.bind(NetworkService).toSelf();
 
     container.bind(SigningService).toConstantValue(signingService as unknown as SigningService);
@@ -263,7 +263,7 @@ describe('TransactionService', () => {
     const asset = await tx.getAsset();
     expect(asset?.type).toBe(DbAssetType.Native);
 
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.objectContaining({ signal: undefined }));
+    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
 
     expect(createdEvents).toHaveLength(1);
     expect(createdEvents[0]).toEqual({
@@ -315,9 +315,10 @@ describe('TransactionService', () => {
     chainRegistry.register(provider);
 
     const result = await run({ address, network, assetRule });
-    const tx = await database.get<Tx>(TableName.Tx).find(result.id);
+    const hash = typeof result === 'string' ? result : result.hash;
+    const [tx] = await database.get<Tx>(TableName.Tx).query(Q.where('hash', hash)).fetch();
 
-    expect(result.state).toEqual({
+    expect((await service.getTransactionDetail(tx.id))?.state).toEqual({
       lifecycle: TX_LIFECYCLE_STATUS.Waiting,
       execution: TX_EXECUTION_STATUS.Unknown,
     });
@@ -351,8 +352,7 @@ describe('TransactionService', () => {
         await expect(promise).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
       },
       verifyTx: async (tx: Tx) => {
-        const app = await tx.getApp();
-        expect(app?.identity).toBe('https://example.app');
+        expect(tx.dapp?.origin).toBe('https://example.app');
       },
       run: async (ctx: { address: Address; expectFirstFailure: (promise: Promise<unknown>) => Promise<void> }) => {
         const input = {
@@ -367,10 +367,10 @@ describe('TransactionService', () => {
             nonce: '0x0',
             type: '0x0',
           } as any,
-          app: {
-            identity: 'https://example.app',
+          dapp: {
             origin: 'https://example.app',
             name: 'Example',
+            icon: null,
           },
         };
 
@@ -391,7 +391,7 @@ describe('TransactionService', () => {
 
     const txs = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(txs).toHaveLength(1);
-    expect(txs[0].id).toBe(result.id);
+    expect(txs[0].hash).toBe(typeof result === 'string' ? result : result.hash);
     expect(txs[0].status).toBe(DbTxStatus.PENDING);
     expect(txs[0].hash).toBe('0xhash');
     await verifyTx?.(txs[0]);
@@ -529,7 +529,7 @@ describe('TransactionService', () => {
       lifecycle: TX_LIFECYCLE_STATUS.Waiting,
       execution: TX_EXECUTION_STATUS.Unknown,
     });
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.anything());
+    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
 
     const originAfter = await database.get<Tx>(TableName.Tx).find(origin.id);
     expect(originAfter.isTempReplacedByInner).toBe(true);
@@ -736,7 +736,7 @@ describe('TransactionService', () => {
 
     expect(txPayload.to).toBe(contractAddress);
 
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.objectContaining({ signal: undefined }));
+    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
   });
 
   it('persists self-transfer method for native and nft sends', async () => {
@@ -1071,12 +1071,15 @@ describe('TransactionService', () => {
       type: '0x0',
     };
 
-    const app = {
-      identity: 'https://example.app',
+    const dapp = {
       origin: 'https://example.app',
       name: 'Example',
+      icon: null,
     };
-    const result = await service.sendDappTransaction({ addressId: address.id, request, app });
+    const signer: ISigner = { type: 'software', getPrivateKey: () => DEFAULT_PRIVATE_KEY };
+    const result = await service.sendDappTransaction({ addressId: address.id, request, dapp, signer });
+    expect(result).toBe('0xhash');
+    expect(signingService.getSigner).not.toHaveBeenCalled();
 
     const txs = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(txs).toHaveLength(1);
@@ -1086,7 +1089,7 @@ describe('TransactionService', () => {
     expect(signatures).toHaveLength(1);
     expect(signatures[0].signType).toBe(SignType.TX);
     expect(signatures[0].tx.id).toBe(txs[0].id);
-    expect((await txs[0].getApp())?.identity).toBe(app.identity);
+    expect(txs[0].dapp).toEqual(dapp);
 
     const payload = await txs[0].txPayload.fetch();
     expect(payload.from).toBe(address.address);
@@ -1098,7 +1101,7 @@ describe('TransactionService', () => {
     expect(createdEvents).toHaveLength(1);
     expect(createdEvents[0]).toEqual({
       key: { addressId: address.id, networkId: evmNetwork.id },
-      txId: result.id,
+      txId: txs[0].id,
     });
   });
 
@@ -1223,7 +1226,7 @@ describe('TransactionService', () => {
     });
   });
 
-  it('throws TX_BROADCAST_FAILED, persists failed dapp tx, links app, and emits tx/created', async () => {
+  it('throws TX_BROADCAST_FAILED, persists failed dapp tx with its source and emits tx/created', async () => {
     const createdEvents: CoreEventMap['tx/created'][] = [];
     eventBus.on('tx/created', (payload) => createdEvents.push(payload));
     const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
@@ -1247,17 +1250,17 @@ describe('TransactionService', () => {
       type: '0x0',
     } as any;
 
-    const app = {
-      identity: 'https://example.app',
+    const dapp = {
       origin: 'https://example.app',
       name: 'Example',
+      icon: null,
     };
 
-    await expect(service.sendDappTransaction({ addressId: address.id, request, app })).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
+    await expect(service.sendDappTransaction({ addressId: address.id, request, dapp })).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
 
     const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(tx).toMatchObject({ source: TxSource.DAPP, status: DbTxStatus.SEND_FAILED, err: 'boom' });
-    expect((await tx.getApp())?.identity).toBe(app.identity);
+    expect(tx.dapp).toEqual(dapp);
 
     const signatures = await database.get<Signature>(TableName.Signature).query().fetch();
     expect(signatures).toHaveLength(1);

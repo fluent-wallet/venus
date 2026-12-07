@@ -2,17 +2,19 @@ import { useQuery } from '@tanstack/react-query';
 import type { AccountListItem } from './account';
 import { getAccountService, getAddressService } from './core';
 
-export function useConnectionAccounts(caip2ChainId: string) {
+export function useConnectionAccounts(caip2ChainId: string, addressIds?: string[]) {
   return useQuery({
-    queryKey: ['account', 'connectionAddresses', caip2ChainId],
-    queryFn: async (): Promise<AccountListItem[]> => {
+    queryKey: ['account', 'connectionAddresses', caip2ChainId, addressIds ?? null],
+    queryFn: async (): Promise<Array<AccountListItem & { caip2ChainId: string }>> => {
       const accounts = await getAccountService().listAccounts({ includeHidden: true });
-      const addresses = await getAddressService().getAddressesByAccountsAndChain({ accountIds: accounts.map((account) => account.id), caip2ChainId });
+      const addresses = addressIds
+        ? await Promise.all(addressIds.map((addressId) => getAddressService().getAddressById(addressId)))
+        : await getAddressService().getAddressesByAccountsAndChain({ accountIds: accounts.map((account) => account.id), caip2ChainId });
       const accountsById = new Map(accounts.map((account) => [account.id, account]));
       // Each persisted address is a separate choice when an account has several on this chain.
       return addresses.flatMap((address) => {
         const account = accountsById.get(address.accountId);
-        return account ? [{ ...account, address: address.address, addressId: address.addressId }] : [];
+        return account ? [{ ...account, address: address.address, addressId: address.addressId, caip2ChainId: address.caip2ChainId }] : [];
       });
     },
   });
