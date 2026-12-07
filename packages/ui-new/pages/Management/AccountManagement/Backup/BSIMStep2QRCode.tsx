@@ -79,7 +79,7 @@ export const BSIMStep2QRCode: React.FC<StackScreenProps<typeof BackupBSIMQ2RCode
           return;
         }
         showMessage({
-          type: 'failed',
+          type: 'danger',
           message: error?.message,
         });
       } finally {
@@ -94,7 +94,7 @@ export const BSIMStep2QRCode: React.FC<StackScreenProps<typeof BackupBSIMQ2RCode
       const { status } = await MediaLibrary.requestPermissionsAsync(true);
       if (status !== 'granted') {
         showMessage({
-          type: 'failed',
+          type: 'danger',
           message: t('backup.BSIM.permissionDenied'),
         });
         return;
@@ -113,7 +113,7 @@ export const BSIMStep2QRCode: React.FC<StackScreenProps<typeof BackupBSIMQ2RCode
       setShowSuccess(true);
     } catch (error: any) {
       showMessage({
-        type: 'failed',
+        type: 'danger',
         message: error?.message,
       });
     } finally {

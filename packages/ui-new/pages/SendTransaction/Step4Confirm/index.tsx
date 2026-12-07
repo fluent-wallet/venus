@@ -235,7 +235,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
         showMessage({
           message: t('tx.confirm.failed'),
           description: msg,
-          type: 'failed',
+          type: 'danger',
         });
       }
     } finally {

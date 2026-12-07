@@ -60,7 +60,7 @@ const createVaultWithRouterParams = async (args: RootStackParamList['Biometrics'
       if (hasSame) {
         showMessage({
           message: i18n.t('initWallet.error.exist', { type: isMnemonic ? i18n.t('common.seedPhrase') : i18n.t('common.privateKey') }),
-          type: 'failed',
+          type: 'danger',
         });
         return;
       }
@@ -107,7 +107,7 @@ const createVaultWithRouterParams = async (args: RootStackParamList['Biometrics'
     showMessage({
       message: i18n.t('initWallet.error.unknown', { type: typeMap[errorType] }),
       description: String(error ?? ''),
-      type: 'failed',
+      type: 'danger',
     });
     return false;
   }

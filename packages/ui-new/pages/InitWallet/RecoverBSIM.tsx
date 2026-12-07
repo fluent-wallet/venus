@@ -55,7 +55,7 @@ export const RecoverBSIM: React.FC<StackScreenProps<typeof RecoverBsimStackName>
 
   const handleNext = async (data: RecoverFormData) => {
     if (!bsimQrPayload || !verifyPasswordTag(data.password, bsimQrPayload)) {
-      showMessage({ type: 'failed', message: t('initWallet.recoverBSIM.invalidPassword') });
+      showMessage({ type: 'danger', message: t('initWallet.recoverBSIM.invalidPassword') });
       return;
     }
 
@@ -69,7 +69,7 @@ export const RecoverBSIM: React.FC<StackScreenProps<typeof RecoverBsimStackName>
       if (handleBSIMHardwareUnavailable(error, navigation)) {
         return;
       }
-      showMessage({ type: 'failed', message: error.message });
+      showMessage({ type: 'danger', message: error.message });
       return;
     }
 

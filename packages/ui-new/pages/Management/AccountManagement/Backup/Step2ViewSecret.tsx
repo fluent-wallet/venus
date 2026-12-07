@@ -65,7 +65,7 @@ const BackupStep2ViewSecret: React.FC<StackScreenProps<typeof BackupStep2StackNa
       showMessage({
         message: t('backup.error.viewFailed', { backupText }),
         description: String(err ?? ''),
-        type: 'failed',
+        type: 'danger',
       });
     }
   }, [group, address, backupType, backupText, t]);

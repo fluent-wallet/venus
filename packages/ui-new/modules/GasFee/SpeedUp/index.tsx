@@ -248,7 +248,7 @@ const SpeedUp: React.FC<StackScreenProps<typeof SpeedUpStackName>> = ({ navigati
       showMessage({
         message: t('tx.confirm.failed'),
         description: msg,
-        type: 'failed',
+        type: 'danger',
       });
     }
   }, [clearHardwareSignState, ctx, customizeAdvanceSetting, estimateRes, navigation, rootNavigation, speedUpTx, t, txHalf, txId, type, newGasSetting]);
