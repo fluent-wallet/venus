@@ -40,8 +40,9 @@ export function installProviders(createProviders: (documentId: string) => Instal
   });
 
   providerWindow.ethereum = ethereum;
-  providerWindow.conflux = conflux;
-  providerWindow.fluent = conflux;
+  // Core Space injection is paused while its DApp support is deferred.
+  // providerWindow.conflux = conflux;
+  // providerWindow.fluent = conflux;
   Object.defineProperty(providerWindow, installationKey, { value: installation });
 
   const announce = () => target.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
