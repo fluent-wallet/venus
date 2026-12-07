@@ -95,6 +95,7 @@ export function createEthereumProvider({ initialState, request: sendRequest }: E
 
   function updateState(nextState: EthereumProviderState, disconnectError?: ProviderRpcError): void {
     const previous = state;
+    const previousNetworkVersion = provider.networkVersion;
     state = { ...nextState, accounts: [...nextState.accounts] };
 
     // The caller supplies a validated snapshot; publish it before page listeners run.
@@ -105,6 +106,10 @@ export function createEthereumProvider({ initialState, request: sendRequest }: E
     }
     if (nextState.chainId !== null && nextState.chainId !== previous.chainId) {
       events.emit('chainChanged', nextState.chainId);
+    }
+    const networkVersion = provider.networkVersion;
+    if (networkVersion !== previousNetworkVersion) {
+      events.emit('networkChanged', networkVersion);
     }
     if (state.accounts.length !== previous.accounts.length || state.accounts.some((account, index) => account !== previous.accounts[index])) {
       events.emit('accountsChanged', [...state.accounts]);

@@ -73,6 +73,9 @@ it('runs the bundled script with initial state and routes replies to the origina
   ]);
 
   const [ethereumRequest, confluxRequest] = requests;
+  target.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
+  target.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+  expect(documents).toHaveLength(1);
   reply({ ...ethereumRequest, documentId: 'previous-document' }, '0x2');
   reply(ethereumRequest, '0x2', 'http://other.test');
   expect(postMessage).not.toHaveBeenCalled();

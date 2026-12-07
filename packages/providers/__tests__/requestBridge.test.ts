@@ -51,8 +51,9 @@ it('rejects pending requests on cancellation and can handle new requests', async
   const send = vi.fn<(request: RequestBridgeRequest) => void>();
   const bridge = createRequestBridge(send);
   const requests = [bridge.request({ method: 'first' }), bridge.request({ method: 'second' })];
-  bridge.cancelPending();
-  await Promise.all(requests.map((request) => expect(request).rejects.toMatchObject({ code: 4900 })));
+  const reason = new RpcError(4900, 'The provider connection is closed.');
+  bridge.cancelPending(reason);
+  await Promise.all(requests.map((request) => expect(request).rejects.toBe(reason)));
   const nextRequest = bridge.request({ method: 'third' });
   bridge.handleResponse({ id: send.mock.calls[0][0].id, jsonrpc: '2.0', result: 'late response' });
   bridge.handleResponse({ id: send.mock.calls[2][0].id, jsonrpc: '2.0', result: '0x1' });

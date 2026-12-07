@@ -3,9 +3,14 @@ import { createEthereumProvider } from './ethereum';
 import { installProviders } from './installProviders';
 import { readProviderMessage } from './messages';
 import { createRequestBridge } from './requestBridge';
+import { RpcError } from './shared';
 import type { ProviderDocumentMessage, ProviderInitialState, ProviderRequestMessage, RequestBridgeRequest } from './types';
 
 type WebViewWindow = Window & { ReactNativeWebView?: { postMessage(data: string): void } };
+
+function createConnectionClosedError() {
+  return new RpcError(4900, 'The provider connection is closed.');
+}
 
 export function installInpage(initialState: ProviderInitialState): void {
   if (window.top !== window) return;
@@ -43,9 +48,10 @@ export function installInpage(initialState: ProviderInitialState): void {
       else handler.updateState(message.state);
     });
 
-    window.addEventListener('pagehide', () => {
-      ethereumRequests.cancelPending();
-      confluxRequests.cancelPending();
+    window.addEventListener('pagehide', ({ persisted }) => {
+      if (!persisted) return;
+      ethereumRequests.cancelPending(createConnectionClosedError());
+      confluxRequests.cancelPending(createConnectionClosedError());
     });
     window.addEventListener('pageshow', ({ persisted }) => {
       if (persisted) openDocument();

@@ -61,11 +61,14 @@ it('starts with its own initial snapshot and publishes later state before events
   expect(provider.networkVersion).toBe('1');
   expect(provider.selectedAddress).toBe('0xinitial');
   const observed: unknown[] = [];
+  const networkChanges: unknown[] = [];
   provider.on('chainChanged', (chainId) => observed.push([chainId, provider.chainId, provider.selectedAddress]));
+  provider.on('networkChanged', (networkVersion) => networkChanges.push([networkVersion, provider.chainId, provider.networkVersion, provider.selectedAddress]));
   const next: EthereumProviderState = { connected: true, chainId: '0x2', accounts: ['0xtest'] };
   updateState(next);
   updateState(next);
   expect(observed).toEqual([['0x2', '0x2', '0xtest']]);
+  expect(networkChanges).toEqual([['2', '0x2', '2', '0xtest']]);
   expect(provider.networkVersion).toBe('2');
   expect(other.provider.chainId).toBeNull();
 

@@ -31,8 +31,7 @@ export function createRequestBridge(send: (request: RequestBridgeRequest) => voi
         request.resolve(response.result);
       }
     },
-    cancelPending() {
-      const reason = new RpcError(4900, 'The provider connection is closed.');
+    cancelPending(reason) {
       for (const request of pending.values()) request.reject(reason);
       pending.clear();
     },

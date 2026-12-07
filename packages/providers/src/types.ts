@@ -42,6 +42,8 @@ export interface EthereumProviderEvents {
   connect: [info: { chainId: string }];
   disconnect: [error: ProviderRpcError];
   chainChanged: [chainId: string];
+  /** @deprecated Use chainChanged. */
+  networkChanged: [networkVersion: string | null];
   accountsChanged: [accounts: string[]];
   message: [message: { type: string; data: unknown }];
 }
@@ -146,7 +148,7 @@ export type RequestBridgeResponse = (JsonRpcSuccess | JsonRpcFailure) & { readon
 export interface RequestBridge {
   request(args: RequestArguments): Promise<unknown>;
   handleResponse(response: RequestBridgeResponse): void;
-  cancelPending(): void;
+  cancelPending(reason: ProviderRpcError): void;
 }
 
 export interface ProviderInitialState {
