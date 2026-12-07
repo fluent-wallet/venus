@@ -2,6 +2,7 @@ import ConnectDapp from '@modules/ConnectDapp';
 import { ConnectionAccountSelectorStackName, type ConnectWebsiteStackName, type StackScreenProps } from '@router/configs';
 import { useCurrentAccount } from '@service/account';
 import { useDismissApprovalOnUnmount } from '@service/approval';
+import { useBrowserSiteIcon } from '@service/browserTabs';
 import { useConnectionAccounts } from '@service/connectionAccounts';
 import { getApprovalService } from '@service/core';
 import { useNetworks } from '@service/network';
@@ -17,6 +18,7 @@ export default function ConnectWebsite({ navigation, route }: StackScreenProps<t
   const approveConnection = useApproveSiteConnection(request.origin, request.caip2ChainId);
   const { data: currentAccount } = useCurrentAccount();
   const { data: networks = [] } = useNetworks();
+  const { data: iconUrl } = useBrowserSiteIcon(request.origin);
   const [approving, setApproving] = useState(false);
   const initialAccountId = request.accountId ?? currentAccount?.id;
   const initialAddresses = accounts.data?.filter((account) => account.id === initialAccountId) ?? [];
@@ -35,7 +37,7 @@ export default function ConnectWebsite({ navigation, route }: StackScreenProps<t
     <ConnectDapp
       name={new URL(request.origin).hostname}
       url={request.origin}
-      icons={[]}
+      icons={iconUrl ? [iconUrl] : []}
       networks={network ? [{ id: network.id, icon: network.icon ?? '', name: network.name }] : []}
       account={{
         name: selected?.nickname ?? initialAddresses[0]?.nickname ?? '',

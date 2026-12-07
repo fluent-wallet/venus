@@ -19,6 +19,16 @@ const browserTabsQueryOptions = {
   gcTime: Infinity,
 };
 
+export function useBrowserSiteIcon(origin: string) {
+  return useQuery({
+    ...browserTabsQueryOptions,
+    select: (state) => {
+      const tabs = state.tabs.filter((tab) => tab.url && new URL(tab.url).origin === origin);
+      return (tabs.find((tab) => tab.id === state.activeTabId) ?? tabs[0])?.iconUrl;
+    },
+  });
+}
+
 export function useBrowserTabs() {
   const service = getBrowserTabsService();
   const queryClient = useQueryClient();
