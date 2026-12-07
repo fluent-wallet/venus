@@ -72,12 +72,13 @@ describe('NetworkService', () => {
     expect(secondRecord!.selected).toBe(true);
   });
 
-  it('uses each protocol mainnet as its default when a testnet is selected', async () => {
-    const { network: ethereum } = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+  it('uses the Conflux mainnets as defaults when a testnet is selected', async () => {
+    await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    const { network: espace } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
     const { network: conflux } = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
     await seedNetwork(database, { definitionKey: 'Conflux Testnet', selected: true });
 
-    await expect(service.getDefaultNetwork(NetworkType.Ethereum)).resolves.toMatchObject({ id: ethereum.id });
+    await expect(service.getDefaultNetwork(NetworkType.Ethereum)).resolves.toMatchObject({ id: espace.id });
     await expect(service.getDefaultNetwork(NetworkType.Conflux)).resolves.toMatchObject({ id: conflux.id });
   });
 

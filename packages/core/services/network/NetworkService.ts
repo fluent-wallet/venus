@@ -11,7 +11,7 @@ import type { INetwork, NetworkEndpointEntry } from './types';
 
 const defaultCaip2ChainIds: Record<NetworkType, string> = {
   [NetworkType.Conflux]: Networks['Conflux Mainnet'].caip2ChainId,
-  [NetworkType.Ethereum]: Networks['Ethereum Mainnet'].caip2ChainId,
+  [NetworkType.Ethereum]: Networks['Conflux eSpace'].caip2ChainId,
 };
 
 @injectable()
