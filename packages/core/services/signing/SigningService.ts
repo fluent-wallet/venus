@@ -1,4 +1,5 @@
 import { ChainRegistry } from '@core/chains';
+import { hashTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { Address } from '@core/database/models/Address';
@@ -17,7 +18,7 @@ import { VaultService } from '@core/services/vault';
 import { HardwareSigner, SoftwareSigner } from '@core/signers';
 import type { HardwareOperationError, ISigner } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
-import { getBytes, hexlify, Signature, toUtf8Bytes, Wallet } from 'ethers';
+import { getBytes, hexlify, Signature, SigningKey, toUtf8Bytes, Wallet } from 'ethers';
 import { inject, injectable, optional } from 'inversify';
 
 const isHardwareErrorWithCode = (error: unknown): error is { code: string } => {
@@ -92,9 +93,8 @@ export class SigningService {
 
     const signer = params.signer ?? (await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_PERSONAL_MESSAGE }));
 
-    const input = typeof params.request.message === 'string' ? params.request.message : params.request.message.raw;
-    const isHexBytes = input.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(input);
-    const messageBytes = isHexBytes ? getBytes(input) : toUtf8Bytes(input);
+    const { message } = params.request;
+    const messageBytes = typeof message === 'string' ? toUtf8Bytes(message) : getBytes(message.raw);
     const messageHex = hexlify(messageBytes);
 
     let requestId: string | undefined;
@@ -180,14 +180,13 @@ export class SigningService {
       });
     }
 
-    const { EIP712Domain: _ignored, ...types } = params.request.typedData.types;
+    const digest = hashTypedDataV4(params.request.typedData);
     const signer = params.signer ?? (await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_TYPED_DATA_V4 }));
 
     let requestId: string | undefined;
     try {
       if (signer.type === 'software') {
-        const wallet = new Wallet(signer.getPrivateKey());
-        return await wallet.signTypedData(params.request.typedData.domain, types, params.request.typedData.message);
+        return new SigningKey(signer.getPrivateKey()).sign(digest).serialized;
       }
 
       requestId = this.createRequestId();

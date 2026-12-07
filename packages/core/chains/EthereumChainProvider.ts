@@ -477,6 +477,7 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
       from: payload.from,
       to: payload.to,
       data: payload.data,
+      accessList: payload.accessList,
       value: payload.value,
       nonce: payload.nonce,
       gasLimit: payload.gasLimit,

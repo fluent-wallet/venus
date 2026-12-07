@@ -1,9 +1,15 @@
-import type { TypedDataDomain, TypedDataField } from 'ethers';
 import type { BackupSeedParams, DeriveKeyParams, PubkeyRecord, RestoreSeedParams } from 'react-native-bsim';
 import type { Address, ChainType, Hash, Hex } from './chain';
 import type { ConfluxUnsignedTransactionPayload, EvmUnsignedTransactionPayload } from './transaction';
 
 export type SignerType = 'software' | 'hardware';
+
+export type EvmTypedDataV4 = {
+  domain: Record<string, unknown>;
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+};
 
 export interface ISoftwareSigner {
   readonly type: 'software';
@@ -87,14 +93,11 @@ export type SigningPayload =
       chainType: ChainType;
       message: string;
     }
-  | {
+  | ({
       payloadKind: 'message';
       messageKind: 'typedData';
       chainType: ChainType;
-      domain: TypedDataDomain;
-      types: Record<string, TypedDataField[]>;
-      message: Record<string, unknown>;
-    }
+    } & EvmTypedDataV4)
   | {
       payloadKind: 'raw';
       chainType: ChainType;

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { HardwareSignResult, SigningPayload } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
-import { Wallet as EthersWallet, hashMessage, hexlify, keccak256, Signature, SigningKey, Transaction, TypedDataEncoder, toUtf8Bytes } from 'ethers';
+import { Wallet as EthersWallet, hexlify, keccak256, Signature, SigningKey, Transaction, TypedDataEncoder, toUtf8Bytes } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import type { Wallet as NativeWallet, PubkeyRecord } from 'react-native-bsim';
 import { BSIM_ACCOUNT_LIMIT, BSIM_ERROR_CANCEL } from './constants';
@@ -110,6 +110,12 @@ describe('BSIMHardwareWallet', () => {
   it('signs Ethereum transactions identical to software wallet', async () => {
     const { adapter } = createAdapter();
     const payload = buildTransactionPayload();
+    payload.unsignedTx = {
+      ...payload.unsignedTx,
+      type: 1,
+      gasLimit: '0x7530',
+      accessList: [{ address: TEST_ADDRESS, storageKeys: [`0x${'00'.repeat(32)}`] }],
+    };
     const hardwareResult = await signWithAdapter(adapter, payload);
     assertRawTransaction(hardwareResult);
     const unsignedTx = Transaction.from({ ...payload.unsignedTx, from: undefined });
@@ -150,6 +156,7 @@ describe('BSIMHardwareWallet', () => {
         { name: 'verifyingContract', type: 'address' },
       ],
       Mail: [{ name: 'contents', type: 'string' }],
+      Group: [{ name: 'name', type: 'string' }],
     };
     const message = { contents: 'Hello World' };
     const digest = TypedDataEncoder.hash(domain, { Mail: types.Mail }, message);
@@ -157,6 +164,7 @@ describe('BSIMHardwareWallet', () => {
       payloadKind: 'message',
       messageKind: 'typedData',
       chainType: NetworkType.Ethereum,
+      primaryType: 'Mail',
       domain,
       types,
       message,

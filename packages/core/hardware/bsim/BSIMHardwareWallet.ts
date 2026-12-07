@@ -1,3 +1,4 @@
+import { hashTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
 import type {
   EvmUnsignedTransactionPayload,
   HardwareAccount,
@@ -11,7 +12,7 @@ import type {
 } from '@core/types';
 import type { Address, ChainType, Hash } from '@core/types/chain';
 import { NetworkType } from '@core/utils/consts';
-import { getBytes, hashMessage, keccak256, Signature, Transaction, TypedDataEncoder } from 'ethers';
+import { getBytes, hashMessage, keccak256, Signature, Transaction } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import { Platform } from 'react-native';
 import {
@@ -232,8 +233,7 @@ export class BSIMHardwareWallet implements IBSIMWallet {
     account: HardwareAccount,
     signal?: AbortSignal,
   ): Promise<HardwareSignResult> {
-    const { EIP712Domain: _ignored, ...types } = payload.types;
-    const digest = TypedDataEncoder.hash(payload.domain, types, payload.message);
+    const digest = hashTypedDataV4(payload);
     const signature = await this.requestSignature(digest, account, signal);
     const serialized = Signature.from(signature).serialized;
     return {

@@ -113,6 +113,8 @@ const SpeedUp: React.FC<StackScreenProps<typeof SpeedUpStackName>> = ({ navigati
         to: ctx.payload.to || from,
         value: ctx.payload.value || '0x0',
         data: ctx.payload.data || '0x',
+        type: ctx.payload.type == null ? undefined : `0x${Number(ctx.payload.type).toString(16)}`,
+        accessList: ctx.payload.accessList ?? undefined,
       };
     }
     return {

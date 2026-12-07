@@ -47,6 +47,8 @@ async function createDbTx(params: {
   sendAt: Date;
   nonce?: number;
   gasPrice?: string | null;
+  type?: string | null;
+  accessList?: TxPayload['accessList'];
   maxFeePerGas?: string | null;
   maxPriorityFeePerGas?: string | null;
   sendAction?: 'SpeedUp' | 'Cancel' | null;
@@ -68,6 +70,8 @@ async function createDbTx(params: {
     sendAt,
     nonce = 1,
     gasPrice = '0x1',
+    type = null,
+    accessList = null,
     maxFeePerGas = null,
     maxPriorityFeePerGas = null,
     sendAction = null,
@@ -90,6 +94,8 @@ async function createDbTx(params: {
       record.nonce = nonce;
       record.chainId = '0x1';
       record.gasPrice = gasPrice;
+      record.type = type;
+      record.accessList = accessList;
       record.maxFeePerGas = maxFeePerGas;
       record.maxPriorityFeePerGas = maxPriorityFeePerGas;
     });
@@ -511,6 +517,8 @@ describe('TransactionService', () => {
       from: await address.getValue(),
       to: '0x0000000000000000000000000000000000000002',
       hash: '0xhash_origin_speedup',
+      type: '1',
+      accessList: [{ address: '0x0000000000000000000000000000000000000002', storageKeys: [`0x${'00'.repeat(32)}`] }],
       nonce: 1,
       gasPrice: '0x1',
       sendAt: new Date(),
@@ -530,6 +538,12 @@ describe('TransactionService', () => {
       execution: TX_EXECUTION_STATUS.Unknown,
     });
     expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
+
+    const replacement = await database.get<Tx>(TableName.Tx).find(result.id);
+    const replacementPayload = await replacement.txPayload.fetch();
+    const originalPayload = await origin.txPayload.fetch();
+    expect(replacementPayload.type).toBe('1');
+    expect(replacementPayload.accessList).toEqual(originalPayload.accessList);
 
     const originAfter = await database.get<Tx>(TableName.Tx).find(origin.id);
     expect(originAfter.isTempReplacedByInner).toBe(true);
@@ -1065,10 +1079,11 @@ describe('TransactionService', () => {
       to: '0x0000000000000000000000000000000000000001',
       data: '0x',
       value: '0x2',
-      gas: '0x5208',
+      gas: '0x7530',
       gasPrice: '0x1',
       nonce: '0x1',
-      type: '0x0',
+      type: '0x1',
+      accessList: [{ address: '0x0000000000000000000000000000000000000001', storageKeys: [`0x${'00'.repeat(32)}`] }],
     };
 
     const dapp = {
@@ -1097,6 +1112,8 @@ describe('TransactionService', () => {
     expect(payload.value).toBe(request.value);
     expect(payload.gasLimit).toBe(request.gas);
     expect(payload.nonce).toBe(1);
+    expect(payload.type).toBe('1');
+    expect(payload.accessList).toEqual(request.accessList);
 
     expect(createdEvents).toHaveLength(1);
     expect(createdEvents[0]).toEqual({

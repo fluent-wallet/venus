@@ -170,17 +170,19 @@ export class TransactionService {
       const isContract = to
         ? await this.addressValidationService.isContractAddress({ networkType: network.networkType, chainId: network.chainId, addressValue: to })
         : true;
-      const isSendNativeToken = (!!to && !isContract) || !data || data === '0x';
+      const isSendNativeToken = ((!!to && !isContract) || !data || data === '0x') && !tx.accessList?.length;
 
       const gasLimit = isSendNativeToken
         ? this.applyGasBuffer(21_000n, gasBuffer)
-        : await this.estimateEvmGasLimit({ chainProvider, from, to, data, value, gasBuffer });
+        : await this.estimateEvmGasLimit({ chainProvider, from, to, data, value, type: tx.type, accessList: tx.accessList, gasBuffer });
+
+      const use1559 = supports1559 && tx.type !== '0x0' && tx.type !== '0x1';
 
       return {
         gasLimit,
         gasPrice,
         constraints: { minGasPriceWei },
-        pricing: supports1559
+        pricing: use1559
           ? { kind: 'eip1559', levels: this.buildEip1559Levels({ gasPrice, gasLimit, network }) }
           : { kind: 'legacy', levels: this.buildLegacyLevels({ gasPrice, gasLimit, network }) },
         nonce,
@@ -687,6 +689,7 @@ export class TransactionService {
         chainId: payload.chainId ?? network.chainId,
         nonce: payload.nonce ?? 0,
         type: payload.type,
+        accessList: payload.accessList,
         gasPrice: payload.gasPrice,
         maxFeePerGas: payload.maxFeePerGas,
         maxPriorityFeePerGas: payload.maxPriorityFeePerGas,
@@ -943,6 +946,7 @@ export class TransactionService {
         to: request.to,
         chainId,
         data: request.data ?? '0x',
+        accessList: request.accessList,
         value: request.value ?? '0x0',
         gasLimit: request.gas,
         gasPrice: request.gasPrice,
@@ -1042,7 +1046,7 @@ export class TransactionService {
 
     const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
       record.type = payload.type != null ? String(payload.type) : null;
-      record.accessList = null;
+      record.accessList = payload.accessList ?? null;
       record.maxFeePerGas = payload.maxFeePerGas ?? null;
       record.maxPriorityFeePerGas = payload.maxPriorityFeePerGas ?? null;
       record.from = payload.from ?? null;
@@ -1150,7 +1154,7 @@ export class TransactionService {
 
     const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
       record.type = payload.type != null ? String(payload.type) : null;
-      record.accessList = null;
+      record.accessList = payload.accessList ?? null;
       record.maxFeePerGas = payload.maxFeePerGas ?? null;
       record.maxPriorityFeePerGas = payload.maxPriorityFeePerGas ?? null;
       record.from = payload.from ?? null;
@@ -1492,6 +1496,8 @@ export class TransactionService {
     to?: string;
     data: string;
     value: string;
+    type?: string;
+    accessList?: GasEstimateTransaction['accessList'];
     gasBuffer: number;
   }): Promise<Hex> {
     const gas = (await params.chainProvider.rpc.request('eth_estimateGas', [
@@ -1500,6 +1506,8 @@ export class TransactionService {
         to: params.to,
         value: params.value,
         data: params.data,
+        type: params.type,
+        accessList: params.accessList,
       },
       'latest',
     ])) as Hex;
@@ -1720,7 +1728,8 @@ export class TransactionService {
           data,
           gasLimit,
           nonce,
-          type: is1559 ? 2 : 0,
+          type: is1559 ? 2 : Number(origin.type) === 1 ? 1 : 0,
+          accessList: action === SPEED_UP_ACTION.SpeedUp ? (origin.accessList ?? undefined) : undefined,
           ...(is1559
             ? { maxFeePerGas: feeOverrides.maxFeePerGas, maxPriorityFeePerGas: feeOverrides.maxPriorityFeePerGas }
             : { gasPrice: feeOverrides.gasPrice }),
@@ -1901,7 +1910,7 @@ export class TransactionService {
 
     const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
       record.type = payload.type != null ? String(payload.type) : null;
-      record.accessList = null;
+      record.accessList = payload.accessList ?? null;
       record.maxFeePerGas = payload.maxFeePerGas ?? null;
       record.maxPriorityFeePerGas = payload.maxPriorityFeePerGas ?? null;
       record.from = payload.from ?? null;
@@ -2110,6 +2119,7 @@ export class TransactionService {
       storageLimit: payload.storageLimit ?? null,
       epochHeight: payload.epochHeight ?? null,
       type: payload.type ?? null,
+      accessList: payload.accessList ?? null,
     };
   }
 

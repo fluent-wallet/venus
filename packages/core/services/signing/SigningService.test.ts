@@ -14,6 +14,7 @@ import { VaultService } from '@core/services/vault';
 import { SoftwareSigner } from '@core/signers';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY, mockDatabase } from '@core/testUtils/mocks';
+import { verifyMessage, verifyTypedData, Wallet } from 'ethers';
 import { Container } from 'inversify';
 import { SigningService } from './SigningService';
 
@@ -66,6 +67,39 @@ describe('SigningService', () => {
     }
 
     expect(authMock.getPassword).toHaveBeenCalledWith({ reason: AUTH_REASON.SIGN_TX });
+  });
+
+  it('uses a supplied signer for both message methods without authenticating again', async () => {
+    const privateKey = `0x${'11'.repeat(32)}`;
+    const wallet = new Wallet(privateKey);
+    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Ethereum Sepolia', selected: true });
+    const { account, address } = await createTestAccount(database, { network, assetRule, address: wallet.address });
+    vaultServiceMock.getPrivateKey.mockResolvedValue(privateKey);
+    const signer = await service.getSigner(account.id, address.id);
+    const personal = await service.signPersonalMessage({
+      accountId: account.id,
+      addressId: address.id,
+      signer,
+      request: { from: wallet.address, message: 'hello' },
+    });
+    expect(verifyMessage('hello', personal)).toBe(wallet.address);
+    const typedData = {
+      domain: { name: 'Venus', chainId: Number(network.chainId) },
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+        ],
+        Mail: [{ name: 'contents', type: 'string' }],
+        Group: [{ name: 'name', type: 'string' }],
+      },
+      primaryType: 'Mail',
+      message: { contents: 'hello' },
+    };
+    const typed = await service.signTypedDataV4({ accountId: account.id, addressId: address.id, signer, request: { from: wallet.address, typedData } });
+    expect(verifyTypedData(typedData.domain, { Mail: typedData.types.Mail }, typedData.message, typed)).toBe(wallet.address);
+    expect(authMock.getPassword).toHaveBeenCalledTimes(1);
+    expect(vaultServiceMock.getPrivateKey).toHaveBeenCalledTimes(1);
   });
 
   it('rejects missing signing records before requesting a password', async () => {

@@ -1,4 +1,4 @@
-import type { GasPricingEstimate, SendERC20Input, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
+import type { GasEstimateTransaction, GasPricingEstimate, SendERC20Input, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
 import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useCurrentAddress } from './account';
@@ -34,20 +34,8 @@ export const getActivityTransactionsByAddressKey = (addressId: string, status: s
 export const getTransactionDetailKey = (txId: string) => ['tx', 'detail', txId] as const;
 export const getRecentlyAddressesKey = (addressId: string) => ['tx', 'recently', addressId] as const;
 export const getSpeedUpContextKey = (txId: string) => ['tx', 'speedUpContext', txId] as const;
-export const getGasEstimateKey = (params: {
-  addressId: string;
-  withNonce: boolean;
-  tx: { from?: string; to?: string; value?: string; data?: string } | null;
-}) =>
-  [
-    ...getGasEstimateRootKey(),
-    params.addressId || 'none',
-    params.withNonce ? 'withNonce' : 'noNonce',
-    params.tx ? (params.tx.from ?? '') : '__null__',
-    params.tx ? (params.tx.to ?? '') : '__null__',
-    params.tx ? (params.tx.value ?? '') : '__null__',
-    params.tx ? (params.tx.data ?? '') : '__null__',
-  ] as const;
+export const getGasEstimateKey = (params: { addressId: string; withNonce: boolean; tx: GasEstimateTransaction | null }) =>
+  [...getGasEstimateRootKey(), params] as const;
 
 export async function isPendingTxsFull(addressId: string): Promise<boolean> {
   if (!addressId) return false;
@@ -111,11 +99,7 @@ function toTransactionGasEstimate(estimate: GasPricingEstimate): ITransactionGas
   };
 }
 
-export function usePollingGasEstimateAndNonce(
-  tx: { from?: string; to?: string; value?: string; data?: string } | null,
-  withNonce = true,
-  addressIdOverride?: string,
-): ITransactionGasEstimate | null {
+export function usePollingGasEstimateAndNonce(tx: GasEstimateTransaction | null, withNonce = true, addressIdOverride?: string): ITransactionGasEstimate | null {
   const currentAddress = useCurrentAddress();
   const addressId = addressIdOverride ?? currentAddress.data?.id ?? '';
 

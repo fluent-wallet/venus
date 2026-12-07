@@ -249,10 +249,11 @@ describe('EthereumChainProvider', () => {
       maxFeePerGas: '0x2',
       maxPriorityFeePerGas: '0x1',
     });
+    unsigned.payload.accessList = [{ address: SAMPLE_ACCOUNT, storageKeys: [`0x${'00'.repeat(32)}`] }];
 
     const estimate = await provider.estimateFee(unsigned);
 
-    expect(mockProvider.estimateGas).toHaveBeenCalled();
+    expect(mockProvider.estimateGas).toHaveBeenCalledWith(expect.objectContaining({ accessList: unsigned.payload.accessList }));
     expect(estimate.gasLimit).toBe('0x5208');
     expect(estimate.maxFeePerGas).toBe('0x2');
     expect(estimate.maxPriorityFeePerGas).toBe('0x1');
