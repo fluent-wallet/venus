@@ -33,7 +33,7 @@ export class SiteConnectionService {
       const site = await this.findSite(origin);
       const siteNetwork = await this.findSiteNetwork(site, networkType);
 
-      return siteNetwork ? this.networks.getNetworkByCaip2ChainId(siteNetwork.caip2ChainId) : this.networks.getDefaultNetwork(networkType);
+      return siteNetwork ? this.networks.getAvailableNetworkByCaip2ChainId(siteNetwork.caip2ChainId) : this.networks.getDefaultNetwork(networkType);
     });
   }
 
@@ -50,7 +50,9 @@ export class SiteConnectionService {
     return this.database.read(async () => {
       const site = await this.findSite(origin);
       const siteNetwork = await this.findSiteNetwork(site, networkType);
-      const network = siteNetwork ? await this.networks.getNetworkByCaip2ChainId(siteNetwork.caip2ChainId) : await this.networks.getDefaultNetwork(networkType);
+      const network = siteNetwork
+        ? await this.networks.getAvailableNetworkByCaip2ChainId(siteNetwork.caip2ChainId)
+        : await this.networks.getDefaultNetwork(networkType);
       const address = await this.getAuthorizedAddress(site, siteNetwork, network);
 
       return { accountId: site?.accountId ?? null, network, address };
@@ -70,7 +72,7 @@ export class SiteConnectionService {
 
       if (!siteNetwork) return null;
 
-      const network = await this.networks.getNetworkByCaip2ChainId(siteNetwork.caip2ChainId);
+      const network = await this.networks.getAvailableNetworkByCaip2ChainId(siteNetwork.caip2ChainId);
       const address = await this.getAuthorizedAddress(site, siteNetwork, network);
 
       return { accountId: site.accountId, network, address };
@@ -141,7 +143,7 @@ export class SiteConnectionService {
   /** Called after native selection, webpage approval, or an existing chain permission. It never grants account access. */
   async selectNetwork(input: { origin: string; caip2ChainId: string }): Promise<void> {
     const result = await this.database.write(async () => {
-      const network = await this.networks.getNetworkByCaip2ChainId(input.caip2ChainId);
+      const network = await this.networks.getAvailableNetworkByCaip2ChainId(input.caip2ChainId);
       if (!network?.endpoint || !this.chains.getByCaip2ChainId(input.caip2ChainId)) {
         throw new Error('The selected network is unavailable.');
       }
@@ -289,7 +291,7 @@ export class SiteConnectionService {
     const [account, address, network, site] = await Promise.all([
       this.database.get<Account>(TableName.Account).find(input.accountId),
       this.database.get<Address>(TableName.Address).find(input.addressId),
-      this.networks.getNetworkByCaip2ChainId(input.caip2ChainId),
+      this.networks.getAvailableNetworkByCaip2ChainId(input.caip2ChainId),
       this.findSite(input.origin),
     ]);
     const chain = this.chains.getByCaip2ChainId(input.caip2ChainId);

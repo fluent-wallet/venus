@@ -29,6 +29,7 @@ describe('AssetsSyncModule', () => {
       logger: createSilentLogger(),
       container,
       config: {
+        networks: { availableCaip2ChainIds: ['conflux:cfxtest'] },
         eventBus: { assertSerializable: true },
         sync: { assets: { pollIntervalMs: 0 } },
       },

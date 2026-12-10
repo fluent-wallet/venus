@@ -39,9 +39,6 @@ export const WalletConnectModule: RuntimeModule = {
     if (container.isBound(WalletConnectService)) return;
 
     const { projectId, metadata } = readWalletConnectConfig(context);
-    const allowedEip155Chains = Array.isArray(context.config.walletConnect?.allowedEip155Chains)
-      ? context.config.walletConnect?.allowedEip155Chains
-      : undefined;
     const eventBus = container.get<EventBus<CoreEventMap>>(CORE_IDENTIFIERS.EVENT_BUS);
 
     const approvals = container.get<ApprovalService>(CORE_IDENTIFIERS.APPROVALS);
@@ -59,8 +56,6 @@ export const WalletConnectModule: RuntimeModule = {
         logger: context.logger,
         clientFactory,
         closeTransportOnStop: true,
-
-        allowedEip155Chains,
 
         approvals,
         accountService,

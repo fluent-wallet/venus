@@ -15,7 +15,7 @@ type Dependencies = {
     'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
   >;
   accounts: Pick<AccountService, 'getAccountById'>;
-  networks: Pick<NetworkService, 'getNetworkByChain'>;
+  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
   chainRegistry: Pick<IChainRegistry, 'get'>;
   signing: Pick<SigningService, 'signPersonalMessage' | 'signTypedDataV4'>;
   transactions: Pick<TransactionService, 'sendDappTransaction' | 'isPendingTxsFull'>;

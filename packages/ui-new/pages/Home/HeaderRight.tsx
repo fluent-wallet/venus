@@ -1,6 +1,6 @@
 import QrCode from '@assets/icons/qr-code.svg';
 import Settings from '@assets/icons/settings.svg';
-import NetworkIcon from '@components/NetworkIcon';
+import NetworkSwitcherIcon from '@components/NetworkIcon/NetworkSwitcherIcon';
 import { useTheme } from '@react-navigation/native';
 import { ExternalInputHandlerStackName, type HomeStackName, SettingsStackName, type StackScreenProps } from '@router/configs';
 import { useCurrentNetwork } from '@service/network';
@@ -10,7 +10,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 const Network: React.FC = () => {
   const { data: currentNetwork } = useCurrentNetwork();
   if (!currentNetwork) return null;
-  return <NetworkIcon network={currentNetwork} />;
+  return <NetworkSwitcherIcon network={currentNetwork} />;
 };
 
 const HeaderRight: React.FC<{ navigation: StackScreenProps<typeof HomeStackName>['navigation']; onPressNetwork: () => void }> = ({

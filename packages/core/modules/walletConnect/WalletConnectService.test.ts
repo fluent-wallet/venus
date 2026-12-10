@@ -13,6 +13,7 @@ import { createSilentLogger } from '@core/testUtils/mocks';
 import type { IChainRegistry, ISigner } from '@core/types';
 import { ChainType, NetworkType } from '@core/utils/consts';
 import type { WalletKitTypes } from '@reown/walletkit';
+import { getSdkError } from '@walletconnect/utils';
 import { WalletConnectProposalAccounts } from './WalletConnectProposalAccounts';
 import { WalletConnectService } from './WalletConnectService';
 
@@ -258,9 +259,8 @@ describe('WalletConnectService', () => {
       getAddressesByAccountsAndChain: jest.fn(async () => [address]),
     };
     const networkService = options.networkService ?? {
-      getAllNetworks: jest.fn(async () => [ethereumNetwork]),
-      getNetworkByChain: jest.fn(async () => ethereumNetwork),
-      getNetworkByCaip2ChainId: jest.fn(async () => ethereumNetwork),
+      getAvailableNetworks: jest.fn(async () => [ethereumNetwork]),
+      getAvailableNetworkByCaip2ChainId: jest.fn(async () => ethereumNetwork),
       getCurrentNetwork: jest.fn(async () => confluxNetwork),
     };
     const signer: ISigner = { type: 'software', getPrivateKey: () => 'test-key' };
@@ -341,11 +341,13 @@ describe('WalletConnectService', () => {
     expect(await service.getSessions()).toEqual([]);
   });
 
-  it('rejects unsupported methods and invalid transaction params before presenting an approval', async () => {
+  it('rejects unsupported methods, invalid params and unavailable networks before approval', async () => {
     const f = setup();
     await f.service.start();
     f.client.__emit('session_request', { ...signRequest(1), params: { chainId: 'eip155:1', request: { method: 'eth_sign', params: [] } } });
     f.client.__emit('session_request', { ...signRequest(2), params: { chainId: 'eip155:1', request: { method: 'eth_sendTransaction', params: [] } } });
+    f.networkService.getAvailableNetworkByCaip2ChainId.mockResolvedValueOnce(null);
+    f.client.__emit('session_request', signRequest(3));
     await flushPromises();
     expect(f.approvals.activeApproval).toBeNull();
     expect(f.respondSessionRequest).toHaveBeenCalledWith({ topic: 't1', response: { id: 1, jsonrpc: '2.0', error: expect.objectContaining({ code: 4200 }) } });
@@ -353,7 +355,12 @@ describe('WalletConnectService', () => {
       topic: 't1',
       response: { id: 2, jsonrpc: '2.0', error: expect.objectContaining({ code: -32602 }) },
     });
+    expect(f.respondSessionRequest).toHaveBeenCalledWith({
+      topic: 't1',
+      response: { id: 3, jsonrpc: '2.0', error: expect.objectContaining({ code: 4902 }) },
+    });
     expect(f.transactionService.sendDappTransaction).not.toHaveBeenCalled();
+    expect(f.signingService.signPersonalMessage).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -410,13 +417,13 @@ describe('WalletConnectService', () => {
     expect(f.signingService.signPersonalMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects proposals with no configured requested chain without presenting them', async () => {
+  it('rejects proposals outside the available wallet networks without presenting them', async () => {
     const f = setup();
     await f.service.start();
     f.client.__emit('session_proposal', makeProposal({ id: 123, chains: ['eip155:999'] }));
     await flushPromises();
     expect(f.approvals.activeApproval).toBeNull();
-    expect(f.rejectSession).toHaveBeenCalledTimes(1);
+    expect(f.rejectSession).toHaveBeenCalledWith({ id: 123, reason: getSdkError('UNSUPPORTED_CHAINS') });
     expect(f.approveSession).not.toHaveBeenCalled();
   });
 
@@ -642,7 +649,7 @@ describe('WalletConnectService', () => {
     approved.namespaces.eip155.methods.push('eth_blockNumber');
     let activeSessions: Record<string, ReturnType<typeof session>> = { t1: approved };
     const { client, respondSessionRequest } = createMockClient({ getActiveSessions: () => activeSessions });
-    const getNetworkByCaip2ChainId = jest.fn(async (caip2ChainId: string): Promise<INetwork | null> => {
+    const getAvailableNetworkByCaip2ChainId = jest.fn(async (caip2ChainId: string): Promise<INetwork | null> => {
       if (caip2ChainId !== 'eip155:1' && caip2ChainId !== 'eip155:1030') return null;
       const chainId = BigInt(caip2ChainId.slice('eip155:'.length));
       return createNetwork({
@@ -663,7 +670,11 @@ describe('WalletConnectService', () => {
     const externalRequest = jest.fn();
     const { service } = setup({
       client,
-      networkService: { getCurrentNetwork, getNetworkByCaip2ChainId },
+      networkService: {
+        getAvailableNetworks: jest.fn(async () => [ethereumNetwork, createNetwork({ caip2ChainId: 'eip155:1030', chainId: '0x406', netId: 1030 })]),
+        getCurrentNetwork,
+        getAvailableNetworkByCaip2ChainId,
+      },
       approvals: { request: externalRequest, cancel: jest.fn(), stop: jest.fn() } as any,
       chainRegistry: { get: get as unknown as IChainRegistry['get'] },
     });

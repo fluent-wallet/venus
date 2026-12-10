@@ -9,7 +9,7 @@ export type NetworksQuery = UseQueryResult<INetwork[]>;
 // Key helpers
 export const getNetworkRootKey = () => ['network'] as const;
 export const getCurrentNetworkKey = () => ['network', 'current'] as const;
-export const getNetworkListKey = () => ['network', 'all'] as const;
+export const getNetworkListKey = () => ['network', 'available'] as const;
 
 /**
  * Fetch the currently selected network.
@@ -25,7 +25,7 @@ export function useCurrentNetwork(): NetworkQuery {
 }
 
 /**
- * Fetch all networks.
+ * Fetch networks available to this wallet build.
  * @example
  * const { data: networks } = useNetworks();
  */
@@ -33,7 +33,7 @@ export function useNetworks(): NetworksQuery {
   const service = getNetworkService();
   return useQuery({
     queryKey: getNetworkListKey(),
-    queryFn: () => service.getAllNetworks(),
+    queryFn: () => service.getAvailableNetworks(),
   });
 }
 

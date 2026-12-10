@@ -60,7 +60,7 @@ function setup(get: jest.Mock) {
     selectNetwork: jest.fn(),
     disconnect: jest.fn(),
   };
-  const networks = { getDefaultNetwork, getNetworkByChain: jest.fn(async () => null) };
+  const networks = { getDefaultNetwork, getAvailableNetworkByChain: jest.fn(async () => null) };
   const logger = createSilentLogger();
   const dappRpc = new DappRpcService({
     chainRegistry: { get: get as IChainRegistry['get'] },
@@ -126,7 +126,7 @@ it('starts with each protocol default and reads its effective network after the 
   }
 });
 
-it('serves local chain state, forwards node results and errors, and blocks unlisted methods', async () => {
+it('serves local chain state, forwards node results and errors, and rejects unsupported requests', async () => {
   const rpcError = { code: -32602, message: 'Invalid address', data: { parameter: 'address' } };
   const fetchFn = jest
     .fn()
@@ -157,6 +157,11 @@ it('serves local chain state, forwards node results and errors, and blocks unlis
     });
     expect(connections.getProviderNetwork).not.toHaveBeenCalled();
     expect(fetchFn).not.toHaveBeenCalled();
+
+    await expect(provider.handleMessage(query('document', 'ethereum', 'wallet_switchEthereumChain', [{ chainId: '0x406' }]), sender)).resolves.toMatchObject({
+      response: { error: { code: 4902 } },
+    });
+    expect(connections.selectNetwork).not.toHaveBeenCalled();
 
     await expect(provider.handleMessage(query('document', 'ethereum', 'eth_requestAccounts'), sender)).resolves.toMatchObject({
       response: { error: { code: -32002, message: 'The tab is not active' } },

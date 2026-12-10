@@ -31,7 +31,7 @@ type BrowserDependencies = {
     SiteConnectionService,
     'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
   >;
-  networks: Pick<NetworkService, 'getNetworkByChain'>;
+  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
 };
 
 function createEthereumQueries<Info>(chainRegistry: Pick<IChainRegistry, 'get'>, getNetwork: (info: Info) => Promise<INetwork>): readonly RpcMethod<Info>[] {

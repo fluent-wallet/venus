@@ -6,8 +6,9 @@ import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
+import type { RuntimeConfig } from '@core/runtime/types';
 import { seedNetwork } from '@core/testUtils/fixtures';
-import { NetworkType } from '@core/utils/consts';
+import { Networks, NetworkType } from '@core/utils/consts';
 import { Container } from 'inversify';
 import { NetworkService } from './NetworkService';
 
@@ -16,14 +17,17 @@ describe('NetworkService', () => {
   let database: Database;
   let service: NetworkService;
   let eventBus: InMemoryEventBus<CoreEventMap>;
+  let runtimeConfig: RuntimeConfig;
 
   beforeEach(() => {
     container = new Container({ defaultScope: 'Transient' });
     database = mockDatabase();
     eventBus = new InMemoryEventBus<CoreEventMap>();
+    runtimeConfig = { networks: { availableCaip2ChainIds: Object.values(Networks).map((network) => network.caip2ChainId) } };
 
     container.bind<Database>(CORE_IDENTIFIERS.DB).toConstantValue(database);
     container.bind(CORE_IDENTIFIERS.EVENT_BUS).toConstantValue(eventBus);
+    container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue(runtimeConfig);
     container.bind(NetworkService).toSelf();
 
     service = container.get(NetworkService);
@@ -68,8 +72,8 @@ describe('NetworkService', () => {
 
     expect(firstRecord).toBeDefined();
     expect(secondRecord).toBeDefined();
-    expect(firstRecord!.selected).toBe(false);
-    expect(secondRecord!.selected).toBe(true);
+    expect(firstRecord?.selected).toBe(false);
+    expect(secondRecord?.selected).toBe(true);
   });
 
   it('uses the Conflux mainnets as defaults when a testnet is selected', async () => {

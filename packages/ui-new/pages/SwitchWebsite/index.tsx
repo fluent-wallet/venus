@@ -1,5 +1,5 @@
 import ArrowRight from '@assets/icons/arrow-right2.svg';
-import NetworkIcon from '@components/NetworkIcon';
+import NetworkSwitcherIcon from '@components/NetworkIcon/NetworkSwitcherIcon';
 import { SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import AccountField from '@modules/ConnectDapp/AccountField';
@@ -61,7 +61,7 @@ export default function SwitchWebsite({ navigation, route }: StackScreenProps<ty
             <Text style={[styles.label, { color: colors.textSecondary }]}>{t('browser.networkSelected')}</Text>
             <View style={styles.valueRow}>
               <View style={styles.networkIcon}>
-                <NetworkIcon network={network} />
+                <NetworkSwitcherIcon network={network} />
               </View>
               <Text numberOfLines={1} style={[styles.value, { color: colors.textPrimary }]}>
                 {network.name}

@@ -2,7 +2,7 @@ import ArrowLeft from '@assets/icons/arrow-left.svg';
 import BrowserDisconnected from '@assets/icons/browser-disconnected.svg';
 import Clear from '@assets/icons/clear.svg';
 import Search from '@assets/icons/search.svg';
-import NetworkIcon from '@components/NetworkIcon';
+import NetworkSwitcherIcon from '@components/NetworkIcon/NetworkSwitcherIcon';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
 import type { INetwork } from '@service/core';
@@ -125,7 +125,7 @@ export function BrowserToolbar({
               testID="site-connection"
               style={({ pressed }) => [styles.connection, { borderColor: colors.borderThird, backgroundColor: pressed ? colors.underlay : 'transparent' }]}
             >
-              {isConnected && network ? <NetworkIcon network={network} /> : <BrowserDisconnected />}
+              {isConnected && network ? <NetworkSwitcherIcon network={network} /> : <BrowserDisconnected />}
             </Pressable>
           </>
         )}

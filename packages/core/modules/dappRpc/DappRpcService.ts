@@ -21,7 +21,7 @@ export type DappRpcDependencies = {
     SiteConnectionService,
     'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
   >;
-  networks: Pick<NetworkService, 'getNetworkByChain'>;
+  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
   accounts: Pick<AccountService, 'getAccountById'>;
   approvals: ApprovalService;
   signing: Pick<SigningService, 'getSigner' | 'signPersonalMessage' | 'signTypedDataV4'>;

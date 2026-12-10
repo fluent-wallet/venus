@@ -4,6 +4,7 @@ import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
+import type { RuntimeConfig } from '@core/runtime/types';
 import { Networks, NetworkType } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
@@ -23,32 +24,67 @@ export class NetworkService {
   @optional()
   private readonly eventBus?: EventBus<CoreEventMap>;
 
+  @inject(CORE_IDENTIFIERS.CONFIG)
+  @optional()
+  private readonly runtimeConfig?: RuntimeConfig;
+
   async getAllNetworks(): Promise<INetwork[]> {
     const networks = await this.database.get<Network>(TableName.Network).query().fetch();
     return networks.map((network) => this.toInterface(network));
   }
 
+  /** Networks exposed to product and protocol entry points for this wallet build. */
+  async getAvailableNetworks(): Promise<INetwork[]> {
+    const networks = await this.getAllNetworks();
+    return networks.filter((network) => this.isNetworkAvailable(network.caip2ChainId));
+  }
+
+  private isNetworkAvailable(caip2ChainId: string): boolean {
+    const configured = this.runtimeConfig?.networks?.availableCaip2ChainIds ?? [Networks['Conflux eSpace'].caip2ChainId];
+    return configured.includes(caip2ChainId);
+  }
+
+  async getAvailableNetworkByCaip2ChainId(caip2ChainId: string): Promise<INetwork | null> {
+    if (!this.isNetworkAvailable(caip2ChainId)) return null;
+    return this.getNetworkByCaip2ChainId(caip2ChainId);
+  }
+
+  async getAvailableNetworkByChain(networkType: NetworkType, chainId: string): Promise<INetwork | null> {
+    const network = await this.getNetworkByChain(networkType, chainId);
+    return network && this.isNetworkAvailable(network.caip2ChainId) ? network : null;
+  }
+
   async getCurrentNetwork(): Promise<INetwork> {
-    let selected = await this.getSelectedNetworkModel();
-    if (!selected) {
-      selected = await this.database.write(async () => {
-        const current = await this.getSelectedNetworkModel();
-        if (current) return current;
+    const selected = await this.getSelectedNetworkModel();
+    if (selected && this.isNetworkAvailable(selected.caip2ChainId)) return this.toInterface(selected);
 
-        const fallback = await this.chooseFallbackNetwork();
-        await fallback.update((record) => {
+    const result = await this.database.write(async () => {
+      const current = await this.getSelectedNetworkModel();
+      if (current && this.isNetworkAvailable(current.caip2ChainId)) return { network: this.toInterface(current), changed: false };
+
+      const fallback = await this.chooseFallbackNetwork();
+      const selectedNetworks = await this.database.get<Network>(TableName.Network).query(Q.where('selected', true)).fetch();
+      await this.database.batch(
+        ...selectedNetworks.map((network) =>
+          network.prepareUpdate((record) => {
+            record.selected = false;
+          }),
+        ),
+        fallback.prepareUpdate((record) => {
           record.selected = true;
-        });
-        return fallback;
-      });
-    }
+        }),
+      );
+      return { network: this.toInterface(fallback), changed: true };
+    });
 
-    return this.toInterface(selected);
+    if (result.changed) this.eventBus?.emit('network/current-changed', { network: result.network });
+    return result.network;
   }
 
   async switchNetwork(networkId: string): Promise<void> {
     const network = await this.database.write(async () => {
       const target = await this.findNetworkOrThrow(networkId);
+      if (!this.isNetworkAvailable(target.caip2ChainId)) throw new Error(`Network ${networkId} is not available.`);
       if (target.selected) return null;
 
       const currentlySelected = await this.database.get<Network>(TableName.Network).query(Q.where('selected', true)).fetch();
@@ -72,7 +108,7 @@ export class NetworkService {
   }
 
   async getDefaultNetwork(networkType: NetworkType): Promise<INetwork | null> {
-    const network = await this.getNetworkByCaip2ChainId(defaultCaip2ChainIds[networkType]);
+    const network = await this.getAvailableNetworkByCaip2ChainId(defaultCaip2ChainIds[networkType]);
     return network?.endpoint ? network : null;
   }
 
@@ -97,13 +133,15 @@ export class NetworkService {
 
   private async chooseFallbackNetwork(): Promise<Network> {
     const networks = await this.database.get<Network>(TableName.Network).query().fetch();
+    if (!networks.length) throw new Error('No networks configured.');
 
-    if (!networks.length) {
-      throw new Error('No networks configured.');
+    const availableNetworks = networks.filter((network) => this.isNetworkAvailable(network.caip2ChainId));
+    if (!availableNetworks.length) {
+      throw new Error('No networks are available for this wallet build.');
     }
 
-    const builtin = networks.find((network) => network.builtin);
-    return builtin ?? networks[0];
+    const builtin = availableNetworks.find((network) => network.builtin);
+    return builtin ?? availableNetworks[0];
   }
 
   private async findNetworkOrThrow(networkId: string): Promise<Network> {

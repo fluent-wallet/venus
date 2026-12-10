@@ -35,14 +35,14 @@ function getRequestedChainId(params: unknown): string {
 }
 
 export function createSwitchChainHandler(
-  networks: Pick<NetworkService, 'getNetworkByChain'>,
+  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>,
   connections: Pick<SiteConnectionService, 'getProviderNetwork' | 'hasChainPermission' | 'selectNetwork'>,
   networkType: NetworkType,
   method: string,
 ) {
   return async (params: unknown, { origin }: Pick<RpcRequestInfo, 'origin'>, requestApproval: SiteRequestApproval): Promise<null> => {
     const chainId = getRequestedChainId(params);
-    const network = await networks.getNetworkByChain(networkType, chainId);
+    const network = await networks.getAvailableNetworkByChain(networkType, chainId);
     if (!network) throw new CoreError({ code: SWITCH_CHAIN_NOT_FOUND, message: `Unrecognized chain ID "${chainId}".` });
     if (!network.endpoint) throw new Error('The requested network has no RPC endpoint.');
 

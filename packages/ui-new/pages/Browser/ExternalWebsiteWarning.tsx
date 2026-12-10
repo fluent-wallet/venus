@@ -1,12 +1,16 @@
-import ExternalWebsiteIllustration from '@assets/images/browser-external-website.svg';
 import Button from '@components/Button';
 import Checkbox from '@components/Checkbox';
 import Sheet, { SheetBody, SheetFooter, SheetHandle, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
+import { useNetworks } from '@service/network';
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { DappLogo } from '../Home/DappLogo';
+import { type BuiltInDapp, findBuiltInDapp, getDappSupportedNetworks } from '../Home/dapps';
+import { BrowserSiteIcon } from './BrowserSiteIcon';
+import { DappSupportedNetworks } from './DappSupportedNetworks';
 
 type Props = {
   url: string | null;
@@ -19,6 +23,7 @@ export default function ExternalWebsiteWarning({ url, isVisible = true, onConfir
   const { colors } = useTheme();
   const [showNotice, setShowNotice] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const dapp = url ? findBuiltInDapp(url) : undefined;
 
   const cancel = () => {
     onCancel();
@@ -48,11 +53,11 @@ export default function ExternalWebsiteWarning({ url, isVisible = true, onConfir
         <WarningContent
           key={url}
           url={url}
+          dapp={dapp}
           showNotice={showNotice}
           onShowNotice={() => setShowNotice(true)}
           isConfirming={isConfirming}
           onConfirm={confirm}
-          onCancel={cancel}
         />
       )}
     </Sheet>
@@ -61,152 +66,161 @@ export default function ExternalWebsiteWarning({ url, isVisible = true, onConfir
 
 type WarningContentProps = {
   url: string;
+  dapp: BuiltInDapp | undefined;
   showNotice: boolean;
   onShowNotice: () => void;
   isConfirming: boolean;
   onConfirm: (dontRemind: boolean) => Promise<void>;
-  onCancel: () => void;
 };
 
-function WarningContent({ url, showNotice, onShowNotice, isConfirming, onConfirm, onCancel }: WarningContentProps) {
-  const { colors } = useTheme();
+function WarningContent({ url, dapp, showNotice, onShowNotice, isConfirming, onConfirm }: WarningContentProps) {
+  const { colors, palette } = useTheme();
   const { t } = useTranslation();
+  const { data: networks = [] } = useNetworks();
+  const [acceptedRisk, setAcceptedRisk] = useState(true);
   const [dontRemind, setDontRemind] = useState(false);
-  const hostname = new URL(url).hostname;
+
+  if (showNotice) {
+    return (
+      <>
+        <SheetHandle />
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
+          {t('browser.externalWebsite.riskNotice')}
+        </Text>
+        <SheetScrollView contentContainerStyle={styles.noticeContent}>
+          <SheetBody style={styles.notice}>
+            {(['terms', 'disclaimer', 'risks'] as const).map((paragraph) => (
+              <Text key={paragraph} style={[styles.noticeParagraph, { color: colors.textPrimary }]}>
+                {t(`browser.externalWebsite.${paragraph}`)}
+              </Text>
+            ))}
+          </SheetBody>
+        </SheetScrollView>
+        <SheetFooter>
+          <Button loading={isConfirming} style={styles.confirmButton} onPress={() => onConfirm(dontRemind)} testID="browser-agree-risk">
+            {t('browser.externalWebsite.agree')}
+          </Button>
+        </SheetFooter>
+      </>
+    );
+  }
 
   return (
     <>
       <SheetHandle />
       <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
-        {t(showNotice ? 'browser.externalWebsite.riskNotice' : 'browser.externalWebsite.title')}
+        {t('browser.externalWebsite.title')}
       </Text>
-      <SheetScrollView key={showNotice ? 'notice' : 'warning'} contentContainerStyle={styles.scrollContent}>
-        <SheetBody>
-          {showNotice ? (
-            <View style={styles.notice}>
-              {(['terms', 'disclaimer', 'risks'] as const).map((paragraph) => (
-                <Text key={paragraph} style={[styles.description, { color: colors.textPrimary }]}>
-                  {t(`browser.externalWebsite.${paragraph}`)}
-                </Text>
-              ))}
+      <SheetScrollView key="warning" contentContainerStyle={styles.scrollContent}>
+        <SheetBody style={styles.warningBody}>
+          <View style={styles.website}>
+            {dapp ? <DappLogo id={dapp.id} /> : <BrowserSiteIcon />}
+            <View style={styles.websiteDetails}>
+              <Text style={[styles.name, { color: colors.textPrimary }]}>{dapp?.name ?? url}</Text>
+              {dapp && <Text style={[styles.description, { color: colors.textPrimary }]}>{t(dapp.descriptionKey)}</Text>}
             </View>
-          ) : (
-            <>
-              <View style={styles.website}>
-                <ExternalWebsiteIllustration />
-                <Text selectable style={[styles.domain, { color: colors.textPrimary }]}>
-                  {hostname}
-                </Text>
-              </View>
-              <Text style={[styles.description, { color: colors.textPrimary }]}>
+          </View>
+          <View style={[styles.divider, { backgroundColor: colors.borderFourth }]} />
+          <View style={styles.body}>
+            {dapp && <DappSupportedNetworks networks={getDappSupportedNetworks(dapp, networks)} />}
+            <View style={styles.disclaimer}>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('browser.externalWebsite.disclaimerTitle')}</Text>
+              <Text style={[styles.description, { color: colors.textPrimary }]}>{t('browser.externalWebsite.shortDisclaimer')}</Text>
+            </View>
+          </View>
+          <View style={styles.preferences}>
+            <View style={styles.checkboxRow}>
+              <Checkbox
+                accessibilityRole="checkbox"
+                accessibilityLabel={t('browser.externalWebsite.acceptRiskLabel')}
+                accessibilityState={{ checked: acceptedRisk }}
+                checked={acceptedRisk}
+                onChange={setAcceptedRisk}
+                disabled={isConfirming}
+                checkColor={colors.textThird}
+                hitSlop={8}
+                testID="browser-accept-risk"
+                style={[styles.acceptCheckbox, { backgroundColor: acceptedRisk ? palette.green4 : 'transparent', borderColor: palette.green4 }]}
+              />
+              <Text
+                onPress={isConfirming ? undefined : () => setAcceptedRisk((checked) => !checked)}
+                style={[styles.checkboxLabel, { color: colors.textPrimary }]}
+              >
                 <Trans
-                  i18nKey="browser.externalWebsite.description"
+                  i18nKey="browser.externalWebsite.acceptRisk"
                   components={{
                     notice: (
                       <Text
                         key="risk-notice"
                         accessibilityRole="link"
-                        onPress={isConfirming ? undefined : onShowNotice}
+                        testID="browser-risk-notice"
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          if (!isConfirming) onShowNotice();
+                        }}
                         style={[styles.noticeLink, { color: colors.textNotice }]}
                       />
                     ),
                   }}
                 />
               </Text>
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityLabel={t('browser.externalWebsite.dontRemind')}
-                accessibilityState={{ checked: dontRemind }}
-                disabled={isConfirming}
-                onPress={() => setDontRemind((checked) => !checked)}
-                style={styles.checkboxRow}
-              >
-                <Checkbox
-                  checked={dontRemind}
-                  checkColor={colors.textThird}
-                  style={[styles.checkbox, { backgroundColor: dontRemind ? colors.up : 'transparent' }]}
-                  pointerEvents="none"
-                />
-                <Text style={[styles.checkboxLabel, { color: colors.textPrimary }]}>{t('browser.externalWebsite.dontRemind')}</Text>
-              </Pressable>
-            </>
-          )}
+            </View>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityLabel={t('browser.externalWebsite.dontRemind')}
+              accessibilityState={{ checked: dontRemind }}
+              disabled={isConfirming}
+              onPress={() => setDontRemind((checked) => !checked)}
+              style={styles.checkboxRow}
+              testID="browser-dont-remind"
+            >
+              <Checkbox
+                checked={dontRemind}
+                checkColor={colors.textThird}
+                style={{ backgroundColor: dontRemind ? palette.green4 : 'transparent', borderColor: palette.green4 }}
+                pointerEvents="none"
+              />
+              <Text style={[styles.checkboxLabel, { color: colors.textPrimary }]}>{t('browser.externalWebsite.dontRemind')}</Text>
+            </Pressable>
+          </View>
         </SheetBody>
       </SheetScrollView>
       <SheetFooter>
-        <Button loading={isConfirming} style={styles.confirmButton} onPress={() => onConfirm(dontRemind)}>
-          {t(showNotice ? 'browser.externalWebsite.agree' : 'common.confirm')}
+        <Button
+          loading={isConfirming}
+          disabled={!acceptedRisk}
+          style={styles.confirmButton}
+          testID="browser-continue"
+          onPress={() => {
+            if (acceptedRisk) onConfirm(dontRemind);
+          }}
+        >
+          {t('browser.externalWebsite.continue')}
         </Button>
-        {!showNotice && (
-          <Pressable accessibilityRole="button" disabled={isConfirming} onPress={onCancel} style={styles.cancelButton}>
-            <Text style={[styles.description, { color: colors.textPrimary }]}>{t('common.cancel')}</Text>
-          </Pressable>
-        )}
       </SheetFooter>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  title: {
-    fontSize: 20,
-    fontWeight: '600',
-    lineHeight: 26,
-    textAlign: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 24,
-  },
-  scrollContent: {
-    paddingBottom: 8,
-  },
-  website: {
-    alignItems: 'center',
-    gap: 16,
-    marginBottom: 16,
-  },
-  domain: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  description: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '300',
-  },
-  noticeLink: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '600',
-  },
-  notice: {
-    gap: 24,
-  },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    marginTop: 24,
-    paddingVertical: 8,
-  },
-  checkboxLabel: {
-    flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '300',
-  },
-  checkbox: {
-    borderRadius: 4.8,
-    borderWidth: 2.4,
-  },
-  confirmButton: {
-    height: 48,
-  },
-  cancelButton: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
+  title: { fontSize: 16, fontWeight: '600', lineHeight: 24, textAlign: 'center', paddingHorizontal: 16, paddingVertical: 8 },
+  website: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  websiteDetails: { flex: 1, minWidth: 0, minHeight: 40, justifyContent: 'center', gap: 5 },
+  name: { fontSize: 16, lineHeight: 20, fontWeight: '600' },
+  description: { fontSize: 14, lineHeight: 18 },
+  divider: { height: 1, marginHorizontal: -16 },
+  warningBody: { gap: 24 },
+  body: { gap: 16 },
+  label: { fontSize: 14, lineHeight: 20, fontWeight: '300' },
+  disclaimer: { gap: 8 },
+  preferences: { gap: 16 },
+  checkboxRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  checkboxLabel: { flex: 1, fontSize: 14, lineHeight: 20 },
+  acceptCheckbox: { borderRadius: 4.8, borderWidth: 2.4 },
+  noticeLink: { fontWeight: '700' },
+  confirmButton: { height: 48 },
+  scrollContent: { paddingTop: 16, paddingBottom: 8 },
+  noticeContent: { paddingTop: 16, paddingBottom: 8 },
+  notice: { gap: 24 },
+  noticeParagraph: { fontSize: 16, lineHeight: 20, fontWeight: '300' },
 });

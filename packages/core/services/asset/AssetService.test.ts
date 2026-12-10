@@ -124,6 +124,7 @@ describe('AssetService', () => {
     expect(readBalancesSpy.mock.calls[0]?.[1]).toHaveLength(2);
     expect(discoveryRegistry.discoverFungibleAssets).toHaveBeenCalledWith(expect.objectContaining({ address: address.address }));
     const { network: mainnet } = await seedNetwork(database, { definitionKey: 'Conflux Mainnet', selected: false });
+    container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue({ networks: { availableCaip2ChainIds: [mainnet.caip2ChainId] } });
     await container.get(NetworkService).switchNetwork(mainnet.id);
     await expect(service.getAssetsByAddress(address.id)).resolves.toEqual(assets);
     await expect(service.getAssetBalance(address.id, tokenAsset.id)).resolves.toBe('2');

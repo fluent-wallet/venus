@@ -22,7 +22,7 @@ type BrowserDependencies = {
     SiteConnectionService,
     'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
   >;
-  networks: Pick<NetworkService, 'getNetworkByChain'>;
+  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
 };
 
 export function createConfluxMethods<Info>(

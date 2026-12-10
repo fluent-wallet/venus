@@ -223,6 +223,7 @@ describe('TransactionService', () => {
     await seedNativeAsset({ database, network, assetRule });
 
     const { network: homepageNetwork } = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    runtimeConfig.networks = { availableCaip2ChainIds: [homepageNetwork.caip2ChainId] };
     await container.get(NetworkService).switchNetwork(homepageNetwork.id);
 
     const input: SendTransactionInput = {

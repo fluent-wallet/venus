@@ -42,10 +42,9 @@ export type WalletConnectServiceOptions = {
   logger: Logger;
   clientFactory: () => Promise<Client>;
   closeTransportOnStop: boolean;
-  allowedEip155Chains?: string[];
   approvals: ApprovalService;
   accountService: Pick<AccountService, 'getCurrentAccount' | 'getAccountById'>;
-  networkService: Pick<NetworkService, 'getAllNetworks' | 'getNetworkByCaip2ChainId'>;
+  networkService: Pick<NetworkService, 'getAvailableNetworks' | 'getAvailableNetworkByCaip2ChainId'>;
   proposalAccounts: WalletConnectProposalAccounts;
   permissions: Pick<AccountPermissionService, 'getApprovedAddresses' | 'getConnectionKeys' | 'grant' | 'revoke'>;
   dappRpc: Pick<DappRpcService, 'createMethods'>;
@@ -412,8 +411,8 @@ export class WalletConnectService {
   }
 
   private async getRequestNetwork({ chainId }: WalletConnectRpcInfo) {
-    const network = await this.options.networkService.getNetworkByCaip2ChainId(chainId);
-    if (!network || network.networkType !== NetworkType.Ethereum) throw new RpcRequestError(unrecognizedChain);
+    const network = await this.options.networkService.getAvailableNetworkByCaip2ChainId(chainId);
+    if (!network?.endpoint || network.networkType !== NetworkType.Ethereum) throw new RpcRequestError(unrecognizedChain);
     return network;
   }
 
@@ -431,10 +430,8 @@ export class WalletConnectService {
   }
 
   private async getSupportedChains(): Promise<string[]> {
-    const networks = await this.options.networkService.getAllNetworks();
-    const chains = networks.filter((network) => network.networkType === NetworkType.Ethereum).map((network) => network.caip2ChainId);
-    const allowed = this.options.allowedEip155Chains;
-    return allowed?.length ? chains.filter((chain) => allowed.includes(chain)) : chains;
+    const networks = await this.options.networkService.getAvailableNetworks();
+    return networks.filter((network) => network.endpoint && network.networkType === NetworkType.Ethereum).map((network) => network.caip2ChainId);
   }
 
   private replayPending(): void {
