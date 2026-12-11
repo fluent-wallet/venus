@@ -5,7 +5,7 @@ import { getAccountService, getAddressService } from './core';
 export function useConnectionAccounts(caip2ChainId: string, addressIds?: string[]) {
   return useQuery({
     queryKey: ['account', 'connectionAddresses', caip2ChainId, addressIds ?? null],
-    queryFn: async (): Promise<Array<AccountListItem & { caip2ChainId: string }>> => {
+    queryFn: async (): Promise<Array<AccountListItem & { addressId: string; caip2ChainId: string }>> => {
       const accounts = await getAccountService().listAccounts({ includeHidden: true });
       const addresses = addressIds
         ? await Promise.all(addressIds.map((addressId) => getAddressService().getAddressById(addressId)))

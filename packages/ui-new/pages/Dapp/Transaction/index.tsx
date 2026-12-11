@@ -18,7 +18,7 @@ import SendAsset from '@pages/SendTransaction/Step4Confirm/SendAsset';
 import { useHardwareSigningUiState } from '@pages/SendTransaction/Step4Confirm/useHardwareSigningUiState';
 import { useTheme } from '@react-navigation/native';
 import type { DappTransactionStackName, StackScreenProps } from '@router/configs';
-import { isSigningCanceledError, useRpcApproval } from '@service/approval';
+import { type EthereumApprovalInput, isSigningCanceledError, useRpcApproval } from '@service/approval';
 import { useAssetsOfAddress } from '@service/asset';
 import { getAssetService, getTransactionService } from '@service/core';
 import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavailable';
@@ -169,7 +169,7 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
 
     try {
       const gasPriceOrMaxFee = getGasSettingPrimaryFee(gasEstimate.gasSetting);
-      const transaction = {
+      const transaction: NonNullable<EthereumApprovalInput['transaction']> = {
         data: txData || '0x',
         gas: gasEstimate.advanceSetting ? OxHex.fromNumber(BigInt(gasEstimate.advanceSetting.gasLimit)) : undefined,
         nonce: gasEstimate.advanceSetting?.nonce != null ? OxHex.fromNumber(gasEstimate.advanceSetting.nonce) : undefined,

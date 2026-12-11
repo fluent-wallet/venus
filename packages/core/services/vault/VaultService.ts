@@ -512,7 +512,7 @@ export class VaultService {
       const accountIds = plan.accounts.map((account) => account.id);
       const permissions = await this.accountPermissions.prepareAccountRemoval(accountIds);
       const removal = await this.siteConnections.prepareAccountRemoval(accountIds);
-      await this.database.batch(...this.toVaultDeletionOperations(plan), ...permissions.operations, ...removal.operations);
+      await this.database.batch(...this.toVaultDeletionOperations(plan), ...permissions.operations, ...removal.prepareUpdates());
       return { origins: removal.origins, accountIds, connectionKeys: permissions.connectionKeys };
     });
     for (const origin of removed.origins) this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });

@@ -1,6 +1,6 @@
 import ConnectDapp from '@modules/ConnectDapp';
 import type { StackScreenProps, SwitchWebsiteNetworkStackName } from '@router/configs';
-import { useApproval } from '@service/approval';
+import { useNetworkSwitchApproval } from '@service/approval';
 import { useBrowserSiteIcon } from '@service/browserTabs';
 import { useNetworks } from '@service/network';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ export default function SwitchWebsiteNetwork({ route }: StackScreenProps<typeof 
   const { data: iconUrl } = useBrowserSiteIcon(request.origin);
   const { t } = useTranslation();
   const network = networks.find((network) => network.caip2ChainId === request.caip2ChainId);
-  const approval = useApproval(approvalId);
+  const approval = useNetworkSwitchApproval(approvalId);
 
   return (
     <ConnectDapp
@@ -20,7 +20,7 @@ export default function SwitchWebsiteNetwork({ route }: StackScreenProps<typeof 
       icons={iconUrl ? [iconUrl] : []}
       description={t('browser.switchNetworkDescription')}
       approveLabel={t('browser.switchNetwork')}
-      networks={network ? [{ id: network.id, icon: network.icon ?? '', name: network.name }] : []}
+      networks={network ? [network] : []}
       onApprove={() => {
         if (!network || approval.processing) return;
         void approval.approve().catch(console.warn);

@@ -1,19 +1,22 @@
+import ArrowRight from '@assets/icons/arrow-right2.svg';
 import Button from '@components/Button';
-import Icon from '@components/Icon';
-import { SheetBody, SheetFooter, SheetHandle, SheetScrollView } from '@components/Sheet';
+import NetworkIcon from '@components/NetworkIcon';
+import { SheetBody, SheetFooter, SheetHandle, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
+import type { INetwork } from '@service/core';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, View } from 'react-native';
-import AccountField from './AccountField';
+import { Pressable, StyleSheet, View } from 'react-native';
+import AccountField, { type ConnectionAccountSummary } from './AccountField';
 
 type Props = {
   name: string;
   url: string;
   icons: string[];
-  account?: { name: string; address: string; onSelect: () => void };
-  networks: Array<{ id: string; icon: string; name: string }>;
+  accounts?: { items: ConnectionAccountSummary[]; onSelect: () => void };
+  networks: Array<Pick<INetwork, 'id' | 'icon' | 'name' | 'caip2ChainId'>>;
+  onSelectNetworks?: () => void;
   description?: string;
   approveLabel?: string;
   onApprove: () => void;
@@ -27,8 +30,9 @@ export default function ConnectDapp({
   name,
   url,
   icons,
-  account,
+  accounts,
   networks,
+  onSelectNetworks,
   description,
   approveLabel,
   onApprove,
@@ -42,10 +46,10 @@ export default function ConnectDapp({
   const isHTTPS = url.startsWith('https://');
   return (
     <View style={styles.container} collapsable={false}>
-      <SheetHandle />
+      {accounts ? <SheetHeader title={t('common.connect')} /> : <SheetHandle />}
       <SheetScrollView>
         <SheetBody>
-          <View style={styles.info}>
+          <View style={[styles.info, accounts && styles.connectionInfo]}>
             <Image source={icons[0]} style={styles.icon} />
             <Text style={[styles.textStrong, styles.name, { color: colors.textPrimary }]}>{name}</Text>
             <Text style={[styles.describe, { color: colors.textPrimary }]}>{description ?? t('wc.proposal.describe')}</Text>
@@ -54,25 +58,37 @@ export default function ConnectDapp({
               <Text style={{ color: isHTTPS ? colors.up : colors.down, textDecorationLine: isHTTPS ? 'none' : 'underline' }}>{url}</Text>
             </View>
           </View>
-          {account && <AccountField accountName={account.name} address={account.address} onSelect={account.onSelect} />}
+          {accounts && <AccountField accounts={accounts.items} onSelect={accounts.onSelect} disabled={approving || rejecting} />}
           <View style={styles.networkWarp}>
             <Text style={[styles.label, { color: colors.textSecondary }]}>{t('common.network')}</Text>
-            <View style={styles.network}>
-              {networks.map((network) => (
-                <Icon source={network.icon} width={22} height={22} style={{ borderRadius: 11 }} key={network.id} />
+            <Pressable
+              accessibilityRole={onSelectNetworks ? 'button' : undefined}
+              testID="connection-networks"
+              onPress={onSelectNetworks}
+              disabled={!onSelectNetworks || approving || rejecting}
+              style={[styles.network, onSelectNetworks && [styles.networkField, { borderColor: colors.borderFourth }]]}
+            >
+              {networks.slice(0, 9).map((network) => (
+                <NetworkIcon network={network} size={22} key={network.caip2ChainId} />
               ))}
-              {networks.length === 1 && <Text style={{ color: colors.textPrimary }}>{networks[0]?.name}</Text>}
-            </View>
+              {networks.length === 1 && <Text style={[styles.networkName, { color: colors.textPrimary }]}>{networks[0]?.name}</Text>}
+              {networks.length > 9 && <Text style={{ color: colors.textSecondary }}>… +{networks.length - 9}</Text>}
+              {onSelectNetworks && <ArrowRight color={colors.textPrimary} width={16} height={16} />}
+            </Pressable>
           </View>
         </SheetBody>
       </SheetScrollView>
       <SheetFooter>
         <View style={styles.btnArea}>
           <Button
-            style={[styles.btn, { backgroundColor: isHTTPS ? undefined : colors.down }]}
+            style={[
+              styles.btn,
+              accounts ? { borderColor: colors.down, backgroundColor: colors.bgPrimary } : { backgroundColor: isHTTPS ? undefined : colors.down },
+            ]}
+            textColor={accounts ? colors.down : undefined}
             onPress={onReject}
             testID="reject"
-            disabled={rejecting}
+            disabled={rejecting || approving}
             loading={rejecting}
           >
             {t('common.cancel')}
@@ -95,6 +111,7 @@ const styles = StyleSheet.create({
     display: 'flex',
     alignItems: 'center',
   },
+  connectionInfo: { marginTop: 28 },
   textStrong: {
     fontSize: 16,
     fontWeight: '600',
@@ -106,7 +123,9 @@ const styles = StyleSheet.create({
   describe: {
     fontSize: 14,
     fontWeight: '300',
+    marginTop: 4,
     marginBottom: 16,
+    textAlign: 'center',
   },
   url: {
     display: 'flex',
@@ -131,25 +150,24 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   networkWarp: {
-    marginTop: 16,
+    marginTop: 24,
   },
   network: {
     display: 'flex',
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+    flexWrap: 'wrap',
+    alignItems: 'center',
   },
-  networkIcon: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
+  networkField: { minHeight: 50, borderWidth: 1, borderRadius: 6, paddingHorizontal: 16, paddingVertical: 12 },
+  networkName: { fontSize: 14, lineHeight: 18, fontWeight: '600' },
   btnArea: {
     display: 'flex',
     flexDirection: 'row',
     gap: 16,
   },
   btn: {
-    width: '50%',
-    flexShrink: 1,
+    flex: 1,
+    height: 48,
   },
 });

@@ -162,7 +162,7 @@ export class BrowserProvider {
     try {
       const handler = methods.get(method);
       if (!handler) throw new RpcRequestError(methodNotFoundError);
-      const requestApproval: SiteRequestApproval = async <TResult>(approval: SiteApprovalInput<TResult>) => {
+      const requestApproval: SiteRequestApproval = async <TResult, TData = void>(approval: SiteApprovalInput<TResult, TData>) => {
         if (this.document !== document) throw new Error('The requesting document is no longer active.');
         if (!this.options.canRequestApproval()) throw new CoreError({ code: BROWSER_TAB_INACTIVE, message: 'The tab is not active' });
         return document.approvals.request(approval);

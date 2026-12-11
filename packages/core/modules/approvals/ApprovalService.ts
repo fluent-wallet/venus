@@ -32,7 +32,10 @@ export class ApprovalService {
     this.cancel({ approvalIds: [...this.records.keys()], reason: 'stopped' });
   }
 
-  request<TResult>({ request, onApprove }: ApprovalRequest<TResult>): {
+  request<TResult, TData = void>({
+    request,
+    onApprove,
+  }: ApprovalRequest<TResult, TData>): {
     approvalId: string;
     result: Promise<TResult>;
   } {
@@ -47,7 +50,7 @@ export class ApprovalService {
       request,
       status: 'pending',
       onApprove: async (data) => {
-        resolve(await onApprove(data));
+        resolve(await onApprove(data as TData));
       },
       reject,
     });

@@ -1,13 +1,10 @@
 import { CoreError, DAPP_ACCOUNT_UNAUTHORIZED, DAPP_NETWORK_NOT_FOUND } from '@core/errors';
 import type { AccountService, AddressService, IAddress } from '@core/services';
-import { z } from 'zod';
-import type { WalletConnectProposalAccount, WalletConnectProposalNetworks } from './types';
-
-const approvalInput = z.object({ accounts: z.array(z.object({ accountId: z.string().min(1), addressId: z.string().min(1) })).min(1) });
+import type { WalletConnectProposalAccount, WalletConnectProposalApprovalInput, WalletConnectProposalNetworks } from './types';
 
 type Services = {
   accounts: Pick<AccountService, 'getAccountById' | 'listAccounts'>;
-  addresses: Pick<AddressService, 'getAddressById' | 'getAddressesByAccountAndChain' | 'getAddressesByAccountsAndChain'>;
+  addresses: Pick<AddressService, 'getAddressById' | 'getAddressesBySourceAddressAndChains' | 'getAddressesByAccountsAndChain'>;
 };
 
 export class WalletConnectProposalAccounts {
@@ -26,7 +23,7 @@ export class WalletConnectProposalAccounts {
       addresses.map(async (selected) => {
         const account = byId.get(selected.accountId);
         if (!account) return null;
-        const available = await this.getAvailableAddresses(selected, chains);
+        const available = await this.services.addresses.getAddressesBySourceAddressAndChains({ sourceAddress: selected, caip2ChainIds: chains });
         if (!requiredChains.every((chain) => available.some((address) => address.caip2ChainId === chain))) return null;
         return {
           ...account,
@@ -40,8 +37,14 @@ export class WalletConnectProposalAccounts {
     return choices.filter((choice) => choice !== null);
   }
 
-  async prepareAccounts(data: unknown, { chains, requiredChains }: WalletConnectProposalNetworks): Promise<{ chains: string[]; addresses: IAddress[] }> {
-    const { accounts } = approvalInput.parse(data);
+  async prepareAccounts(
+    { accounts, chains: selectedChains }: WalletConnectProposalApprovalInput,
+    { chains, requiredChains }: WalletConnectProposalNetworks,
+  ): Promise<{ chains: string[]; addresses: IAddress[] }> {
+    if (!accounts.length) throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'No account was selected.' });
+    if (!selectedChains.length || selectedChains.some((chain) => !chains.includes(chain)) || !requiredChains.every((chain) => selectedChains.includes(chain))) {
+      throw new CoreError({ code: DAPP_NETWORK_NOT_FOUND, message: 'The selected networks do not satisfy the connection request.' });
+    }
     const selected = await Promise.all(
       accounts.map(async ({ accountId, addressId }) => {
         const account = await this.services.accounts.getAccountById(accountId);
@@ -49,27 +52,17 @@ export class WalletConnectProposalAccounts {
         if (!account || address.accountId !== accountId || !chains.includes(address.caip2ChainId)) {
           throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The selected account is unavailable.' });
         }
-        return this.getAvailableAddresses(address, chains);
+        return this.services.addresses.getAddressesBySourceAddressAndChains({ sourceAddress: address, caip2ChainIds: selectedChains });
       }),
     );
 
-    const approvedChains = chains.filter((chain) => selected.every((addresses) => addresses.some((address) => address.caip2ChainId === chain)));
-    if (!approvedChains.length || !requiredChains.every((chain) => approvedChains.includes(chain))) {
+    const approvedChains = [...new Set(selectedChains)].filter((chain) =>
+      selected.every((addresses) => addresses.some((address) => address.caip2ChainId === chain)),
+    );
+    if (approvedChains.length !== new Set(selectedChains).size) {
       throw new CoreError({ code: DAPP_NETWORK_NOT_FOUND, message: 'The selected accounts are unavailable on a required network.' });
     }
     const addresses = selected.flat().filter((address) => approvedChains.includes(address.caip2ChainId));
     return { chains: approvedChains, addresses: [...new Map(addresses.map((address) => [address.addressId, address])).values()] };
-  }
-
-  private async getAvailableAddresses(selected: IAddress, chains: string[]): Promise<IAddress[]> {
-    // EVM approvals use the selected address on every approved chain.
-    const addresses = await Promise.all(
-      chains.map(async (caip2ChainId) => {
-        if (caip2ChainId === selected.caip2ChainId) return selected;
-        const candidates = await this.services.addresses.getAddressesByAccountAndChain({ accountId: selected.accountId, caip2ChainId });
-        return candidates.find((address) => address.address.toLowerCase() === selected.address.toLowerCase());
-      }),
-    );
-    return addresses.filter((address) => address !== undefined);
   }
 }

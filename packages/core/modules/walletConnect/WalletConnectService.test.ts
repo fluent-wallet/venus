@@ -189,7 +189,7 @@ const account: IAccount = {
 };
 const address: IAddress = { accountId: account.id, addressId: 'addr1', caip2ChainId: 'eip155:1', address: from };
 const selection = { accountId: account.id, addressId: address.addressId };
-const approvalInput = { accounts: [selection] };
+const approvalInput = { accounts: [selection], chains: ['eip155:1'] };
 
 function signRequest(id: number, topic = 't1'): WalletKitTypes.SessionRequest {
   return { id, topic, params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0xdeadbeef', from] } } } as WalletKitTypes.SessionRequest;
@@ -253,9 +253,13 @@ describe('WalletConnectService', () => {
     };
     const addressService = {
       getAddressById: jest.fn(async () => address),
-      getAddressesByAccountAndChain: jest.fn(async ({ caip2ChainId }) => [
-        { ...address, addressId: caip2ChainId === 'eip155:1' ? 'addr1' : 'addr1030', caip2ChainId },
-      ]),
+      getAddressesBySourceAddressAndChains: jest.fn(async ({ sourceAddress, caip2ChainIds }: { sourceAddress: IAddress; caip2ChainIds: string[] }) =>
+        caip2ChainIds.map((caip2ChainId) => ({
+          ...sourceAddress,
+          addressId: caip2ChainId === sourceAddress.caip2ChainId ? sourceAddress.addressId : 'addr1030',
+          caip2ChainId,
+        })),
+      ),
       getAddressesByAccountsAndChain: jest.fn(async () => [address]),
     };
     const networkService = options.networkService ?? {
@@ -379,18 +383,21 @@ describe('WalletConnectService', () => {
     async ({ requiredMethods, optionalMethods, approvedMethods }) => {
       const sdk = createMockClient({ getActiveSessions: () => ({}) });
       const g = setup({ client: sdk.client });
+      g.networkService.getAvailableNetworks.mockResolvedValue([ethereumNetwork, { ...ethereumNetwork, caip2ChainId: 'eip155:1030', chainId: '0x406' }]);
       await g.service.start();
       const proposal = makeProposal({ id: 123, chains: ['eip155:1'] });
       proposal.params.requiredNamespaces = requiredMethods.length ? { eip155: { chains: ['eip155:1'], methods: requiredMethods, events: [] } } : {};
-      proposal.params.optionalNamespaces = { eip155: { chains: ['eip155:1'], methods: optionalMethods, events: [] } };
+      proposal.params.optionalNamespaces = { eip155: { chains: ['eip155:1', 'eip155:1030'], methods: optionalMethods, events: [] } };
       sdk.client.__emit('session_proposal', proposal);
       await flushPromises();
       const current = g.approvals.activeApproval;
-      expect(current?.request).toMatchObject({ type: 'proposal', chains: ['eip155:1'] });
+      expect(current?.request).toMatchObject({ type: 'proposal', chains: ['eip155:1', 'eip155:1030'] });
       await g.approvals.approve({ approvalId: current!.approvalId, data: approvalInput });
       expect(sdk.approveSession).toHaveBeenCalledWith({
         id: 123,
-        namespaces: { eip155: expect.objectContaining({ methods: expect.arrayContaining(approvedMethods), accounts: [`eip155:1:${from}`] }) },
+        namespaces: {
+          eip155: expect.objectContaining({ chains: ['eip155:1'], methods: expect.arrayContaining(approvedMethods), accounts: [`eip155:1:${from}`] }),
+        },
       });
       expect(sdk.approveSession.mock.calls[0][0].namespaces.eip155.methods).toHaveLength(approvedMethods.length);
       expect(g.permissions.grant).toHaveBeenCalledWith('wc:approved-topic', [address], NetworkType.Ethereum);
@@ -458,7 +465,7 @@ describe('WalletConnectService', () => {
     expect(f.signingHistory.add).toHaveBeenCalledWith(
       expect.objectContaining({ addressId: secondAddress.addressId, signType: SignType.STR, message: '0xdeadbeef' }),
     );
-    const transaction = { from: secondAddress.address, to: from, value: '0x2', gas: '0x5208' };
+    const transaction = { from: secondAddress.address, to: from, value: '0x2', gas: '0x5208', gasPrice: '0x1' };
     f.client.__emit('session_request', {
       ...signRequest(2),
       params: { chainId: 'eip155:1', request: { method: 'eth_sendTransaction', params: [transaction] } },
@@ -467,10 +474,13 @@ describe('WalletConnectService', () => {
     await f.dappRpc.approveRequest({
       networkType: NetworkType.Ethereum,
       approvalId: f.approvals.activeApproval!.approvalId,
-      data: { transaction: { gasPrice: '0x2', nonce: '0x3' } },
+      data: { transaction: { gasPrice: undefined, maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', type: '0x2', nonce: '0x3' } },
     });
     expect(f.transactionService.sendDappTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ addressId: secondAddress.addressId, request: expect.objectContaining({ ...transaction, gasPrice: '0x2', nonce: '0x3' }) }),
+      expect.objectContaining({
+        addressId: secondAddress.addressId,
+        request: expect.objectContaining({ ...transaction, gasPrice: undefined, maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', type: '0x2', nonce: '0x3' }),
+      }),
     );
     await flushPromises();
     expect(sdk.respondSessionRequest).toHaveBeenCalledWith({ topic: 't1', response: { id: 2, jsonrpc: '2.0', result: '0xhash' } });

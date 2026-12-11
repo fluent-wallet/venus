@@ -76,6 +76,33 @@ export class AddressService {
     return addresses.map((address) => this.toInterface(address));
   }
 
+  async getAddressesBySourceAddressAndChains({ sourceAddress, caip2ChainIds }: { sourceAddress: IAddress; caip2ChainIds: string[] }): Promise<IAddress[]> {
+    const chainIds = [...new Set(caip2ChainIds)];
+    const otherChainIds = chainIds.filter((chainId) => chainId !== sourceAddress.caip2ChainId);
+    const candidates = otherChainIds.length
+      ? await this.database
+          .get<Address>(TableName.Address)
+          .query(Q.where('account_id', sourceAddress.accountId), Q.where('caip2_chain_id', Q.oneOf(otherChainIds)))
+          .fetch()
+      : [];
+
+    return chainIds.flatMap((caip2ChainId) => {
+      // The caller has already selected a specific address on its source chain.
+      if (caip2ChainId === sourceAddress.caip2ChainId) return [sourceAddress];
+      const chain = this.chainRegistry.getByCaip2ChainId(caip2ChainId);
+      if (!chain) throw new Error(`Chain ${caip2ChainId} is not registered.`);
+      const translated = chain.getAddressForChain(sourceAddress);
+      if (!translated) return [];
+
+      const key = chain.getAddressComparisonKey(translated);
+      const matches = candidates.filter((address) => address.caip2ChainId === caip2ChainId && chain.getAddressComparisonKey(address.address) === key);
+      if (matches.length > 1) {
+        throw new Error(`An explicit address is required for account ${sourceAddress.accountId} on ${caip2ChainId}.`);
+      }
+      return matches.map((address) => this.toInterface(address));
+    });
+  }
+
   async getAddressByAccountAndChain(params: { accountId: string; caip2ChainId: string }): Promise<IAddress | null> {
     const addresses = await this.getAddressesByAccountAndChain(params);
 

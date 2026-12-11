@@ -2,6 +2,7 @@ import { sheetLayoutStyles } from '@components/Sheet';
 import AccountGroupHeader from '@modules/AccountsList/AccountGroupHeader';
 import AccountItemView from '@modules/AccountsList/AccountItemView';
 import { styles } from '@modules/AccountsList/styles';
+import { useTheme } from '@react-navigation/native';
 import type { AccountListItem } from '@service/account';
 import type { AccountSection } from '@service/accountSections';
 import type { IAccountGroup } from '@service/core';
@@ -18,13 +19,15 @@ type Props = {
   sections: readonly AccountSection[];
   currentAccountId?: string;
   currentAddressId?: string | null;
+  selectedAddressIds?: readonly string[];
   onSelectAccount: (accountId: string, addressId: string | null) => void;
 };
 
 const keyExtractor = (row: AccountListRow) => row.key;
 const getItemType = (row: AccountListRow) => row.type;
 
-export default function AccountSelectorList({ sections, currentAccountId, currentAddressId, onSelectAccount }: Props) {
+export default function AccountSelectorList({ sections, currentAccountId, currentAddressId, selectedAddressIds, onSelectAccount }: Props) {
+  const { colors } = useTheme();
   const { rows, groupIndices } = useMemo(() => {
     const rows: AccountListRow[] = [];
     const groupIndices: number[] = [];
@@ -45,29 +48,44 @@ export default function AccountSelectorList({ sections, currentAccountId, curren
         case 'group':
           return <AccountGroupHeader {...item.group} type="selector" />;
         case 'account': {
-          const isCurrent = item.account.id === currentAccountId && (currentAddressId === undefined || item.account.addressId === currentAddressId);
+          const multiple = selectedAddressIds !== undefined;
+          const isCurrent = multiple
+            ? !!item.account.addressId && selectedAddressIds.includes(item.account.addressId)
+            : item.account.id === currentAccountId && (currentAddressId === undefined || item.account.addressId === currentAddressId);
           return (
             <AccountItemView
               nickname={item.account.nickname}
               addressValue={item.account.address}
-              showSelect={isCurrent}
-              disabled={isCurrent}
+              showSelect={!multiple && isCurrent}
+              disabled={!multiple && isCurrent}
+              accessibilityRole={multiple ? 'checkbox' : 'button'}
+              accessibilityState={{ checked: multiple ? isCurrent : undefined, selected: !multiple && isCurrent }}
+              testID={`connection-account-${item.account.addressId ?? item.account.id}`}
               onPress={() => onSelectAccount(item.account.id, item.account.addressId)}
-            />
+            >
+              {multiple && (
+                <Checkbox
+                  checked={isCurrent}
+                  pointerEvents="none"
+                  checkColor={colors.bgFourth}
+                  style={[styles.accountRight, { borderRadius: 4, backgroundColor: isCurrent ? colors.actionPrimary : 'transparent' }]}
+                />
+              )}
+            </AccountItemView>
           );
         }
         case 'spacing':
           return <View pointerEvents="none" style={styles.placeholder} />;
       }
     },
-    [currentAccountId, currentAddressId, onSelectAccount],
+    [currentAccountId, currentAddressId, selectedAddressIds, onSelectAccount, colors],
   );
 
   return (
     <FlashList
       testID="accountsList"
       data={rows}
-      extraData={`${currentAccountId ?? ''}:${currentAddressId ?? ''}`}
+      extraData={selectedAddressIds ?? `${currentAccountId ?? ''}:${currentAddressId ?? ''}`}
       keyExtractor={keyExtractor}
       getItemType={getItemType}
       renderItem={renderItem}
@@ -78,3 +96,5 @@ export default function AccountSelectorList({ sections, currentAccountId, curren
     />
   );
 }
+
+import Checkbox from '@components/Checkbox';

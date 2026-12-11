@@ -22,7 +22,7 @@ import type { EthereumOperationApproval } from '../dappRpc/ethereum/approvals';
 import type { RequestApproval, RpcHandler, RpcRequestInfo } from '../dappRpc/types';
 import { getProposalNetworks, walletConnectEvents } from './proposal';
 import { toWalletConnectProposalError, toWalletConnectRpcError, unrecognizedChain, unsupportedMethod } from './rpcErrors';
-import type { WalletConnectProposalNetworks, WalletConnectProposalRequest, WalletConnectSession } from './types';
+import type { WalletConnectProposalApprovalInput, WalletConnectProposalNetworks, WalletConnectProposalRequest, WalletConnectSession } from './types';
 import type { WalletConnectProposalAccounts } from './WalletConnectProposalAccounts';
 
 type WalletConnectRpcInfo = RpcRequestInfo & { topic: string; chainId: string };
@@ -270,7 +270,7 @@ export class WalletConnectService {
         ...networks,
         accountId: account?.id ?? null,
       } satisfies WalletConnectProposalRequest,
-      onApprove: async (data) => {
+      onApprove: async (data: WalletConnectProposalApprovalInput) => {
         const prepared = await this.options.proposalAccounts.prepareAccounts(data, networks);
         const namespaces = buildApprovedNamespaces({
           proposal: proposal.params,

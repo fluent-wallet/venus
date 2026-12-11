@@ -50,8 +50,7 @@ export function createTransactionMethods<Info extends RpcRequestInfo>({
 
     return requestApproval({
       request,
-      onApprove: async (data) => {
-        const { signer, transaction: edits, signal } = data as ApprovedEthereumOperation;
+      onApprove: async ({ signer, transaction: edits, signal }: ApprovedEthereumOperation) => {
         const approvedTransaction = parseEvmRpcTransactionRequest([{ ...transaction, ...edits }]);
         return transactions.sendDappTransaction({
           addressId: address.addressId,

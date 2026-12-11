@@ -349,6 +349,17 @@
     "mywallet" : "My Wallets",
     "recently" : "Recently"
   },
+  "dappConnection" : {
+    "accountSelected" : "Account selected",
+    "multipleAccountsHint" : "You can authorize multiple accounts at once.",
+    "accountsCount_one" : "{{count}} Account",
+    "accountsCount_other" : "{{count}} Accounts",
+    "selectAccount" : "Select Account",
+    "selectNetwork" : "Select Network",
+    "defaultNetworks" : "Default Networks",
+    "customNetworks" : "Custom Networks",
+    "testnets" : "Testnets"
+  },
   "browser" : {
     "switchWallet" : "Switch wallet network/account",
     "switchNetwork" : "Switch",

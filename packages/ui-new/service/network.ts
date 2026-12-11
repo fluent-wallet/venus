@@ -1,4 +1,5 @@
 import type { NetworkEndpointEntry } from '@core/services/network/types';
+import { ChainType } from '@core/utils/consts';
 import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { getNetworkService, type INetwork } from './core';
@@ -10,6 +11,11 @@ export type NetworksQuery = UseQueryResult<INetwork[]>;
 export const getNetworkRootKey = () => ['network'] as const;
 export const getCurrentNetworkKey = () => ['network', 'current'] as const;
 export const getNetworkListKey = () => ['network', 'available'] as const;
+
+export function sortConnectionNetworks(networks: readonly INetwork[]): INetwork[] {
+  const rank = (network: INetwork) => (network.chainType === ChainType.Testnet ? 2 : network.builtin ? 0 : 1);
+  return [...networks].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.caip2ChainId.localeCompare(b.caip2ChainId));
+}
 
 /**
  * Fetch the currently selected network.

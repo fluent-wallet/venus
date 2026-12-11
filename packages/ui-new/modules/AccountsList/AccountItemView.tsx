@@ -7,7 +7,7 @@ import { shortenAddress } from '@utils/address';
 import { toDataUrl } from '@utils/blockies';
 import { Image } from 'expo-image';
 import type React from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, type PressableProps, View } from 'react-native';
 import { styles } from './styles';
 
 const AccountItemView: React.FC<{
@@ -22,6 +22,9 @@ const AccountItemView: React.FC<{
   disabled?: boolean;
   showUnderlay?: boolean;
   innerPaddingHorizontal?: boolean;
+  accessibilityRole?: PressableProps['accessibilityRole'];
+  accessibilityState?: PressableProps['accessibilityState'];
+  testID?: string;
 }> = ({
   showSelect,
   showMore,
@@ -34,6 +37,9 @@ const AccountItemView: React.FC<{
   showCopy,
   onPress,
   innerPaddingHorizontal = true,
+  accessibilityRole,
+  accessibilityState,
+  testID,
 }) => {
   const { colors } = useTheme();
 
@@ -51,6 +57,9 @@ const AccountItemView: React.FC<{
       pointerEvents={!onPress ? 'none' : 'auto'}
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
+      testID={testID}
     >
       <Image style={styles.accountImage} source={{ uri: toDataUrl(addressValue) }} recyclingKey={addressValue} />
       <View style={{ flex: 1 }}>

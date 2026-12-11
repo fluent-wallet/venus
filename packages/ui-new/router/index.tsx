@@ -6,6 +6,7 @@ import Browser from '@pages/Browser';
 import { BSIMAvailability } from '@pages/BSIMAvailability';
 import ConnectWebsite from '@pages/ConnectWebsite';
 import ConnectionAccountSelector from '@pages/ConnectWebsite/AccountSelector';
+import ConnectionNetworkSelector from '@pages/ConnectWebsite/NetworkSelector';
 import SwitchWebsiteNetwork from '@pages/ConnectWebsite/NetworkSwitch';
 import DappSignMessage from '@pages/Dapp/SignMessage';
 import DappTransaction from '@pages/Dapp/Transaction';
@@ -74,6 +75,7 @@ import {
   BSIMAvailabilityStackName,
   ChangeBPinStackName,
   ConnectionAccountSelectorStackName,
+  ConnectionNetworkSelectorStackName,
   ConnectWebsiteStackName,
   DappSignMessageStackName,
   DappTransactionStackName,
@@ -191,8 +193,9 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={PasswordWayStackName} component={PasswordWay} />
         <RootStack.Screen name={AccountSelectorStackName} component={AccountSelector} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen name={ConnectionAccountSelectorStackName} component={ConnectionAccountSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={ConnectionNetworkSelectorStackName} component={ConnectionNetworkSelector} options={largeFormSheetOptions} />
         <RootStack.Screen name={ConnectWebsiteStackName} options={largeFormSheetOptions}>
-          {(props) => <ConnectWebsite key={'approvalId' in props.route.params ? props.route.params.approvalId : props.route.key} {...props} />}
+          {(props) => <ConnectWebsite key={props.route.params.approvalId ?? props.route.key} {...props} />}
         </RootStack.Screen>
         <RootStack.Screen name={SwitchWebsiteNetworkStackName} options={largeFormSheetOptions}>
           {(props) => <SwitchWebsiteNetwork key={props.route.params.approvalId} {...props} />}

@@ -48,6 +48,7 @@ export const DappTransactionStackName = 'DappTransaction';
 export const ConnectWebsiteStackName = 'ConnectWebsite';
 export const SwitchWebsiteNetworkStackName = 'SwitchWebsiteNetwork';
 export const ConnectionAccountSelectorStackName = 'ConnectionAccountSelector';
+export const ConnectionNetworkSelectorStackName = 'ConnectionNetworkSelector';
 export const SwitchWebsiteStackName = 'SwitchWebsite';
 export const WebsiteNetworkSelectorStackName = 'WebsiteNetworkSelector';
 
@@ -55,7 +56,8 @@ type WebsiteAccountChoice = { accountId: string; addressId: string; caip2ChainId
 type RuntimeWcProposalParams = {
   approvalId: string;
   request: Extract<AppApprovalRequest, { provider: 'wallet-connect'; type: 'proposal' }>;
-  selection?: WebsiteAccountChoice;
+  selectedAccounts?: WebsiteAccountChoice[];
+  selectedCaip2ChainIds?: string[];
 };
 
 type DappSignatureParams = {
@@ -103,19 +105,25 @@ export type RootStackParamList = {
   [AppearanceStackName]: undefined;
   [LanguageStackName]: undefined;
   [WalletConnectProposalStackName]: RuntimeWcProposalParams;
-  [ConnectWebsiteStackName]: (
-    | { approvalId: string; request: Extract<AppApprovalRequest, { provider: 'browser'; type: 'connection' }> }
-    | ({ origin: string } & WebsiteAccountChoice)
-  ) & {
-    selection?: WebsiteAccountChoice;
+  [ConnectWebsiteStackName]: {
+    origin: string;
+    caip2ChainId: string;
+    approvalId?: string;
+    selectedAccounts?: WebsiteAccountChoice[];
+    selectedCaip2ChainIds?: string[];
   };
   [SwitchWebsiteNetworkStackName]: { approvalId: string; request: Extract<AppApprovalRequest, { provider: 'browser'; type: 'network-switch' }> };
   [ConnectionAccountSelectorStackName]: {
     approvalId?: string;
     caip2ChainId: string;
-    accountId: string | null;
-    addressId: string | null;
     allowedAddressIds?: string[];
+    returnRouteKey: string;
+  } & ({ mode: 'multiple'; selectedAddressIds: string[] } | { mode?: 'single'; accountId: string | null; addressId: string | null });
+  [ConnectionNetworkSelectorStackName]: {
+    approvalId?: string;
+    allowedCaip2ChainIds: string[];
+    selectedCaip2ChainIds: string[];
+    requiredCaip2ChainIds?: string[];
     returnRouteKey: string;
   };
   [SwitchWebsiteStackName]: { origin: string; selection?: WebsiteAccountChoice; networkChoice?: string };

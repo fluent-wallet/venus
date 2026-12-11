@@ -1,6 +1,6 @@
-export type ApprovalRequest<TResult> = {
+export type ApprovalRequest<TResult, TData = void> = {
   request: unknown;
-  onApprove: (data: unknown) => TResult | Promise<TResult>;
+  onApprove: (data: TData) => TResult | Promise<TResult>;
 };
 
 export type ActiveApproval = {

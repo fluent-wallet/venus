@@ -8,7 +8,7 @@ export type RpcRequestInfo = {
   metadata: RpcMetadata;
 };
 
-export type RequestApproval = <TResult>(approval: ApprovalRequest<TResult>) => Promise<TResult>;
+export type RequestApproval = <TResult, TData = void>(approval: ApprovalRequest<TResult, TData>) => Promise<TResult>;
 
 export type RpcHandler<RequestInfo> = (params: unknown, info: RequestInfo, requestApproval: RequestApproval) => unknown | Promise<unknown>;
 export type RpcMethod<RequestInfo> = readonly [name: string, handler: RpcHandler<RequestInfo>];

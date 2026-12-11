@@ -48,8 +48,7 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
     };
     return requestApproval({
       request,
-      onApprove: async (data) => {
-        const { signer } = data as ApprovedEthereumOperation;
+      onApprove: async ({ signer }: ApprovedEthereumOperation) => {
         const signature = await signing.signPersonalMessage({
           accountId: request.account.id,
           addressId: request.address.addressId,
@@ -89,8 +88,7 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
     };
     return requestApproval({
       request,
-      onApprove: async (data) => {
-        const { signer } = data as ApprovedEthereumOperation;
+      onApprove: async ({ signer }: ApprovedEthereumOperation) => {
         const signature = await signing.signTypedDataV4({
           accountId: request.account.id,
           addressId: request.address.addressId,

@@ -17,6 +17,11 @@ export type WalletConnectProposalAccount = IAccount & {
 
 export type WalletConnectProposalNetworks = { chains: string[]; requiredChains: string[] };
 
+export type WalletConnectProposalApprovalInput = {
+  accounts: Array<{ accountId: string; addressId: string }>;
+  chains: string[];
+};
+
 export type WalletConnectProposalRequest = {
   provider: 'wallet-connect';
   type: 'proposal';

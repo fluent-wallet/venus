@@ -13,17 +13,26 @@ import type { NetworkType } from '@core/utils/consts';
 import { type Model, Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import type { IAddress } from '../address';
+import { AddressService } from '../address/AddressService';
 import { type INetwork, NetworkService } from '../network';
 import { AccountPermissionService } from './AccountPermissionService';
 
 export type SiteProviderConnection = { accountId: string | null; network: INetwork | null; address: IAddress | null };
 type AccountChoice = { origin: string; caip2ChainId: string; accountId: string; addressId: string };
+export type SiteConnectionApproval = {
+  networkType: NetworkType;
+  accounts: Array<{ accountId: string; addressId: string }>;
+  caip2ChainIds: string[];
+  selectedAddressId: string;
+  selectedCaip2ChainId: string;
+};
 
 @injectable()
 export class SiteConnectionService {
   @inject(CORE_IDENTIFIERS.DB) private readonly database!: Database;
   @inject(ChainRegistry) private readonly chains!: ChainRegistry;
   @inject(NetworkService) private readonly networks!: NetworkService;
+  @inject(AddressService) private readonly addresses!: AddressService;
   @inject(AccountPermissionService) private readonly permissions!: AccountPermissionService;
   @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
@@ -79,35 +88,53 @@ export class SiteConnectionService {
     });
   }
 
-  /** Called only after the user approves the displayed account, address and network. */
-  async approveConnection(input: AccountChoice): Promise<IAddress> {
+  /** Save approved permissions and the explicit current choice together. */
+  async approveConnection(input: SiteConnectionApproval & { origin: string }): Promise<IAddress> {
     const result = await this.database.write(async () => {
-      const access = await this.loadAccountAccess(input);
+      const { addresses, networks, selectedAddress, selectedNetwork } = await this.loadConnectionApproval(input);
+      const savedSite = await this.findSite(input.origin);
+      const [siteNetworks, approvedAddresses, allowedChains] = await Promise.all([
+        this.getSiteNetworks(savedSite),
+        this.permissions.getApprovedAddresses(input.origin, { networkType: input.networkType }),
+        savedSite ? this.database.get<SiteChainPermission>(TableName.SiteChainPermission).query(Q.where('site_id', savedSite.id)).fetch() : Promise.resolve([]),
+      ]);
 
-      const { site, operations } = this.prepareConnection(access.site, access.siteNetworks, {
-        origin: input.origin,
-        accountId: input.accountId,
-        network: access.network,
-        addressId: access.address.id,
-      });
-
-      if (!access.accountAllowed) {
-        operations.push(...this.permissions.prepareGrant(input.origin, [this.toAddress(access.address)], access.network.networkType));
+      const knownAddresses = [...approvedAddresses];
+      const newAddresses: IAddress[] = [];
+      for (const address of addresses) {
+        const chain = this.chains.getByCaip2ChainId(address.caip2ChainId);
+        if (!chain) throw new Error('The selected address chain is unavailable.');
+        const permissions = knownAddresses.filter((permission) => permission.accountId === address.account.id);
+        if (this.isAddressAllowed(chain, address.address, permissions)) continue;
+        const permission = this.toAddress(address);
+        newAddresses.push(permission);
+        knownAddresses.push(permission);
       }
 
-      if (!access.chainAllowed) {
+      const { site, operations, prepareUpdates } = this.prepareConnection(savedSite, siteNetworks, {
+        origin: input.origin,
+        accountId: selectedAddress.accountId,
+        network: selectedNetwork,
+        addressId: selectedAddress.addressId,
+      });
+      operations.push(...this.permissions.prepareGrant(input.origin, newAddresses, input.networkType));
+
+      const allowedChainIds = new Set(allowedChains.map((permission) => permission.caip2ChainId));
+      for (const network of networks) {
+        if (allowedChainIds.has(network.caip2ChainId)) continue;
         operations.push(
           this.database.get<SiteChainPermission>(TableName.SiteChainPermission).prepareCreate((record) => {
             record.siteId = site.id;
-            record.caip2ChainId = access.network.caip2ChainId;
+            record.caip2ChainId = network.caip2ChainId;
           }),
         );
       }
+      operations.push(...prepareUpdates());
       if (operations.length) {
         await this.database.batch(...operations);
       }
 
-      return { address: this.toAddress(access.address), changed: operations.length > 0, network: access.network };
+      return { address: selectedAddress, changed: operations.length > 0, network: selectedNetwork };
     });
     if (result.changed) this.emitConnectionChange(input.origin, result.network);
 
@@ -123,12 +150,13 @@ export class SiteConnectionService {
         return { selected: false, changed: false, network: access.network };
       }
 
-      const { operations } = this.prepareConnection(access.site, access.siteNetworks, {
+      const { operations, prepareUpdates } = this.prepareConnection(access.site, access.siteNetworks, {
         origin: input.origin,
         accountId: input.accountId,
         network: access.network,
         addressId: access.address.id,
       });
+      operations.push(...prepareUpdates());
       if (operations.length) {
         await this.database.batch(...operations);
       }
@@ -173,6 +201,7 @@ export class SiteConnectionService {
           }),
         );
       }
+      prepared.operations.push(...prepared.prepareUpdates());
       if (prepared.operations.length) {
         await this.database.batch(...prepared.operations);
       }
@@ -199,8 +228,8 @@ export class SiteConnectionService {
   }
 
   /** Clear browser choices in the same writer that deletes their accounts and permissions. */
-  async prepareAccountRemoval(accountIds: string[]): Promise<{ operations: Model[]; origins: string[] }> {
-    if (!accountIds.length) return { operations: [], origins: [] };
+  async prepareAccountRemoval(accountIds: string[]): Promise<{ prepareUpdates: () => Model[]; origins: string[] }> {
+    if (!accountIds.length) return { prepareUpdates: () => [], origins: [] };
 
     const sites = await this.database
       .get<SiteConnection>(TableName.SiteConnection)
@@ -214,22 +243,23 @@ export class SiteConnectionService {
           .fetch()
       : [];
 
-    const operations: Model[] = [
-      ...sites.map((site) =>
-        site.prepareUpdate((record) => {
-          record.accountId = null;
-        }),
-      ),
-      ...siteNetworks
-        .filter((entry) => entry.addressId)
-        .map((entry) =>
-          entry.prepareUpdate((record) => {
-            record.addressId = null;
+    return {
+      origins: sites.map((site) => site.origin),
+      prepareUpdates: () => [
+        ...sites.map((site) =>
+          site.prepareUpdate((record) => {
+            record.accountId = null;
           }),
         ),
-    ];
-
-    return { operations, origins: sites.map((site) => site.origin) };
+        ...siteNetworks
+          .filter((entry) => entry.addressId)
+          .map((entry) =>
+            entry.prepareUpdate((record) => {
+              record.addressId = null;
+            }),
+          ),
+      ],
+    };
   }
 
   private async findSiteNetwork(site: SiteConnection | undefined, networkType: NetworkType): Promise<SiteNetwork | undefined> {
@@ -287,28 +317,71 @@ export class SiteConnectionService {
     return allowedAddresses.length === 1 ? allowedAddresses[0] : undefined;
   }
 
+  private async loadConnectionApproval(input: SiteConnectionApproval) {
+    if (!input.accounts.length || !input.caip2ChainIds.length) {
+      throw new Error('An approved account and network are required.');
+    }
+
+    const [addresses, networks] = await Promise.all([
+      Promise.all(input.accounts.map((choice) => this.loadAccountAddress(choice))),
+      Promise.all(
+        [...new Set(input.caip2ChainIds)].map(async (caip2ChainId) => {
+          const network = await this.networks.getAvailableNetworkByCaip2ChainId(caip2ChainId);
+          const chain = this.chains.getByCaip2ChainId(caip2ChainId);
+          if (!network?.endpoint || network.networkType !== input.networkType || !chain) {
+            throw new Error('The selected network is unavailable.');
+          }
+          return network;
+        }),
+      ),
+    ]);
+    const selectedSource = addresses.find((address) => address.id === input.selectedAddressId);
+    if (!selectedSource || addresses.some((address) => this.chains.getByCaip2ChainId(address.caip2ChainId)?.networkType !== input.networkType)) {
+      throw new Error('The selected account is not part of this approval.');
+    }
+    const selectedNetwork = networks.find((network) => network.caip2ChainId === input.selectedCaip2ChainId);
+    if (!selectedNetwork) throw new Error('An approved account and network are required.');
+
+    const caip2ChainIds = networks.map((network) => network.caip2ChainId);
+    let selectedAddress: IAddress | undefined;
+    // Every approved account must be available on every approved network.
+    for (const source of addresses) {
+      const matches = await this.addresses.getAddressesBySourceAddressAndChains({ sourceAddress: this.toAddress(source), caip2ChainIds });
+      if (matches.length !== networks.length) throw new Error('The selected address is not available on an approved network.');
+      if (source.id === selectedSource.id) selectedAddress = matches.find((address) => address.caip2ChainId === selectedNetwork.caip2ChainId);
+    }
+    if (!selectedAddress) throw new Error('The selected address is not available on an approved network.');
+
+    return { addresses, networks, selectedNetwork, selectedAddress };
+  }
+
+  private async loadAccountAddress(choice: { accountId: string; addressId: string }): Promise<Address> {
+    const [account, address] = await Promise.all([
+      this.database.get<Account>(TableName.Account).find(choice.accountId),
+      this.database.get<Address>(TableName.Address).find(choice.addressId),
+    ]);
+    const chain = this.chains.getByCaip2ChainId(address.caip2ChainId);
+    if (address.account.id !== account.id || !chain?.validateAddress(address.address)) {
+      throw new Error('The selected address does not belong to this account.');
+    }
+    return address;
+  }
+
   private async loadAccountAccess(input: AccountChoice) {
-    const [account, address, network, site] = await Promise.all([
-      this.database.get<Account>(TableName.Account).find(input.accountId),
-      this.database.get<Address>(TableName.Address).find(input.addressId),
+    const [address, network, site] = await Promise.all([
+      this.loadAccountAddress(input),
       this.networks.getAvailableNetworkByCaip2ChainId(input.caip2ChainId),
       this.findSite(input.origin),
     ]);
     const chain = this.chains.getByCaip2ChainId(input.caip2ChainId);
 
-    if (
-      !network?.endpoint ||
-      !chain ||
-      address.account.id !== account.id ||
-      address.caip2ChainId !== input.caip2ChainId ||
-      !chain.validateAddress(address.address)
-    ) {
+    if (!network?.endpoint || !chain || address.caip2ChainId !== input.caip2ChainId) {
       throw new Error('The selected address is not available on this chain.');
     }
 
     const [siteNetworks, permissions, chainAllowed] = await Promise.all([
       this.getSiteNetworks(site),
-      this.permissions.getApprovedAddresses(input.origin, { accountId: account.id, networkType: network.networkType }),
+      this.permissions.getApprovedAddresses(input.origin, { accountId: input.accountId, networkType: network.networkType }),
       this.isChainAllowed(site, network.caip2ChainId),
     ]);
 
@@ -320,7 +393,7 @@ export class SiteConnectionService {
     site: SiteConnection | undefined,
     siteNetworks: SiteNetwork[],
     input: { origin: string; accountId: string | null; network: INetwork; addressId: string | null },
-  ): { site: SiteConnection; operations: Model[] } {
+  ): { site: SiteConnection; operations: Model[]; prepareUpdates: () => Model[] } {
     const operations: Model[] = [];
 
     if (!site) {
@@ -338,7 +411,7 @@ export class SiteConnectionService {
       });
       operations.unshift(created);
 
-      return { site: created, operations };
+      return { site: created, operations, prepareUpdates: () => [] };
     }
 
     const accountChanged = site.accountId !== input.accountId;
@@ -353,32 +426,38 @@ export class SiteConnectionService {
 
     if (!storedNetwork) {
       operations.push(siteNetwork);
-    } else if (storedNetwork.caip2ChainId !== input.network.caip2ChainId || storedNetwork.addressId !== input.addressId) {
-      operations.push(storedNetwork.prepareUpdate(setNetwork));
     }
 
-    if (accountChanged || site.selectedNetworkId !== siteNetwork.id) {
-      operations.push(
-        site.prepareUpdate((record) => {
-          record.accountId = input.accountId;
-          record.selectedNetworkId = siteNetwork.id;
-        }),
-      );
-    }
-
-    if (accountChanged) {
-      siteNetworks.forEach((entry) => {
-        if (entry !== siteNetwork && entry.addressId) {
-          operations.push(
-            entry.prepareUpdate((record) => {
-              record.addressId = null;
+    return {
+      site,
+      operations,
+      // Finish native ID allocation before preparing updates for the synchronous batch.
+      prepareUpdates: () => {
+        const updates: Model[] = [];
+        if (storedNetwork && (storedNetwork.caip2ChainId !== input.network.caip2ChainId || storedNetwork.addressId !== input.addressId)) {
+          updates.push(storedNetwork.prepareUpdate(setNetwork));
+        }
+        if (accountChanged || site.selectedNetworkId !== siteNetwork.id) {
+          updates.push(
+            site.prepareUpdate((record) => {
+              record.accountId = input.accountId;
+              record.selectedNetworkId = siteNetwork.id;
             }),
           );
         }
-      });
-    }
-
-    return { site, operations };
+        if (accountChanged) {
+          for (const entry of siteNetworks) {
+            if (entry === siteNetwork || !entry.addressId) continue;
+            updates.push(
+              entry.prepareUpdate((record) => {
+                record.addressId = null;
+              }),
+            );
+          }
+        }
+        return updates;
+      },
+    };
   }
 
   private async getSiteNetworks(site: SiteConnection | undefined): Promise<SiteNetwork[]> {

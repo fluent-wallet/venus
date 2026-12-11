@@ -1,5 +1,5 @@
 import { CoreError, DAPP_NETWORK_NOT_FOUND } from '@core/errors';
-import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
+import type { SiteConnectionApproval, SiteConnectionService } from '@core/services/connection/SiteConnectionService';
 import type { NetworkType } from '@core/utils/consts';
 import { z } from 'zod';
 import { parseRpcParams } from '../params';
@@ -15,7 +15,6 @@ export type WebsiteConnectionApproval = {
 };
 
 const accountParamsSchema = z.tuple([]).optional();
-const accountChoiceSchema = z.looseObject({ accountId: z.string().min(1), addressId: z.string().min(1) });
 
 export function createAccountHandlers(
   connections: Pick<SiteConnectionService, 'getProviderConnection' | 'approveConnection' | 'selectNetwork'>,
@@ -45,12 +44,8 @@ export function createAccountHandlers(
       key: method,
       request: { provider: 'browser', type: 'connection', origin, caip2ChainId, accountId: state.accountId } satisfies WebsiteConnectionApproval,
       requiredNetwork: { networkType, caip2ChainId },
-      onApprove: async (data) => {
-        const choice = accountChoiceSchema.safeParse(data);
-        if (!choice.success) throw new Error('An approved account and address are required.');
-
-        const { accountId, addressId } = choice.data;
-        const address = await connections.approveConnection({ origin, caip2ChainId, accountId, addressId });
+      onApprove: async (approval: SiteConnectionApproval) => {
+        const address = await connections.approveConnection({ ...approval, origin, networkType });
         return [address.address];
       },
     });

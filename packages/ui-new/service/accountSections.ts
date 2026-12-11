@@ -3,14 +3,14 @@ import { type AccountListItem, useAccountsWithAddresses, useCurrentAccount } fro
 import { useAccountGroups } from './accountGroup';
 import { type IAccountGroup, VaultType } from './core';
 
-export type AccountSection = {
+export type AccountSection<T extends AccountListItem = AccountListItem> = {
   key: string;
   group: IAccountGroup;
-  data: AccountListItem[];
+  data: T[];
 };
 
-export function buildAccountSections(accounts: readonly AccountListItem[], groups: readonly IAccountGroup[]): AccountSection[] {
-  const accountsByGroup = new Map<string, AccountListItem[]>();
+export function buildAccountSections<T extends AccountListItem>(accounts: readonly T[], groups: readonly IAccountGroup[]): AccountSection<T>[] {
+  const accountsByGroup = new Map<string, T[]>();
   for (const account of accounts) {
     if (account.hidden) continue;
     const groupAccounts = accountsByGroup.get(account.accountGroupId);
@@ -18,7 +18,7 @@ export function buildAccountSections(accounts: readonly AccountListItem[], group
     else accountsByGroup.set(account.accountGroupId, [account]);
   }
 
-  const sections: AccountSection[] = [];
+  const sections: AccountSection<T>[] = [];
   for (const group of groups) {
     const data = accountsByGroup.get(group.id);
     if (!data?.length) continue;

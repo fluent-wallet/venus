@@ -39,7 +39,7 @@ jest.mock('./biometricVaultPasswordStore', () => ({
 const browserApproval = {
   approvalId: 'approval2',
   status: 'pending',
-  request: { provider: 'browser', type: 'network-switch', origin: 'https://dapp.example', caip2ChainId: 'eip155:1' },
+  request: { provider: 'browser', type: 'connection', origin: 'https://dapp.example', caip2ChainId: 'eip155:1030', accountId: null },
 } satisfies ActiveApproval & { request: AppApprovalRequest };
 
 describe('runtimeBridge', () => {
@@ -117,7 +117,10 @@ describe('runtimeBridge', () => {
     expect(navigation.dispatch).toHaveBeenNthCalledWith(2, { type: 'POP', payload: { count: 2 }, target: 'root' });
     expect(navigation.dispatch).toHaveBeenNthCalledWith(3, {
       type: 'PUSH',
-      payload: { name: 'SwitchWebsiteNetwork', params: { approvalId: browserApproval.approvalId, request: browserApproval.request } },
+      payload: {
+        name: 'ConnectWebsite',
+        params: { approvalId: browserApproval.approvalId, origin: browserApproval.request.origin, caip2ChainId: browserApproval.request.caip2ChainId },
+      },
     });
     expect(navigation.dispatch).toHaveBeenCalledTimes(3);
     (navigation.getState as jest.Mock).mockReturnValue({
@@ -125,7 +128,7 @@ describe('runtimeBridge', () => {
       index: 1,
       routes: [
         { key: 'home', name: 'Home' },
-        { key: 'switch', name: 'SwitchWebsiteNetwork', params: { approvalId: browserApproval.approvalId } },
+        { key: 'connection', name: 'ConnectWebsite', params: { approvalId: browserApproval.approvalId } },
       ],
     });
     act(() => eventBus.emit('approvals/changed', { current: null }));

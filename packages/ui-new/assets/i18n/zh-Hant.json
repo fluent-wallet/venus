@@ -349,6 +349,16 @@
     "mywallet" : "我的錢包",
     "recently" : "最近交易"
   },
+  "dappConnection" : {
+    "accountSelected" : "已選帳戶",
+    "multipleAccountsHint" : "您可以一次授權多個帳戶。",
+    "accountsCount_other" : "{{count}} 個帳戶",
+    "selectAccount" : "選擇帳戶",
+    "selectNetwork" : "選擇網路",
+    "defaultNetworks" : "預設網路",
+    "customNetworks" : "自訂網路",
+    "testnets" : "測試網路"
+  },
   "browser" : {
     "switchWallet" : "切換錢包網路/帳戶",
     "switchNetwork" : "切換",

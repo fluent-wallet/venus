@@ -32,7 +32,14 @@ export default function SwitchWebsite({ navigation, route }: StackScreenProps<ty
     navigation.setParams({ selection: undefined });
     void selectAccount(selection)
       .then((selected) => {
-        if (!selected) navigation.navigate(ConnectWebsiteStackName, { origin, ...selection });
+        if (!selected) {
+          navigation.navigate(ConnectWebsiteStackName, {
+            origin,
+            caip2ChainId: selection.caip2ChainId,
+            selectedAccounts: [selection],
+            selectedCaip2ChainIds: [selection.caip2ChainId],
+          });
+        }
       })
       .catch((error: unknown) => showMessage({ message: error instanceof Error ? error.message : String(error), type: 'danger' }));
   }, [navigation, origin, selection, selectAccount]);
@@ -72,8 +79,7 @@ export default function SwitchWebsite({ navigation, route }: StackScreenProps<ty
             </View>
           </Pressable>
           <AccountField
-            accountName={account?.nickname ?? ''}
-            address={state?.address?.address ?? ''}
+            accounts={[{ name: account?.nickname ?? '', address: state?.address?.address ?? '' }]}
             bordered={false}
             disabled={busy}
             testID="site-account"

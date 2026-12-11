@@ -1,5 +1,6 @@
+import type { SiteConnectionApproval } from '@core/services/connection/SiteConnectionService';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { getSiteConnectionService } from './core';
+import { getApprovalService, getSiteConnectionService } from './core';
 
 export const getSiteConnectionRootKey = () => ['site-connection'] as const;
 export const getSiteConnectionKey = (origin: string) => [...getSiteConnectionRootKey(), origin] as const;
@@ -24,8 +25,11 @@ export function useSelectSiteNetwork(origin: string) {
   });
 }
 
-export function useApproveSiteConnection(origin: string, caip2ChainId: string) {
+export function useApproveSiteConnection(origin: string, approvalId?: string) {
   return useMutation({
-    mutationFn: (choice: { accountId: string; addressId: string }) => getSiteConnectionService().approveConnection({ origin, caip2ChainId, ...choice }),
+    mutationFn: async (approval: SiteConnectionApproval) => {
+      if (approvalId) return getApprovalService().approve({ approvalId, data: approval });
+      return getSiteConnectionService().approveConnection({ ...approval, origin });
+    },
   });
 }

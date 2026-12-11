@@ -13,7 +13,7 @@ export class BrowserApprovals {
 
   constructor(private readonly approvals: ApprovalService) {}
 
-  async request<TResult>(approval: SiteApprovalInput<TResult>): Promise<TResult> {
+  async request<TResult, TData = void>(approval: SiteApprovalInput<TResult, TData>): Promise<TResult> {
     const pending = approval.key ? this.pending.get(approval.key) : undefined;
     // A handler uses one key for the same approval and result type.
     if (pending) return pending.result as Promise<TResult>;
