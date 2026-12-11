@@ -134,7 +134,7 @@
     "jest": "~30.5.2",
     "jest-expo": "~58.0.15",
     "lint-staged": "^17.6.2",
-    "node-gyp": "13.1.0",
+    "node-gyp": "13.2.0",
     "patch-package": "^8.0.1",
     "prettier": "^3.2.2",
     "react-native-svg-transformer": "^1.5.1",
@@ -143,10 +143,13 @@
   },
   "resolutions": {
     "@nozbe/watermelondb@npm:0.28.1-0/@babel/runtime": "7.29.15",
+    "css-what@^6.1.0": "8.1.0",
     "glob@^10.4.1": "14.0.6",
     "glob@^13.0.6": "14.0.6",
-    "minimatch@^10.2.2": "11.0.9",
-    "minimatch@^10.2.6": "11.0.9"
+    "minimatch@^10.2.2": "11.0.12",
+    "minimatch@^10.2.6": "11.0.12",
+    "test-exclude@^6.0.0": "7.0.2",
+    "ws@8.21.0": "8.23.2"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
