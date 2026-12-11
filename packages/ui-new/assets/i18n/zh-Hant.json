@@ -350,6 +350,7 @@
     "recently" : "最近交易"
   },
   "dappConnection" : {
+    "authorized" : "已授權",
     "accountSelected" : "已選帳戶",
     "multipleAccountsHint" : "您可以一次授權多個帳戶。",
     "accountsCount_other" : "{{count}} 個帳戶",
@@ -360,10 +361,8 @@
     "testnets" : "測試網路"
   },
   "browser" : {
-    "switchWallet" : "切換錢包網路/帳戶",
     "switchNetwork" : "切換",
     "switchNetworkDescription" : "想要切換至此網路",
-    "networkSelected" : "已選網路",
     "notConnected" : "錢包未連接",
     "openTabs" : "已開啟的分頁",
     "newTab" : "新分頁",

@@ -350,6 +350,7 @@
     "recently" : "Recently"
   },
   "dappConnection" : {
+    "authorized" : "Authorized",
     "accountSelected" : "Account selected",
     "multipleAccountsHint" : "You can authorize multiple accounts at once.",
     "accountsCount_one" : "{{count}} Account",
@@ -361,10 +362,8 @@
     "testnets" : "Testnets"
   },
   "browser" : {
-    "switchWallet" : "Switch wallet network/account",
     "switchNetwork" : "Switch",
     "switchNetworkDescription" : "Wants to switch to this network",
-    "networkSelected" : "Network Selected",
     "notConnected" : "Wallet not connected",
     "openTabs" : "Open tabs",
     "newTab" : "New tab",

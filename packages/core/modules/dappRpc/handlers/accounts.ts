@@ -43,7 +43,6 @@ export function createAccountHandlers(
     return requestApproval({
       key: method,
       request: { provider: 'browser', type: 'connection', origin, caip2ChainId, accountId: state.accountId } satisfies WebsiteConnectionApproval,
-      requiredNetwork: { networkType, caip2ChainId },
       onApprove: async (approval: SiteConnectionApproval) => {
         const address = await connections.approveConnection({ ...approval, origin, networkType });
         return [address.address];

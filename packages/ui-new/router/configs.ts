@@ -50,7 +50,6 @@ export const SwitchWebsiteNetworkStackName = 'SwitchWebsiteNetwork';
 export const ConnectionAccountSelectorStackName = 'ConnectionAccountSelector';
 export const ConnectionNetworkSelectorStackName = 'ConnectionNetworkSelector';
 export const SwitchWebsiteStackName = 'SwitchWebsite';
-export const WebsiteNetworkSelectorStackName = 'WebsiteNetworkSelector';
 
 type WebsiteAccountChoice = { accountId: string; addressId: string; caip2ChainId: string };
 type RuntimeWcProposalParams = {
@@ -118,7 +117,8 @@ export type RootStackParamList = {
     caip2ChainId: string;
     allowedAddressIds?: string[];
     returnRouteKey: string;
-  } & ({ mode: 'multiple'; selectedAddressIds: string[] } | { mode?: 'single'; accountId: string | null; addressId: string | null });
+    selectedAddressIds: string[];
+  };
   [ConnectionNetworkSelectorStackName]: {
     approvalId?: string;
     allowedCaip2ChainIds: string[];
@@ -126,8 +126,7 @@ export type RootStackParamList = {
     requiredCaip2ChainIds?: string[];
     returnRouteKey: string;
   };
-  [SwitchWebsiteStackName]: { origin: string; selection?: WebsiteAccountChoice; networkChoice?: string };
-  [WebsiteNetworkSelectorStackName]: { currentNetworkId: string; returnRouteKey: string };
+  [SwitchWebsiteStackName]: { origin: string };
   [DappSignMessageStackName]: DappSignatureParams;
   [DappTransactionStackName]: DappTransactionParams;
   [WalletConnectSessionsStackName]: undefined;

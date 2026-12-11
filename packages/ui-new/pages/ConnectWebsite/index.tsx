@@ -21,7 +21,6 @@ export default function ConnectWebsite({ navigation, route }: StackScreenProps<t
     navigation.navigate(ConnectionAccountSelectorStackName, {
       approvalId,
       caip2ChainId,
-      mode: 'multiple',
       selectedAddressIds: selectedAccounts.map((account) => account.addressId),
       returnRouteKey: route.key,
     });

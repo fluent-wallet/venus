@@ -2,10 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import type { AccountListItem } from './account';
 import { getAccountService, getAddressService } from './core';
 
-export function useConnectionAccounts(caip2ChainId: string, addressIds?: string[]) {
+export function useConnectionAccounts(caip2ChainId?: string, addressIds?: string[]) {
   return useQuery({
     queryKey: ['account', 'connectionAddresses', caip2ChainId, addressIds ?? null],
+    enabled: !!caip2ChainId,
     queryFn: async (): Promise<Array<AccountListItem & { addressId: string; caip2ChainId: string }>> => {
+      if (!caip2ChainId) return [];
+
       const accounts = await getAccountService().listAccounts({ includeHidden: true });
       const addresses = addressIds
         ? await Promise.all(addressIds.map((addressId) => getAddressService().getAddressById(addressId)))

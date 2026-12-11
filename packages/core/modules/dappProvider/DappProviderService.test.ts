@@ -1,4 +1,5 @@
 import { HttpJsonRpcClient } from '@core/rpc/HttpJsonRpcClient';
+import type { SiteProviderConnection } from '@core/services/connection/SiteConnectionService';
 import type { INetwork } from '@core/services/network';
 import { createSilentLogger } from '@core/testUtils/mocks';
 import type { IChainRegistry } from '@core/types';
@@ -50,11 +51,13 @@ function setup(get: jest.Mock) {
   });
   const connections = {
     getProviderNetwork: jest.fn(async (_origin: string, networkType: NetworkType) => getDefaultNetwork(networkType)),
-    getProviderConnection: async (_origin: string, networkType: NetworkType) => ({
-      accountId: null,
-      network: await getDefaultNetwork(networkType),
-      address: null,
-    }),
+    getProviderConnection: jest.fn(
+      async (_origin: string, networkType: NetworkType): Promise<SiteProviderConnection> => ({
+        accountId: null,
+        network: await getDefaultNetwork(networkType),
+        address: null,
+      }),
+    ),
     approveConnection: jest.fn(),
     hasChainPermission: jest.fn(async () => false),
     selectNetwork: jest.fn(),
@@ -62,20 +65,22 @@ function setup(get: jest.Mock) {
   };
   const networks = { getDefaultNetwork, getAvailableNetworkByChain: jest.fn(async () => null) };
   const logger = createSilentLogger();
+  const accounts = { getAccountById: jest.fn() };
+  const transactions = { sendDappTransaction: jest.fn(), isPendingTxsFull: jest.fn() };
   const dappRpc = new DappRpcService({
     chainRegistry: { get: get as IChainRegistry['get'] },
     connections,
     networks,
-    accounts: { getAccountById: jest.fn() },
+    accounts,
     approvals,
     logger,
     signing: { getSigner: jest.fn(), signPersonalMessage: jest.fn(), signTypedDataV4: jest.fn() },
-    transactions: { sendDappTransaction: jest.fn(), isPendingTxsFull: jest.fn() },
+    transactions,
     signingHistory: { add: jest.fn() },
     addressValidation: { isContractAddress: jest.fn() },
   });
   const service = new DappProviderService(networks, dappRpc, logger, connections, approvals, eventBus);
-  return { service, getDefaultNetwork, connections };
+  return { service, getDefaultNetwork, connections, approvals, eventBus, accounts, transactions };
 }
 
 function defaultProviders(rpc: { request: (method: string, params?: unknown) => Promise<unknown> }) {
@@ -210,5 +215,54 @@ it.each([origin, 'https://other.example'])('drops an obsolete reply when navigat
     await expect(secondQuery).resolves.toMatchObject({ documentId: 'second-document', response: { result: '0x91' } });
   } finally {
     service.stop();
+  }
+});
+
+it('cancels pending and preparing requests across A to B to A', async () => {
+  const f = setup(jest.fn());
+  const address = { accountId: 'account', addressId: 'address', address: '0x1111111111111111111111111111111111111111', caip2ChainId: ethereum.caip2ChainId };
+  f.connections.getProviderConnection.mockResolvedValue({ accountId: address.accountId, address, network: ethereum });
+  f.accounts.getAccountById.mockResolvedValue({ id: address.accountId });
+
+  const preparing = Promise.withResolvers<void>();
+  const pendingLimit = Promise.withResolvers<boolean>();
+  f.transactions.isPendingTxsFull.mockImplementation(() => {
+    preparing.resolve();
+    return pendingLimit.promise;
+  });
+
+  const selectionChanged = {
+    origin,
+    disconnected: false,
+    accountChanged: true,
+    networkChanged: false,
+    addressChanged: false,
+    network: ethereum,
+  } satisfies CoreEventMap['site-connection/changed'];
+  const provider = f.service.createProvider({ sendMessage: jest.fn(), canRequestApproval: () => true });
+
+  try {
+    await open(provider, 'document');
+
+    const signature = provider.handleMessage(query('document', 'ethereum', 'personal_sign', ['0x12', address.address]), sender);
+    const transaction = provider.handleMessage(query('document', 'ethereum', 'eth_sendTransaction', [{ from: address.address, to: address.address }]), sender);
+    await preparing.promise;
+    expect(f.approvals.activeApproval?.request).toMatchObject({ type: 'signature' });
+
+    f.connections.getProviderConnection.mockResolvedValue({ accountId: 'other-account', address: null, network: ethereum });
+    f.eventBus.emit('site-connection/changed', selectionChanged);
+
+    f.connections.getProviderConnection.mockResolvedValue({ accountId: address.accountId, address, network: ethereum });
+    f.eventBus.emit('site-connection/changed', selectionChanged);
+
+    pendingLimit.resolve(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(f.approvals.activeApproval).toBeNull();
+    for (const result of await Promise.all([signature, transaction])) {
+      expect(result).toMatchObject({ response: { error: { code: -32002 } } });
+    }
+  } finally {
+    f.service.stop();
   }
 });

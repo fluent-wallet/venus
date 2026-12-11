@@ -16,6 +16,7 @@ const AccountItemView: React.FC<{
   showCopy?: boolean;
   addressValue: string;
   nickname?: string;
+  nameAccessory?: React.ReactNode;
   shorten?: boolean;
   onPress?: () => void;
   children?: React.ReactNode;
@@ -30,6 +31,7 @@ const AccountItemView: React.FC<{
   showMore,
   addressValue,
   nickname,
+  nameAccessory,
   children,
   shorten = true,
   showUnderlay = true,
@@ -64,9 +66,12 @@ const AccountItemView: React.FC<{
       <Image style={styles.accountImage} source={{ uri: toDataUrl(addressValue) }} recyclingKey={addressValue} />
       <View style={{ flex: 1 }}>
         {nickname && (
-          <Text style={[styles.accountName, { color: colors.textPrimary, paddingRight: 16 }]} numberOfLines={1}>
-            {nickname}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 16 }}>
+            <Text style={[styles.accountName, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+              {nickname}
+            </Text>
+            {nameAccessory}
+          </View>
         )}
         <View style={styles.accountAddressWrapper}>
           <Text

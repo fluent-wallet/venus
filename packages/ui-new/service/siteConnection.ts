@@ -19,9 +19,11 @@ export function useSelectSiteAccount(origin: string) {
   });
 }
 
-export function useSelectSiteNetwork(origin: string) {
-  return useMutation({
-    mutationFn: (caip2ChainId: string) => getSiteConnectionService().selectNetwork({ origin, caip2ChainId }),
+export function useSiteAuthorizedAddresses(origin: string, caip2ChainId?: string) {
+  return useQuery({
+    queryKey: [...getSiteConnectionKey(origin), 'authorized-addresses', caip2ChainId],
+    enabled: !!caip2ChainId,
+    queryFn: () => (caip2ChainId ? getSiteConnectionService().getAuthorizedAddresses(origin, caip2ChainId) : Promise.resolve([])),
   });
 }
 

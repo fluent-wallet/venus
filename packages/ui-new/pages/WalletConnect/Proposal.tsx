@@ -28,7 +28,6 @@ export default function WalletConnectProposal({ navigation, route }: StackScreen
     navigation.navigate(ConnectionAccountSelectorStackName, {
       approvalId,
       caip2ChainId: selectedAccounts[0]?.caip2ChainId ?? request.chains[0],
-      mode: 'multiple',
       selectedAddressIds: selectedAccounts.map((account) => account.addressId),
       allowedAddressIds: availableAddressIds,
       returnRouteKey: route.key,

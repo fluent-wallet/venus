@@ -21,11 +21,16 @@ export type CoreEventMap = {
   'account/removed': { accountIds: string[]; connectionKeys: string[] };
   'network/current-changed': { network: INetwork };
   'network/endpoint-changed': { network: INetwork };
-  'site-connection/changed': {
-    origin: string | null;
-    disconnected: boolean;
-    network?: Pick<INetwork, 'networkType' | 'caip2ChainId'>;
-  };
+  'site-connection/changed': { origin: string | null } & (
+    | { disconnected: true }
+    | {
+        disconnected: false;
+        accountChanged: boolean;
+        networkChanged: boolean;
+        addressChanged: boolean;
+        network: Pick<INetwork, 'networkType' | 'caip2ChainId'>;
+      }
+  );
 
   'signature/changed': {
     addressId: string;

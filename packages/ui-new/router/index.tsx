@@ -42,7 +42,6 @@ import Language from '@pages/Settings/Language';
 import Preferences from '@pages/Settings/Preferences';
 import SignatureRecords from '@pages/SignatureRecords';
 import SwitchWebsite from '@pages/SwitchWebsite';
-import WebsiteNetworkSelector from '@pages/SwitchWebsite/NetworkSelector';
 import TooManyPending from '@pages/TooManyPending';
 import TransactionDetail from '@pages/TransactionDetail';
 import WalletConnectProposal from '@pages/WalletConnect/Proposal';
@@ -111,7 +110,6 @@ import {
   WalletConnectProposalStackName,
   WalletConnectSessionsStackName,
   WayToInitWalletStackName,
-  WebsiteNetworkSelectorStackName,
   WelcomeStackName,
 } from './configs';
 import Header from './Header';
@@ -200,15 +198,7 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={SwitchWebsiteNetworkStackName} options={largeFormSheetOptions}>
           {(props) => <SwitchWebsiteNetwork key={props.route.params.approvalId} {...props} />}
         </RootStack.Screen>
-        <RootStack.Screen
-          name={SwitchWebsiteStackName}
-          component={SwitchWebsite}
-          options={{
-            ...formSheetOptions,
-            contentStyle: [formSheetOptions.contentStyle, { height: resolveSheetHeight({ height: 323 }, sheetDimensions) }],
-          }}
-        />
-        <RootStack.Screen name={WebsiteNetworkSelectorStackName} component={WebsiteNetworkSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={SwitchWebsiteStackName} component={SwitchWebsite} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen
           name={AccountManagementStackName}
           component={AccountManagement}

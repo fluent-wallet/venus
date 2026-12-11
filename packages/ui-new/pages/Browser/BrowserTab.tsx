@@ -1,5 +1,6 @@
 import { useNavigation, usePreventRemove, useTheme } from '@react-navigation/native';
 import { type StackNavigation, SwitchWebsiteStackName } from '@router/configs';
+import { useAccountById } from '@service/account';
 import { useBrowserHistory } from '@service/browserHistory';
 import type { BrowserTab as SavedBrowserTab } from '@service/core';
 import { useSiteConnection } from '@service/siteConnection';
@@ -100,6 +101,8 @@ export function BrowserTab({
   const currentUrl = page?.currentUrl ?? null;
   const origin = currentUrl && isWebUrl(currentUrl) ? new URL(currentUrl).origin : null;
   const { data: site } = useSiteConnection(origin);
+  const { data: siteAccount } = useAccountById(site?.address?.accountId);
+
   useEffect(() => {
     if (tabId && savedUrl !== currentUrl) {
       onUpdateTab(tabId, currentUrl ? { url: currentUrl } : { url: null, iconUrl: undefined, previewUri: undefined });
@@ -233,8 +236,8 @@ export function BrowserTab({
           onCancel={cancelEditing}
           onChange={changeAddress}
           onSubmit={submitAddress}
-          network={site?.network ?? null}
-          isConnected={!!site?.accountId && !!site.network}
+          account={siteAccount}
+          address={site?.address}
           onShowConnection={() => {
             if (origin) navigation.navigate(SwitchWebsiteStackName, { origin });
           }}

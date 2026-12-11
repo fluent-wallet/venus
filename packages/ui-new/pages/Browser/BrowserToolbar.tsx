@@ -2,10 +2,14 @@ import ArrowLeft from '@assets/icons/arrow-left.svg';
 import BrowserDisconnected from '@assets/icons/browser-disconnected.svg';
 import Clear from '@assets/icons/clear.svg';
 import Search from '@assets/icons/search.svg';
-import NetworkSwitcherIcon from '@components/NetworkIcon/NetworkSwitcherIcon';
+import BSIMCardWallet from '@assets/icons/wallet-bsim.webp';
+import HDWallet from '@assets/icons/wallet-hd.webp';
+import ImportedWallet from '@assets/icons/wallet-Imported.webp';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
-import type { INetwork } from '@service/core';
+import { type IAccount, type IAddress, VaultType } from '@service/core';
+import { toDataUrl } from '@utils/blockies';
+import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -21,8 +25,8 @@ type Props = {
   onCancel: () => void;
   onChange: (value: string) => void;
   onSubmit: () => void;
-  network: INetwork | null;
-  isConnected: boolean;
+  account?: IAccount | null;
+  address?: IAddress | null;
   onShowConnection: () => void;
 };
 
@@ -38,12 +42,13 @@ export function BrowserToolbar({
   onCancel,
   onChange,
   onSubmit,
-  network,
-  isConnected,
+  account,
+  address,
   onShowConnection,
 }: Props) {
   const { colors, mode, palette } = useTheme();
   const { t } = useTranslation();
+  const isConnected = !!account && !!address;
   const placeholderColor = mode === 'dark' ? palette.gray5 : palette.gray4;
 
   return (
@@ -118,14 +123,30 @@ export function BrowserToolbar({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={isConnected && network ? `${t('browser.switchWallet')}, ${network.name}` : t('browser.notConnected')}
+              accessibilityLabel={isConnected ? `${t('dappConnection.selectAccount')}, ${account.nickname}, ${address.address}` : t('browser.notConnected')}
               accessibilityState={{ disabled: !isConnected }}
               disabled={!isConnected}
               onPress={onShowConnection}
               testID="site-connection"
               style={({ pressed }) => [styles.connection, { borderColor: colors.borderThird, backgroundColor: pressed ? colors.underlay : 'transparent' }]}
             >
-              {isConnected && network ? <NetworkSwitcherIcon network={network} /> : <BrowserDisconnected />}
+              {isConnected ? (
+                <View style={styles.avatar}>
+                  <Image source={{ uri: toDataUrl(address.address) }} style={styles.accountImage} />
+                  <Image
+                    source={
+                      account.vaultType === VaultType.BSIM
+                        ? BSIMCardWallet
+                        : account.vaultType === VaultType.HierarchicalDeterministic
+                          ? HDWallet
+                          : ImportedWallet
+                    }
+                    style={styles.walletType}
+                  />
+                </View>
+              ) : (
+                <BrowserDisconnected />
+              )}
             </Pressable>
           </>
         )}
@@ -179,8 +200,6 @@ const styles = StyleSheet.create({
     minHeight: 40,
     borderWidth: 1,
     borderLeftWidth: 0,
-    borderTopRightRadius: 6,
-    borderBottomRightRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -192,12 +211,16 @@ const styles = StyleSheet.create({
   connection: {
     width: 40,
     minHeight: 40,
-    marginLeft: 2,
     borderWidth: 1,
-    borderRadius: 6,
+    borderLeftWidth: 0,
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  avatar: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  accountImage: { width: 22, height: 22, borderRadius: 11 },
+  walletType: { position: 'absolute', width: 20, height: 20, right: -4, bottom: -4 },
   editField: {
     flex: 1,
     flexDirection: 'row',

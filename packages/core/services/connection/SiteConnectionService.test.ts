@@ -59,14 +59,29 @@ async function setup() {
 }
 
 it('grants the selected accounts and chains while exposing only the current account', async () => {
-  const { service, permissions, input, first, second } = await setup();
+  const { service, permissions, input, first, second, eventBus } = await setup();
+  const changed = jest.fn();
+  eventBus.on('site-connection/changed', changed);
+
+  await service.approveConnection({ ...input, accounts: [input.accounts[0]] });
+  await expect(service.selectAccount({ origin, caip2ChainId: mainnet, ...input.accounts[1] })).resolves.toBe(false);
+  await expect(service.getProviderConnection(origin, NetworkType.Ethereum)).resolves.toMatchObject({ accountId: first.account.id });
+  await expect(service.getAuthorizedAddresses(origin, testnet)).resolves.toEqual([
+    expect.objectContaining({ accountId: first.account.id, caip2ChainId: testnet }),
+  ]);
+
+  await service.approveConnection(input);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ accountChanged: false, networkChanged: false, addressChanged: false }));
+
   await service.approveConnection({ ...input, selectedAddressId: second.address.id, selectedCaip2ChainId: testnet });
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ accountChanged: true, networkChanged: true, addressChanged: true }));
 
   expect(new Set((await permissions.getApprovedAddresses(origin)).map((address) => address.accountId))).toEqual(new Set([first.account.id, second.account.id]));
   await expect(service.getProviderConnection(origin, NetworkType.Ethereum)).resolves.toMatchObject({
     accountId: second.account.id,
     address: { address: second.address.address, caip2ChainId: testnet },
   });
+
   await expect(service.selectAccount({ origin, caip2ChainId: mainnet, ...input.accounts[0] })).resolves.toBe(true);
   await service.selectNetwork({ origin, caip2ChainId: testnet });
   await expect(service.getProviderConnection(origin, NetworkType.Ethereum)).resolves.toMatchObject({
@@ -74,6 +89,7 @@ it('grants the selected accounts and chains while exposing only the current acco
     address: { address: first.address.address, caip2ChainId: testnet },
   });
   await expect(permissions.getApprovedAddresses('https://other.example')).resolves.toEqual([]);
+  await expect(service.getAuthorizedAddresses(origin, testnet)).resolves.toHaveLength(2);
 });
 
 it('does not duplicate permissions or publish a change when the same approval is repeated', async () => {
@@ -85,6 +101,7 @@ it('does not duplicate permissions or publish a change when the same approval is
 
   await expect(permissions.getApprovedAddresses(origin)).resolves.toHaveLength(2);
   expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenCalledWith(expect.objectContaining({ accountChanged: true, networkChanged: true, addressChanged: true }));
 });
 
 it.each(['account', 'network'])('rejects an invalid %s without saving any part of the approval', async (invalid) => {

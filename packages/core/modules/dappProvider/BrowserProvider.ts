@@ -2,6 +2,7 @@ import { BROWSER_TAB_INACTIVE, CoreError } from '@core/errors';
 import type { Logger } from '@core/runtime/types';
 import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
 import type { INetwork, NetworkService } from '@core/services/network';
+import type { NetworkType } from '@core/utils/consts';
 import type { ProviderInitialState, ProviderMessage, RequestBridgeResponse } from '@venus/providers/types';
 import type { ApprovalService } from '../approvals';
 import type { DappRpcService } from '../dappRpc/DappRpcService';
@@ -15,7 +16,7 @@ type ProviderProtocol = keyof ProviderInitialState;
 type BrowserDocument = {
   id: string;
   origin: string;
-  approvals: BrowserApprovals;
+  approvals: Map<NetworkType, BrowserApprovals>;
   stateUpdates: Promise<void>;
 };
 type MessageSender = { url: URL; isMainFrame?: boolean };
@@ -76,14 +77,24 @@ export class BrowserProvider {
   closeDocument(): void {
     const document = this.document;
     this.document = null;
-    document?.approvals.cancelAll();
+    document?.approvals.forEach((approvals) => {
+      approvals.close();
+    });
   }
 
   handleConnectionChange(change: CoreEventMap['site-connection/changed']): Promise<void> {
     const document = this.document;
     if (!document || (change.origin && change.origin !== document.origin)) return Promise.resolve();
-    if (change.disconnected) document.approvals.cancelAll();
-    else if (change.network) document.approvals.cancelForNetwork(change.network.networkType, change.network.caip2ChainId);
+
+    if (change.disconnected || change.accountChanged) {
+      document.approvals.forEach((approvals) => {
+        approvals.close();
+      });
+      document.approvals.clear();
+    } else if (change.networkChanged || change.addressChanged) {
+      document.approvals.get(change.network.networkType)?.close();
+      document.approvals.delete(change.network.networkType);
+    }
 
     return this.queueStateNotification(document);
   }
@@ -145,7 +156,7 @@ export class BrowserProvider {
       id: documentId,
       origin,
       stateUpdates: Promise.resolve(),
-      approvals: new BrowserApprovals(this.approvals),
+      approvals: new Map(),
     };
 
     this.document = document;
@@ -158,15 +169,23 @@ export class BrowserProvider {
     if (!parsed.success) return { ...envelope, error: invalidRequestError };
 
     const { method, params } = parsed.data;
-    const { methods, formatError } = this.dappRpc.browserProviders[provider];
+    const { networkType, methods, formatError } = this.dappRpc.browserProviders[provider];
+
     try {
       const handler = methods.get(method);
       if (!handler) throw new RpcRequestError(methodNotFoundError);
+
+      // Bind before handler preparation so a closed connection cannot enqueue a late approval.
+      const approvals = document.approvals.get(networkType) ?? new BrowserApprovals(this.approvals);
+      document.approvals.set(networkType, approvals);
+
       const requestApproval: SiteRequestApproval = async <TResult, TData = void>(approval: SiteApprovalInput<TResult, TData>) => {
         if (this.document !== document) throw new Error('The requesting document is no longer active.');
         if (!this.options.canRequestApproval()) throw new CoreError({ code: BROWSER_TAB_INACTIVE, message: 'The tab is not active' });
-        return document.approvals.request(approval);
+
+        return approvals.request(approval);
       };
+
       const result = await handler(params, { origin: document.origin, metadata: { name: document.origin, url: document.origin } }, requestApproval);
       await document.stateUpdates;
       return { ...envelope, result };
