@@ -1,8 +1,7 @@
 import { APPROVAL_NOT_FOUND, CoreError } from '@core/errors';
 import type { Logger } from '@core/runtime/types';
 import type { AccountService, AddressValidationService, SigningHistoryService, SigningService, TransactionService } from '@core/services';
-import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
-import type { INetwork, NetworkService } from '@core/services/network';
+import type { INetwork } from '@core/services/network';
 import type { IChainRegistry } from '@core/types';
 import type { JsonRpcError } from '@core/types/rpc';
 import type { NetworkType } from '@core/utils/consts';
@@ -13,15 +12,10 @@ import { toEip1193RpcError } from './browserRpcErrors';
 import { confluxNetworkType } from './conflux';
 import { createEthereumMethods, ethereumNetworkType } from './ethereum';
 import { createEthereumApprovalHandler, type EthereumApprovalInput } from './ethereum/approvals';
-import type { RpcAccount, RpcHandler, RpcRequestInfo } from './types';
+import type { RpcAccount, RpcHandler, RpcRequestInfo, SiteRpcDependencies } from './types';
 
-export type DappRpcDependencies = {
+export type DappRpcDependencies = SiteRpcDependencies & {
   chainRegistry: Pick<IChainRegistry, 'get'>;
-  connections: Pick<
-    SiteConnectionService,
-    'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
-  >;
-  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
   accounts: Pick<AccountService, 'getAccountById'>;
   approvals: ApprovalService;
   signing: Pick<SigningService, 'getSigner' | 'signPersonalMessage' | 'signTypedDataV4'>;

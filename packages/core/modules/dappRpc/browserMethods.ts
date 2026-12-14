@@ -1,21 +1,14 @@
 import { CoreError, DAPP_ACCOUNT_UNAUTHORIZED, DAPP_NETWORK_NOT_FOUND } from '@core/errors';
 import type { Logger } from '@core/runtime/types';
 import type { AccountService, AddressValidationService, SigningHistoryService, SigningService, TransactionService } from '@core/services';
-import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
-import type { NetworkService } from '@core/services/network';
 import type { IChainRegistry } from '@core/types';
 import type { NetworkType } from '@core/utils/consts';
 import { confluxNetworkType, createConfluxBrowserMethods, createConfluxMethods } from './conflux';
 import { createEthereumBrowserMethods, createEthereumMethods, ethereumNetworkType } from './ethereum';
-import type { RpcRequestInfo } from './types';
+import type { RpcRequestInfo, SiteRpcDependencies } from './types';
 
-type Dependencies = {
-  connections: Pick<
-    SiteConnectionService,
-    'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
-  >;
+type Dependencies = SiteRpcDependencies & {
   accounts: Pick<AccountService, 'getAccountById'>;
-  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
   chainRegistry: Pick<IChainRegistry, 'get'>;
   signing: Pick<SigningService, 'signPersonalMessage' | 'signTypedDataV4'>;
   transactions: Pick<TransactionService, 'sendDappTransaction' | 'isPendingTxsFull'>;

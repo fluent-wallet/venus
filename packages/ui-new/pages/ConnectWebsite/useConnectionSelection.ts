@@ -22,7 +22,12 @@ export function useConnectionSelection(params: RootStackParamList[typeof Connect
 
   const orderedAccounts = useMemo(() => buildAccountSections(accounts, groups).flatMap((section) => section.data), [accounts, groups]);
   const requestedNetwork = networks.find((network) => network.caip2ChainId === params.caip2ChainId);
-  const availableNetworks = sortConnectionNetworks(networks.filter((network) => network.networkType === requestedNetwork?.networkType && !!network.endpoint));
+  const availableNetworks = sortConnectionNetworks(
+    networks.filter((network) => {
+      if (!network.endpoint) return false;
+      return params.networkLocked ? network.caip2ChainId === params.caip2ChainId : network.networkType === requestedNetwork?.networkType;
+    }),
+  );
 
   const { selectedAccounts: accountChoices, selectedCaip2ChainIds: networkChoices } = params;
   let selectedAccounts: typeof orderedAccounts;
@@ -35,17 +40,18 @@ export function useConnectionSelection(params: RootStackParamList[typeof Connect
     );
   }
 
-  const selectedNetworks =
-    networkChoices === undefined
+  const selectedNetworks = params.networkLocked
+    ? availableNetworks
+    : networkChoices === undefined
       ? availableNetworks.filter((network) => network.builtin && network.chainType === ChainType.Mainnet)
       : availableNetworks.filter((network) => networkChoices.includes(network.caip2ChainId));
-  const selectedNetworkIds = networkChoices ?? selectedNetworks.map((network) => network.caip2ChainId);
+  const selectedNetworkIds = params.networkLocked ? [params.caip2ChainId] : (networkChoices ?? selectedNetworks.map((network) => network.caip2ChainId));
 
   const firstAccount = selectedAccounts[0];
   const firstNetwork = selectedNetworks[0];
   const dataReady = accountsReady && groupsReady && networksReady;
   const allAccountsAvailable = accountChoices === undefined || selectedAccounts.length === accountChoices.length;
-  const allNetworksAvailable = networkChoices === undefined || selectedNetworks.length === networkChoices.length;
+  const allNetworksAvailable = selectedNetworks.length === selectedNetworkIds.length;
   let connectionApproval: SiteConnectionApproval | null = null;
   if (dataReady && firstAccount && firstNetwork && allAccountsAvailable && allNetworksAvailable) {
     connectionApproval = {

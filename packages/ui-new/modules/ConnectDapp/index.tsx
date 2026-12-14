@@ -5,16 +5,22 @@ import { SheetBody, SheetFooter, SheetHandle, SheetHeader, SheetScrollView } fro
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
 import type { INetwork } from '@service/core';
+import { shortenAddress } from '@utils/address';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
 import AccountField, { type ConnectionAccountSummary } from './AccountField';
 
-type Props = {
+const MAX_VISIBLE_NETWORKS = 9;
+
+type AccountProps =
+  | { accounts: { items: ConnectionAccountSummary[]; onSelect: () => void }; connectedAccount?: never }
+  | { accounts?: never; connectedAccount?: ConnectionAccountSummary };
+
+type Props = AccountProps & {
   name: string;
   url: string;
   icons: string[];
-  accounts?: { items: ConnectionAccountSummary[]; onSelect: () => void };
   networks: Array<Pick<INetwork, 'id' | 'icon' | 'name' | 'caip2ChainId'>>;
   onSelectNetworks?: () => void;
   description?: string;
@@ -26,11 +32,54 @@ type Props = {
   disabled?: boolean;
 };
 
+function formatConnectedAccount({ name, address }: ConnectionAccountSummary) {
+  const shortAddress = shortenAddress(address);
+  return name ? `${name} (${shortAddress})` : shortAddress;
+}
+
+function NetworkField({ networks, onSelect, disabled }: { networks: Props['networks']; onSelect?: () => void; disabled: boolean }) {
+  const { colors } = useTheme();
+  const visibleNetworks = networks.slice(0, MAX_VISIBLE_NETWORKS);
+  const hiddenCount = networks.length - visibleNetworks.length;
+  const summary = (
+    <>
+      {visibleNetworks.map((network) => (
+        <NetworkIcon network={network} size={22} key={network.caip2ChainId} />
+      ))}
+      {networks.length === 1 && <Text style={[styles.networkName, { color: colors.textPrimary }]}>{networks[0].name}</Text>}
+      {hiddenCount > 0 && <Text style={{ color: colors.textSecondary }}>… +{hiddenCount}</Text>}
+    </>
+  );
+
+  if (!onSelect) {
+    const label = networks.map((network) => network.name).join(', ');
+    return (
+      <View accessible accessibilityLabel={label} testID="connection-networks" style={styles.network}>
+        {summary}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      testID="connection-networks"
+      onPress={onSelect}
+      disabled={disabled}
+      style={[styles.network, styles.networkField, { borderColor: colors.borderFourth }]}
+    >
+      {summary}
+      <ArrowRight color={colors.textPrimary} width={16} height={16} />
+    </Pressable>
+  );
+}
+
 export default function ConnectDapp({
   name,
   url,
   icons,
   accounts,
+  connectedAccount,
   networks,
   onSelectNetworks,
   description,
@@ -44,12 +93,17 @@ export default function ConnectDapp({
   const { colors } = useTheme();
   const { t } = useTranslation();
   const isHTTPS = url.startsWith('https://');
+  const showsAccount = Boolean(accounts || connectedAccount);
+  const busy = approving || rejecting;
+  const warningColor = isHTTPS ? undefined : colors.down;
+  const cancelStyle = showsAccount ? { borderColor: colors.down, backgroundColor: colors.bgPrimary } : { backgroundColor: warningColor };
+
   return (
     <View style={styles.container} collapsable={false}>
-      {accounts ? <SheetHeader title={t('common.connect')} /> : <SheetHandle />}
+      {showsAccount ? <SheetHeader title={t('common.connect')} /> : <SheetHandle />}
       <SheetScrollView>
         <SheetBody>
-          <View style={[styles.info, accounts && styles.connectionInfo]}>
+          <View style={[styles.info, showsAccount && styles.connectionInfo]}>
             <Image source={icons[0]} style={styles.icon} />
             <Text style={[styles.textStrong, styles.name, { color: colors.textPrimary }]}>{name}</Text>
             <Text style={[styles.describe, { color: colors.textPrimary }]}>{description ?? t('wc.proposal.describe')}</Text>
@@ -58,37 +112,27 @@ export default function ConnectDapp({
               <Text style={{ color: isHTTPS ? colors.up : colors.down, textDecorationLine: isHTTPS ? 'none' : 'underline' }}>{url}</Text>
             </View>
           </View>
-          {accounts && <AccountField accounts={accounts.items} onSelect={accounts.onSelect} disabled={approving || rejecting} />}
-          <View style={styles.networkWarp}>
+          {accounts && <AccountField accounts={accounts.items} onSelect={accounts.onSelect} disabled={busy} />}
+          {connectedAccount && (
+            <View>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>{t('dappConnection.connectedAccount')}</Text>
+              <Text style={{ color: colors.textPrimary }}>{formatConnectedAccount(connectedAccount)}</Text>
+            </View>
+          )}
+          <View style={styles.networkSection}>
             <Text style={[styles.label, { color: colors.textSecondary }]}>{t('common.network')}</Text>
-            <Pressable
-              accessibilityRole={onSelectNetworks ? 'button' : undefined}
-              testID="connection-networks"
-              onPress={onSelectNetworks}
-              disabled={!onSelectNetworks || approving || rejecting}
-              style={[styles.network, onSelectNetworks && [styles.networkField, { borderColor: colors.borderFourth }]]}
-            >
-              {networks.slice(0, 9).map((network) => (
-                <NetworkIcon network={network} size={22} key={network.caip2ChainId} />
-              ))}
-              {networks.length === 1 && <Text style={[styles.networkName, { color: colors.textPrimary }]}>{networks[0]?.name}</Text>}
-              {networks.length > 9 && <Text style={{ color: colors.textSecondary }}>… +{networks.length - 9}</Text>}
-              {onSelectNetworks && <ArrowRight color={colors.textPrimary} width={16} height={16} />}
-            </Pressable>
+            <NetworkField networks={networks} onSelect={onSelectNetworks} disabled={busy} />
           </View>
         </SheetBody>
       </SheetScrollView>
       <SheetFooter>
         <View style={styles.btnArea}>
           <Button
-            style={[
-              styles.btn,
-              accounts ? { borderColor: colors.down, backgroundColor: colors.bgPrimary } : { backgroundColor: isHTTPS ? undefined : colors.down },
-            ]}
-            textColor={accounts ? colors.down : undefined}
+            style={[styles.btn, cancelStyle]}
+            textColor={showsAccount ? colors.down : undefined}
             onPress={onReject}
             testID="reject"
-            disabled={rejecting || approving}
+            disabled={busy}
             loading={rejecting}
           >
             {t('common.cancel')}
@@ -149,7 +193,7 @@ const styles = StyleSheet.create({
     fontWeight: '300',
     marginBottom: 16,
   },
-  networkWarp: {
+  networkSection: {
     marginTop: 24,
   },
   network: {

@@ -1,16 +1,16 @@
 import type { Logger } from '@core/runtime/types';
 import type { AddressValidationService, SigningHistoryService, SigningService, TransactionService } from '@core/services';
-import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
-import type { INetwork, NetworkService } from '@core/services/network';
+import type { INetwork } from '@core/services/network';
 import type { IChainRegistry } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
 import { createAccountHandlers } from '../handlers/accounts';
 import { createRevokePermissionsHandler } from '../handlers/permissions';
+import { createSitePermissionRequest } from '../handlers/siteApproval';
 import { createSwitchChainHandler } from '../handlers/switchChain';
 import { createMethodMap } from '../methodMap';
 import { createNodeQueryMethods } from '../nodeQueries';
 import { noParamsSchema, parseRpcParams } from '../params';
-import type { RpcAccount, RpcHandler, RpcMethod, RpcRequestInfo } from '../types';
+import type { RpcAccount, RpcHandler, RpcMethod, RpcRequestInfo, SiteRpcDependencies } from '../types';
 import { ethereumQueries } from './queries';
 import { createSignatureMethods } from './signatures';
 import { createTransactionMethods } from './transactions';
@@ -24,14 +24,6 @@ type Dependencies = {
   transactions: Pick<TransactionService, 'sendDappTransaction' | 'isPendingTxsFull'>;
   addressValidation: Pick<AddressValidationService, 'isContractAddress'>;
   logger: Logger;
-};
-
-type BrowserDependencies = {
-  connections: Pick<
-    SiteConnectionService,
-    'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
-  >;
-  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
 };
 
 function createEthereumQueries<Info>(chainRegistry: Pick<IChainRegistry, 'get'>, getNetwork: (info: Info) => Promise<INetwork>): readonly RpcMethod<Info>[] {
@@ -64,15 +56,18 @@ export function createEthereumMethods<Info extends RpcRequestInfo>(
   );
 }
 
-export function createEthereumBrowserMethods({ connections, networks }: BrowserDependencies, shared: ReadonlyMap<string, RpcHandler<RpcRequestInfo>>) {
-  const { getAccounts, requestAccounts } = createAccountHandlers(connections, ethereumNetworkType, 'eth_requestAccounts');
+export function createEthereumBrowserMethods({ connections, networks }: SiteRpcDependencies, shared: ReadonlyMap<string, RpcHandler<RpcRequestInfo>>) {
+  const requestPermission = createSitePermissionRequest();
+  const { getAccounts, requestAccounts } = createAccountHandlers(connections, ethereumNetworkType, requestPermission);
+  const switchChain = createSwitchChainHandler(networks, connections, requestPermission, { networkType: ethereumNetworkType, connectOnSwitch: true });
+
   return createMethodMap<RpcRequestInfo>(
     [...shared],
     [
       ['eth_accounts', getAccounts],
       ['eth_requestAccounts', requestAccounts],
       ['wallet_revokePermissions', createRevokePermissionsHandler(connections, 'eth_accounts')],
-      ['wallet_switchEthereumChain', createSwitchChainHandler(networks, connections, ethereumNetworkType, 'wallet_switchEthereumChain')],
+      ['wallet_switchEthereumChain', switchChain],
     ],
   );
 }

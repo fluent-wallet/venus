@@ -107,6 +107,7 @@ export type RootStackParamList = {
   [ConnectWebsiteStackName]: {
     origin: string;
     caip2ChainId: string;
+    networkLocked?: true;
     approvalId?: string;
     selectedAccounts?: WebsiteAccountChoice[];
     selectedCaip2ChainIds?: string[];

@@ -61,9 +61,14 @@ function setup(get: jest.Mock) {
     approveConnection: jest.fn(),
     hasChainPermission: jest.fn(async () => false),
     selectNetwork: jest.fn(),
+    approveNetworkSwitch: jest.fn(),
     disconnect: jest.fn(),
   };
-  const networks = { getDefaultNetwork, getAvailableNetworkByChain: jest.fn(async () => null) };
+  const networks = {
+    getDefaultNetwork,
+    getAvailableNetworkByChain: async (networkType: NetworkType, chainId: string) =>
+      [ethereum, conflux].find((network) => network.networkType === networkType && network.chainId === chainId) ?? null,
+  };
   const logger = createSilentLogger();
   const accounts = { getAccountById: jest.fn() };
   const transactions = { sendDappTransaction: jest.fn(), isPendingTxsFull: jest.fn() };

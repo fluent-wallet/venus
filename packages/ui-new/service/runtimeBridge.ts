@@ -133,7 +133,7 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
       };
       switch (request.type) {
         case 'connection':
-          present(ConnectWebsiteStackName, { approvalId, origin: request.origin, caip2ChainId: request.caip2ChainId });
+          present(ConnectWebsiteStackName, { approvalId, origin: request.origin, caip2ChainId: request.caip2ChainId, networkLocked: request.networkLocked });
           break;
         case 'network-switch':
           present(SwitchWebsiteNetworkStackName, { approvalId, request });

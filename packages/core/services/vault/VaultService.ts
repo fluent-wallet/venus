@@ -511,7 +511,7 @@ export class VaultService {
       const plan = await this.buildVaultDeletionPlan(vault);
       const accountIds = plan.accounts.map((account) => account.id);
       const permissions = await this.accountPermissions.prepareAccountRemoval(accountIds);
-      const removal = await this.siteConnections.prepareAccountRemoval(accountIds);
+      const removal = await this.siteConnections.prepareAccountRemoval(accountIds, permissions.fullyRevokedKeys);
       await this.database.batch(...this.toVaultDeletionOperations(plan), ...permissions.operations, ...removal.prepareUpdates());
       return { origins: removal.origins, accountIds, connectionKeys: permissions.connectionKeys };
     });

@@ -3,23 +3,15 @@ import type { SiteConnectionApproval, SiteConnectionService } from '@core/servic
 import type { NetworkType } from '@core/utils/consts';
 import { z } from 'zod';
 import { parseRpcParams } from '../params';
-import type { RpcRequestInfo } from '../types';
-import type { SiteRequestApproval } from './siteApproval';
-
-export type WebsiteConnectionApproval = {
-  provider: 'browser';
-  type: 'connection';
-  origin: string;
-  caip2ChainId: string;
-  accountId: string | null;
-};
+import type { RequestApproval, RpcRequestInfo } from '../types';
+import type { RequestSitePermission } from './siteApproval';
 
 const accountParamsSchema = z.tuple([]).optional();
 
 export function createAccountHandlers(
   connections: Pick<SiteConnectionService, 'getProviderConnection' | 'approveConnection' | 'selectNetwork'>,
   networkType: NetworkType,
-  method: string,
+  requestPermission: RequestSitePermission,
 ) {
   async function getAccounts(params: unknown, { origin }: Pick<RpcRequestInfo, 'origin'>): Promise<string[]> {
     parseRpcParams(params, accountParamsSchema);
@@ -28,7 +20,7 @@ export function createAccountHandlers(
     return state.address ? [state.address.address] : [];
   }
 
-  async function requestAccounts(params: unknown, { origin }: Pick<RpcRequestInfo, 'origin'>, requestApproval: SiteRequestApproval): Promise<string[]> {
+  async function requestAccounts(params: unknown, { origin }: Pick<RpcRequestInfo, 'origin'>, requestApproval: RequestApproval): Promise<string[]> {
     parseRpcParams(params, accountParamsSchema);
     const state = await connections.getProviderConnection(origin, networkType);
 
@@ -40,9 +32,8 @@ export function createAccountHandlers(
     if (!state.network.endpoint) throw new Error('The site network has no RPC endpoint.');
 
     const { caip2ChainId } = state.network;
-    return requestApproval({
-      key: method,
-      request: { provider: 'browser', type: 'connection', origin, caip2ChainId, accountId: state.accountId } satisfies WebsiteConnectionApproval,
+    return requestPermission(requestApproval, {
+      request: { provider: 'browser', type: 'connection', origin, caip2ChainId },
       onApprove: async (approval: SiteConnectionApproval) => {
         const address = await connections.approveConnection({ ...approval, origin, networkType });
         return [address.address];

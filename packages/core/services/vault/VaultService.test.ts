@@ -5,11 +5,9 @@ import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { AddressBook } from '@core/database/models/AddressBook';
 import { AddressType } from '@core/database/models/AddressBook';
-import type { DappAccountPermission } from '@core/database/models/DappAccountPermission';
 import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Signature } from '@core/database/models/Signature';
 import { SignType } from '@core/database/models/Signature/type';
-import type { SiteConnection } from '@core/database/models/SiteConnection';
 import type { Tx } from '@core/database/models/Tx';
 import { TxSource, TxStatus } from '@core/database/models/Tx/type';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -17,7 +15,7 @@ import type { TxPayload } from '@core/database/models/TxPayload';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
-import { seedNetwork } from '@core/testUtils/fixtures';
+import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { createStrictTestCryptoTool, MOCK_HARDWARE_PUBLIC_KEY, mockDatabase } from '@core/testUtils/mocks';
 import type { CryptoTool } from '@core/types/crypto';
 import { DEFAULT_CFX_HDPATH, Networks } from '@core/utils/consts';
@@ -263,29 +261,41 @@ describe('VaultService', () => {
     await expect(service.getPrivateKey(vault.id, address.id, TEST_PASSWORD)).rejects.toThrow(/does not expose/i);
   });
 
-  it('deletes vaults with related account records in a single batch', async () => {
-    await seedNetwork(database, { chainRegistry: container.get(ChainRegistry), definitionKey: 'Ethereum Mainnet', selected: true });
+  it('clears site networks only when the last authorized account is removed', async () => {
+    const seed = await seedNetwork(database, { chainRegistry: container.get(ChainRegistry), definitionKey: 'Conflux eSpace' });
+    const first = await createTestAccount(database, seed);
+    const second = await createTestAccount(database, { ...seed, selected: false, address: '0x0000000000000000000000000000000000000002' });
+    const sites = container.get(SiteConnectionService);
+    const origin = 'https://example.com';
+    const { caip2ChainId, networkType } = seed.network;
+    await sites.approveConnection({
+      origin,
+      networkType,
+      accounts: [first, second].map(({ account, address }) => ({ accountId: account.id, addressId: address.id })),
+      caip2ChainIds: [caip2ChainId],
+      selectedAddressId: first.address.id,
+      selectedCaip2ChainId: caip2ChainId,
+    });
 
-    const vault = await service.createPublicAddressVault({ caip2ChainId: 'eip155:1', address: '0x50bb3047BA3E60Ca750728de9F737085F2Ac2aCD' });
+    await service.deleteVault(first.vault.id);
+    await expect(sites.getDisplayedConnection(origin)).resolves.toMatchObject({ accountId: null, address: null });
+    await expect(sites.getAuthorizedAddresses(origin, caip2ChainId)).resolves.toMatchObject([{ accountId: second.account.id }]);
+
+    await service.deleteVault(second.vault.id);
+    for (const table of [TableName.SiteConnection, TableName.SiteNetwork, TableName.SiteChainPermission]) {
+      await expect(database.get(table).query().fetchCount()).resolves.toBe(0);
+    }
+  });
+
+  it('deletes vaults with related account records in a single batch', async () => {
+    const { network } = await seedNetwork(database, { chainRegistry: container.get(ChainRegistry), definitionKey: 'Ethereum Mainnet', selected: true });
+
+    const vault = await service.createPublicAddressVault({ caip2ChainId: network.caip2ChainId, address: '0x50bb3047BA3E60Ca750728de9F737085F2Ac2aCD' });
     const address = await fetchFirstAddressByGroup(vault.accountGroupId);
-    const account = await address.account.fetch();
-    const network = (await findNetworkByCaip2ChainId(database, address.caip2ChainId))!;
+    const grant = { accountId: address.account.id, addressId: address.id, address: address.address, caip2ChainId: address.caip2ChainId };
+    await container.get(AccountPermissionService).grant('wc:deleted-account-session', [grant], network.networkType);
 
     await database.write(async () => {
-      const site = await database.get<SiteConnection>(TableName.SiteConnection).create((record) => {
-        record.origin = 'https://example.com';
-        record.accountId = account.id;
-        record.selectedNetworkId = null;
-      });
-      for (const connectionKey of [site.origin, 'wc:deleted-account-session']) {
-        await database.get<DappAccountPermission>(TableName.DappAccountPermission).create((record) => {
-          record.connectionKey = connectionKey;
-          record.accountId = account.id;
-          record.networkType = network.networkType;
-          record.addressId = address.id;
-        });
-      }
-
       const txPayload = await database.get<TxPayload>(TableName.TxPayload).create((record) => {
         record.type = 'legacy';
         record.accessList = null;
@@ -361,8 +371,6 @@ describe('VaultService', () => {
     await expect(database.get(TableName.Account).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.Address).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.DappAccountPermission).query().fetch()).resolves.toHaveLength(0);
-    const [site] = await database.get<SiteConnection>(TableName.SiteConnection).query().fetch();
-    expect(site.accountId).toBeNull();
     await expect(database.get(TableName.Tx).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.TxPayload).query().fetch()).resolves.toHaveLength(0);
     await expect(database.get(TableName.TxExtra).query().fetch()).resolves.toHaveLength(0);

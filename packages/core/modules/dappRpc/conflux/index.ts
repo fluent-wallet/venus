@@ -1,28 +1,20 @@
-import type { SiteConnectionService } from '@core/services/connection/SiteConnectionService';
-import type { INetwork, NetworkService } from '@core/services/network';
+import type { INetwork } from '@core/services/network';
 import type { IChainRegistry } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
 import { createAccountHandlers } from '../handlers/accounts';
 import { createRevokePermissionsHandler } from '../handlers/permissions';
+import { createSitePermissionRequest } from '../handlers/siteApproval';
 import { createSwitchChainHandler } from '../handlers/switchChain';
 import { createMethodMap } from '../methodMap';
 import { createNodeQueryMethods } from '../nodeQueries';
 import { noParamsSchema, parseRpcParams } from '../params';
-import type { RpcHandler, RpcRequestInfo } from '../types';
+import type { RpcHandler, RpcRequestInfo, SiteRpcDependencies } from '../types';
 import { confluxQueries } from './queries';
 
 export const confluxNetworkType = NetworkType.Conflux;
 
 type Dependencies = {
   chainRegistry: Pick<IChainRegistry, 'get'>;
-};
-
-type BrowserDependencies = {
-  connections: Pick<
-    SiteConnectionService,
-    'getProviderNetwork' | 'getProviderConnection' | 'hasChainPermission' | 'approveConnection' | 'selectNetwork' | 'disconnect'
-  >;
-  networks: Pick<NetworkService, 'getAvailableNetworkByChain'>;
 };
 
 export function createConfluxMethods<Info>(
@@ -52,15 +44,18 @@ export function createConfluxMethods<Info>(
   );
 }
 
-export function createConfluxBrowserMethods({ connections, networks }: BrowserDependencies, shared: ReadonlyMap<string, RpcHandler<RpcRequestInfo>>) {
-  const { getAccounts, requestAccounts } = createAccountHandlers(connections, confluxNetworkType, 'wallet_requestAccounts');
+export function createConfluxBrowserMethods({ connections, networks }: SiteRpcDependencies, shared: ReadonlyMap<string, RpcHandler<RpcRequestInfo>>) {
+  const requestPermission = createSitePermissionRequest();
+  const { getAccounts, requestAccounts } = createAccountHandlers(connections, confluxNetworkType, requestPermission);
+  const switchChain = createSwitchChainHandler(networks, connections, requestPermission, { networkType: confluxNetworkType });
+
   return createMethodMap<RpcRequestInfo>(
     [...shared],
     [
       ['cfx_accounts', getAccounts],
       ['wallet_requestAccounts', requestAccounts],
       ['wallet_revokePermissions', createRevokePermissionsHandler(connections, 'cfx_accounts')],
-      ['wallet_switchConfluxChain', createSwitchChainHandler(networks, connections, confluxNetworkType, 'wallet_switchConfluxChain')],
+      ['wallet_switchConfluxChain', switchChain],
     ],
   );
 }

@@ -1,5 +1,6 @@
 import ConnectDapp from '@modules/ConnectDapp';
 import type { StackScreenProps, SwitchWebsiteNetworkStackName } from '@router/configs';
+import { useAccountById } from '@service/account';
 import { useNetworkSwitchApproval } from '@service/approval';
 import { useBrowserSiteIcon } from '@service/browserTabs';
 import { useNetworks } from '@service/network';
@@ -9,6 +10,7 @@ export default function SwitchWebsiteNetwork({ route }: StackScreenProps<typeof 
   const { approvalId, request } = route.params;
   const { data: networks = [] } = useNetworks();
   const { data: iconUrl } = useBrowserSiteIcon(request.origin);
+  const { data: account } = useAccountById(request.currentAddress?.accountId);
   const { t } = useTranslation();
   const network = networks.find((network) => network.caip2ChainId === request.caip2ChainId);
   const approval = useNetworkSwitchApproval(approvalId);
@@ -18,8 +20,11 @@ export default function SwitchWebsiteNetwork({ route }: StackScreenProps<typeof 
       name={new URL(request.origin).hostname}
       url={request.origin}
       icons={iconUrl ? [iconUrl] : []}
-      description={t('browser.switchNetworkDescription')}
+      description={
+        request.currentAddress && network ? t('browser.authorizeNetworkDescription', { network: network.name }) : t('browser.switchNetworkDescription')
+      }
       approveLabel={t('browser.switchNetwork')}
+      connectedAccount={request.currentAddress ? { name: account?.nickname ?? '', address: request.currentAddress.address } : undefined}
       networks={network ? [network] : []}
       onApprove={() => {
         if (!network || approval.processing) return;

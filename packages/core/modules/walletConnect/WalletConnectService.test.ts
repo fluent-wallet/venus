@@ -24,6 +24,7 @@ function createRpcConnections() {
     hasChainPermission: jest.fn(),
     approveConnection: jest.fn(),
     selectNetwork: jest.fn(),
+    approveNetworkSwitch: jest.fn(),
     disconnect: jest.fn(),
   };
 }

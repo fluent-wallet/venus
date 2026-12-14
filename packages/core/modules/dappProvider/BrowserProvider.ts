@@ -7,7 +7,7 @@ import type { ProviderInitialState, ProviderMessage, RequestBridgeResponse } fro
 import type { ApprovalService } from '../approvals';
 import type { DappRpcService } from '../dappRpc/DappRpcService';
 import { invalidRequestError, methodNotFoundError, RpcRequestError } from '../dappRpc/errors';
-import type { SiteApprovalInput, SiteRequestApproval } from '../dappRpc/handlers/siteApproval';
+import type { RequestApproval } from '../dappRpc/types';
 import type { CoreEventMap } from '../eventBus';
 import { BrowserApprovals } from './BrowserApprovals';
 import { type DocumentOpenedMessage, parseBrowserMessage, type RpcRequestMessage, rpcRequestBodySchema } from './browserMessages';
@@ -179,7 +179,7 @@ export class BrowserProvider {
       const approvals = document.approvals.get(networkType) ?? new BrowserApprovals(this.approvals);
       document.approvals.set(networkType, approvals);
 
-      const requestApproval: SiteRequestApproval = async <TResult, TData = void>(approval: SiteApprovalInput<TResult, TData>) => {
+      const requestApproval: RequestApproval = (approval) => {
         if (this.document !== document) throw new Error('The requesting document is no longer active.');
         if (!this.options.canRequestApproval()) throw new CoreError({ code: BROWSER_TAB_INACTIVE, message: 'The tab is not active' });
 

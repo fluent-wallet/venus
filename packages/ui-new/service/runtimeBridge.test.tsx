@@ -39,7 +39,7 @@ jest.mock('./biometricVaultPasswordStore', () => ({
 const browserApproval = {
   approvalId: 'approval2',
   status: 'pending',
-  request: { provider: 'browser', type: 'connection', origin: 'https://dapp.example', caip2ChainId: 'eip155:1030', accountId: null },
+  request: { provider: 'browser', type: 'connection', origin: 'https://dapp.example', caip2ChainId: 'eip155:1030', networkLocked: true },
 } satisfies ActiveApproval & { request: AppApprovalRequest };
 
 describe('runtimeBridge', () => {
@@ -119,7 +119,12 @@ describe('runtimeBridge', () => {
       type: 'PUSH',
       payload: {
         name: 'ConnectWebsite',
-        params: { approvalId: browserApproval.approvalId, origin: browserApproval.request.origin, caip2ChainId: browserApproval.request.caip2ChainId },
+        params: {
+          approvalId: browserApproval.approvalId,
+          origin: browserApproval.request.origin,
+          caip2ChainId: browserApproval.request.caip2ChainId,
+          networkLocked: true,
+        },
       },
     });
     expect(navigation.dispatch).toHaveBeenCalledTimes(3);

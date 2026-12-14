@@ -352,6 +352,7 @@
   "dappConnection" : {
     "authorized" : "已授權",
     "accountSelected" : "已選帳戶",
+    "connectedAccount" : "已連接帳戶",
     "multipleAccountsHint" : "您可以一次授權多個帳戶。",
     "accountsCount_other" : "{{count}} 個帳戶",
     "selectAccount" : "選擇帳戶",
@@ -363,6 +364,7 @@
   "browser" : {
     "switchNetwork" : "切換",
     "switchNetworkDescription" : "想要切換至此網路",
+    "authorizeNetworkDescription" : "允許此網站使用已授權的帳戶存取 {{network}}？",
     "notConnected" : "錢包未連接",
     "openTabs" : "已開啟的分頁",
     "newTab" : "新分頁",

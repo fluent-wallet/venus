@@ -4,6 +4,7 @@ import type { Address } from '@core/database/models/Address';
 import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
+import { DAPP_ACCOUNT_UNAUTHORIZED } from '@core/errors';
 import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { Networks, NetworkType } from '@core/utils/consts';
@@ -55,7 +56,7 @@ async function setup() {
     selectedAddressId: first.address.id,
     selectedCaip2ChainId: mainnet,
   };
-  return { database, service: container.get(SiteConnectionService), permissions: container.get(AccountPermissionService), eventBus, input, first, second };
+  return { service: container.get(SiteConnectionService), permissions: container.get(AccountPermissionService), eventBus, input, first, second };
 }
 
 it('grants the selected accounts and chains while exposing only the current account', async () => {
@@ -63,12 +64,18 @@ it('grants the selected accounts and chains while exposing only the current acco
   const changed = jest.fn();
   eventBus.on('site-connection/changed', changed);
 
-  await service.approveConnection({ ...input, accounts: [input.accounts[0]] });
+  await service.approveConnection({ ...input, accounts: [input.accounts[0]], caip2ChainIds: [mainnet] });
   await expect(service.selectAccount({ origin, caip2ChainId: mainnet, ...input.accounts[1] })).resolves.toBe(false);
   await expect(service.getProviderConnection(origin, NetworkType.Ethereum)).resolves.toMatchObject({ accountId: first.account.id });
+
+  const testnetSelection = { origin, caip2ChainId: testnet };
+  await expect(service.selectNetwork(testnetSelection)).rejects.toMatchObject({ code: DAPP_ACCOUNT_UNAUTHORIZED });
+  await expect(service.hasChainPermission(origin, testnet)).resolves.toBe(false);
+  await service.approveNetworkSwitch(testnetSelection);
   await expect(service.getAuthorizedAddresses(origin, testnet)).resolves.toEqual([
     expect.objectContaining({ accountId: first.account.id, caip2ChainId: testnet }),
   ]);
+  await service.selectNetwork({ origin, caip2ChainId: mainnet });
 
   await service.approveConnection(input);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ accountChanged: false, networkChanged: false, addressChanged: false }));

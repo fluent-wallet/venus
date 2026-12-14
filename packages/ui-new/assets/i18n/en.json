@@ -352,6 +352,7 @@
   "dappConnection" : {
     "authorized" : "Authorized",
     "accountSelected" : "Account selected",
+    "connectedAccount" : "Connected account",
     "multipleAccountsHint" : "You can authorize multiple accounts at once.",
     "accountsCount_one" : "{{count}} Account",
     "accountsCount_other" : "{{count}} Accounts",
@@ -364,6 +365,7 @@
   "browser" : {
     "switchNetwork" : "Switch",
     "switchNetworkDescription" : "Wants to switch to this network",
+    "authorizeNetworkDescription" : "Allow access to {{network}} with your authorized accounts?",
     "notConnected" : "Wallet not connected",
     "openTabs" : "Open tabs",
     "newTab" : "New tab",

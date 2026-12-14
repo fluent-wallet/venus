@@ -7,9 +7,10 @@ import type { SiteConnection } from '@core/database/models/SiteConnection';
 import type { SiteNetwork } from '@core/database/models/SiteNetwork';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
+import { CoreError, DAPP_ACCOUNT_UNAUTHORIZED } from '@core/errors';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { IChainProvider } from '@core/types';
-import type { NetworkType } from '@core/utils/consts';
+import { NetworkType } from '@core/utils/consts';
 import { type Model, Q } from '@nozbe/watermelondb';
 import { inject, injectable, optional } from 'inversify';
 import type { IAddress } from '../address';
@@ -23,6 +24,7 @@ type SiteSelectionChange = Extract<CoreEventMap['site-connection/changed'], { di
 type SiteState = { site: SiteConnection | undefined; siteNetworks: SiteNetwork[]; allowedChainIds: Set<string> };
 type SiteSelection = { origin: string; accountId: string | null; network: INetwork; addressId: string | null };
 type AccountChoice = { origin: string; caip2ChainId: string; accountId: string; addressId: string };
+type NetworkChoice = { origin: string; caip2ChainId: string };
 
 export type SiteConnectionApproval = {
   networkType: NetworkType;
@@ -54,8 +56,10 @@ export class SiteConnectionService {
   @inject(AccountPermissionService) private readonly permissions!: AccountPermissionService;
   @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
-  /** Public RPC queries need the site's network, without loading account permissions. */
   async getProviderNetwork(origin: string, networkType: NetworkType): Promise<INetwork | null> {
+    // EVM falls back to its default chain when the saved account has no usable address.
+    if (networkType === NetworkType.Ethereum) return (await this.getProviderConnection(origin, networkType)).network;
+
     return this.database.read(async () => {
       const site = await this.findSite(origin);
       const siteNetwork = await this.findSiteNetwork(site, networkType);
@@ -76,13 +80,16 @@ export class SiteConnectionService {
   async getProviderConnection(origin: string, networkType: NetworkType): Promise<SiteProviderConnection> {
     return this.database.read(async () => {
       const site = await this.findSite(origin);
+      const accountId = site?.accountId ?? null;
       const siteNetwork = await this.findSiteNetwork(site, networkType);
-      const network = siteNetwork
-        ? await this.networks.getAvailableNetworkByCaip2ChainId(siteNetwork.caip2ChainId)
-        : await this.networks.getDefaultNetwork(networkType);
-      const address = await this.getAuthorizedAddress(site, siteNetwork, network);
 
-      return { accountId: site?.accountId ?? null, network, address };
+      if (siteNetwork) {
+        const network = await this.networks.getAvailableNetworkByCaip2ChainId(siteNetwork.caip2ChainId);
+        const address = await this.getAuthorizedAddress(site, siteNetwork, network);
+        if (address || networkType !== NetworkType.Ethereum) return { accountId, network, address };
+      }
+
+      return { accountId, network: await this.networks.getDefaultNetwork(networkType), address: null };
     });
   }
 
@@ -195,81 +202,115 @@ export class SiteConnectionService {
     return true;
   }
 
-  /** Called after webpage approval or an existing chain permission. It never grants account access. */
-  async selectNetwork(input: { origin: string; caip2ChainId: string }): Promise<void> {
+  selectNetwork(input: NetworkChoice): Promise<void> {
+    return this.writeNetworkSelection(input, 'select');
+  }
+
+  approveNetworkSwitch(input: NetworkChoice): Promise<void> {
+    return this.writeNetworkSelection(input, 'approve');
+  }
+
+  private async writeNetworkSelection({ origin, caip2ChainId }: NetworkChoice, action: 'select' | 'approve'): Promise<void> {
     const change = await this.database.write(async () => {
-      const network = await this.networks.getAvailableNetworkByCaip2ChainId(input.caip2ChainId);
-      if (!network?.endpoint || !this.chains.getByCaip2ChainId(input.caip2ChainId)) {
+      const network = await this.networks.getAvailableNetworkByCaip2ChainId(caip2ChainId);
+      if (!network?.endpoint || !this.chains.getByCaip2ChainId(caip2ChainId)) {
         throw new Error('The selected network is unavailable.');
       }
 
-      const state = await this.loadSiteState(input.origin);
-      const { site, siteNetworks } = state;
-      const siteNetwork = siteNetworks.find((entry) => entry.networkType === network.networkType);
-      let addressId = siteNetwork?.addressId ?? null;
-
-      if (siteNetwork?.caip2ChainId !== network.caip2ChainId) {
-        const address = site?.accountId ? await this.findAuthorizedAddress(site, network, siteNetwork) : undefined;
-        addressId = address?.id ?? null;
+      const state = await this.loadSiteState(origin);
+      if (action === 'select' && !state.allowedChainIds.has(caip2ChainId)) {
+        throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The site is not authorized to use the selected network.' });
       }
 
-      const selection = { origin: input.origin, accountId: site?.accountId ?? null, network, addressId };
+      const addressId = await this.getSwitchAddressId(state, network);
+      const selection = { origin, accountId: state.site?.accountId ?? null, network, addressId };
+      const grants = action === 'approve' ? { networks: [network] } : undefined;
 
-      return this.commitSiteWrites(state, selection, { networks: [network] });
+      return this.commitSiteWrites(state, selection, grants);
     });
 
     if (change) this.eventBus?.emit('site-connection/changed', change);
+  }
+
+  private async getSwitchAddressId({ site, siteNetworks }: SiteState, target: INetwork): Promise<string | null> {
+    const current = siteNetworks.find((entry) => entry.networkType === target.networkType);
+
+    if (target.networkType !== NetworkType.Ethereum) {
+      if (current?.caip2ChainId === target.caip2ChainId) return current.addressId;
+      if (!site?.accountId) return null;
+
+      const address = await this.findAuthorizedAddress(site, target, current);
+      return address?.id ?? null;
+    }
+
+    // EVM switches must preserve the exact address approved on the current chain.
+    const currentNetwork = current ? await this.networks.getAvailableNetworkByCaip2ChainId(current.caip2ChainId) : null;
+    const sourceAddress = await this.getAuthorizedAddress(site, current, currentNetwork);
+    if (!sourceAddress) throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The site has no authorized account connection.' });
+
+    const [targetAddress] = await this.addresses.getAddressesBySourceAddressAndChains({ sourceAddress, caip2ChainIds: [target.caip2ChainId] });
+    if (!targetAddress) {
+      throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The connected address is unavailable on the selected network.' });
+    }
+
+    return targetAddress.addressId;
   }
 
   /** Webpage revocation disconnects both protocols at this origin; history and WC are separate. */
   async disconnect(origin: string): Promise<void> {
     await this.database.write(async () => {
       const site = await this.findSite(origin);
-      const children = site
-        ? await Promise.all(
-            [TableName.SiteNetwork, TableName.SiteChainPermission].map((table) => this.database.get(table).query(Q.where('site_id', site.id)).fetch()),
-          )
-        : [];
+      const records = site ? await this.getDisconnectRecords([site]) : [];
       const permissions = await this.permissions.prepareRevoke(origin);
-      const records = [...children.flat(), ...(site ? [site] : [])];
       await this.database.batch(...records.map((record) => record.prepareDestroyPermanently()), ...permissions);
     });
     this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
   }
 
   /** Clear browser choices in the same writer that deletes their accounts and permissions. */
-  async prepareAccountRemoval(accountIds: string[]): Promise<{ prepareUpdates: () => Model[]; origins: string[] }> {
+  async prepareAccountRemoval(accountIds: string[], fullyRevokedKeys: ReadonlySet<string>): Promise<{ prepareUpdates: () => Model[]; origins: string[] }> {
     if (!accountIds.length) return { prepareUpdates: () => [], origins: [] };
 
-    const sites = await this.database
-      .get<SiteConnection>(TableName.SiteConnection)
-      .query(Q.where('account_id', Q.oneOf(accountIds)))
-      .fetch();
+    // The last grant can disappear after the selected account was already removed.
+    const byAccount = Q.where('account_id', Q.oneOf(accountIds));
+    const affectedSites = fullyRevokedKeys.size ? Q.or(byAccount, Q.where('origin', Q.oneOf([...fullyRevokedKeys]))) : byAccount;
+    const sites = await this.database.get<SiteConnection>(TableName.SiteConnection).query(affectedSites).fetch();
 
-    const siteNetworks = sites.length
-      ? await this.database
-          .get<SiteNetwork>(TableName.SiteNetwork)
-          .query(Q.where('site_id', Q.oneOf(sites.map((site) => site.id))))
-          .fetch()
-      : [];
+    const sitesToDisconnect = sites.filter((site) => fullyRevokedKeys.has(site.origin));
+    const retainedSites = sites.filter((site) => !fullyRevokedKeys.has(site.origin));
+
+    const [recordsToDelete, retainedNetworks] = await Promise.all([this.getDisconnectRecords(sitesToDisconnect), this.getSiteNetworks(retainedSites)]);
+    const networksWithAddress = retainedNetworks.filter((network) => network.addressId);
 
     return {
       origins: sites.map((site) => site.origin),
       prepareUpdates: () => [
-        ...sites.map((site) =>
+        ...recordsToDelete.map((record) => record.prepareDestroyPermanently()),
+        ...retainedSites.map((site) =>
           site.prepareUpdate((record) => {
             record.accountId = null;
           }),
         ),
-        ...siteNetworks
-          .filter((entry) => entry.addressId)
-          .map((entry) =>
-            entry.prepareUpdate((record) => {
-              record.addressId = null;
-            }),
-          ),
+        ...networksWithAddress.map((network) =>
+          network.prepareUpdate((record) => {
+            record.addressId = null;
+          }),
+        ),
       ],
     };
+  }
+
+  private async getSiteNetworks(sites: SiteConnection[]): Promise<SiteNetwork[]> {
+    if (!sites.length) return [];
+    const bySite = Q.where('site_id', Q.oneOf(sites.map((site) => site.id)));
+    return this.database.get<SiteNetwork>(TableName.SiteNetwork).query(bySite).fetch();
+  }
+
+  private async getDisconnectRecords(sites: SiteConnection[]): Promise<Model[]> {
+    if (!sites.length) return [];
+    const bySite = Q.where('site_id', Q.oneOf(sites.map((site) => site.id)));
+    const [networks, permissions] = await Promise.all([this.getSiteNetworks(sites), this.database.get(TableName.SiteChainPermission).query(bySite).fetch()]);
+    return [...networks, ...permissions, ...sites];
   }
 
   private async findSiteNetwork(site: SiteConnection | undefined, networkType: NetworkType): Promise<SiteNetwork | undefined> {
