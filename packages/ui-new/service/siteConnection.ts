@@ -19,6 +19,12 @@ export function useSelectSiteAccount(origin: string) {
   });
 }
 
+export function useDisconnectSite() {
+  return useMutation({
+    mutationFn: (origin: string) => getSiteConnectionService().disconnect(origin),
+  });
+}
+
 export function useSiteAuthorizedAddresses(origin: string, caip2ChainId?: string) {
   return useQuery({
     queryKey: [...getSiteConnectionKey(origin), 'authorized-addresses', caip2ChainId],

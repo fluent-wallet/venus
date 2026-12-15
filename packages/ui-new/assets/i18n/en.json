@@ -353,6 +353,8 @@
     "authorized" : "Authorized",
     "accountSelected" : "Account selected",
     "connectedAccount" : "Connected account",
+    "disconnectAllAccounts" : "Disconnect all accounts",
+    "allAccountsDisconnected" : "All accounts have been disconnected.",
     "multipleAccountsHint" : "You can authorize multiple accounts at once.",
     "accountsCount_one" : "{{count}} Account",
     "accountsCount_other" : "{{count}} Accounts",

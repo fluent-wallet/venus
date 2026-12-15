@@ -353,6 +353,8 @@
     "authorized" : "已授權",
     "accountSelected" : "已選帳戶",
     "connectedAccount" : "已連接帳戶",
+    "disconnectAllAccounts" : "斷開所有帳戶的連接",
+    "allAccountsDisconnected" : "已斷開所有帳戶的連接。",
     "multipleAccountsHint" : "您可以一次授權多個帳戶。",
     "accountsCount_other" : "{{count}} 個帳戶",
     "selectAccount" : "選擇帳戶",

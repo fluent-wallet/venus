@@ -145,7 +145,9 @@ export function BrowserToolbar({
                   />
                 </View>
               ) : (
-                <BrowserDisconnected />
+                <View style={styles.disconnectedIcon}>
+                  <BrowserDisconnected />
+                </View>
               )}
             </Pressable>
           </>
@@ -219,6 +221,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatar: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  disconnectedIcon: { width: 24, height: 24, paddingTop: 5 },
   accountImage: { width: 22, height: 22, borderRadius: 11 },
   walletType: { position: 'absolute', width: 20, height: 20, right: -4, bottom: -4 },
   editField: {
