@@ -1,6 +1,5 @@
 import ArrowLeft from '@assets/icons/arrow-left.svg';
 import ModifyIcon from '@assets/icons/modify.svg';
-import Icon from '@components/Icon';
 import Spinner from '@components/Spinner';
 import { ASSET_TYPE } from '@core/types';
 import { numberWithCommas } from '@core/utils/balance';
@@ -14,7 +13,6 @@ import type { TxDataWithTokenInfo } from '.';
 
 interface IProps {
   networkName: string;
-  metadata: { name: string; icons?: string[] };
   to?: string;
   data?: string;
   parseData?: TxDataWithTokenInfo;
@@ -26,7 +24,6 @@ function Contract({
   to,
   networkName,
   parseData,
-  metadata: { icons = [], name },
   openEditAllowance: openModifyModal = () => {
     //
   },
@@ -48,15 +45,7 @@ function Contract({
 
   return (
     <View style={{ paddingHorizontal: 16 }}>
-      <View style={styles.dappInfo}>
-        {icons[0] && <Icon source={icons[0]} width={32} height={32} style={{ borderRadius: 8 }} />}
-        <View>
-          <Text style={[styles.txReq, { color: colors.textSecondary }]}>{t('wc.dapp.tx.transactionRequest')}</Text>
-          <Text style={[styles.dappName, { color: colors.textPrimary }]}>{name}</Text>
-        </View>
-      </View>
-
-      <View style={styles.mTop24}>
+      <View>
         {parseData && isApproveMethod(parseData) && parseData.assetType === ASSET_TYPE.ERC20 ? (
           <View>
             <View>
@@ -127,15 +116,6 @@ function Contract({
 }
 
 const styles = StyleSheet.create({
-  dappInfo: {
-    display: 'flex',
-    flexDirection: 'row',
-    gap: 8,
-  },
-  txReq: {
-    fontSize: 12,
-    fontWeight: '300',
-  },
   font14: {
     fontSize: 14,
     fontWeight: '300',
@@ -149,10 +129,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  dappName: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
   flexWithRow: {
     display: 'flex',
     flexDirection: 'row',

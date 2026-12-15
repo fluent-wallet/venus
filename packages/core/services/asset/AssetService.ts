@@ -9,6 +9,7 @@ import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { CHAIN_PROVIDER_NOT_FOUND, CoreError } from '@core/errors';
+import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import {
   ASSET_SOURCE,
   ASSET_TYPE,
@@ -24,10 +25,10 @@ import { balanceFormat, convertBalanceToDecimal, truncate } from '@core/utils/ba
 import { NetworkType } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import Decimal from 'decimal.js';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import { AssetDiscoveryRegistry } from './discovery/AssetDiscoveryRegistry';
 import type { DiscoveredFungibleAsset } from './discovery/types';
-import type { AddCustomTokenInput, ContractAssetInspection, Erc20TokenInfo, IAsset } from './types';
+import type { AddCustomTokenInput, AssetMetadata, ContractAssetInspection, Erc20TokenInfo, IAsset } from './types';
 
 const ERC1155_INTERFACE_ID = '0xd9b67a26';
 const ERC721_INTERFACE_ID = '0x80ac58cd';
@@ -44,6 +45,18 @@ const ASSET_SOURCE_BY_DB_ASSET_SOURCE: Record<DbAssetSource, AssetSource> = {
   [DbAssetSource.Custom]: ASSET_SOURCE.Custom,
   [DbAssetSource.Official]: ASSET_SOURCE.Official,
 } as const;
+
+export function toAssetMetadata(asset: Asset): AssetMetadata {
+  return {
+    type: ASSET_TYPE_BY_DB_ASSET_TYPE[asset.type],
+    contractAddress: asset.contractAddress,
+    name: asset.name,
+    symbol: asset.symbol,
+    decimals: asset.decimals,
+    icon: asset.icon,
+    priceInUSDT: asset.priceInUSDT,
+  };
+}
 
 type NormalizedBalance = {
   value: string;
@@ -68,11 +81,45 @@ export class AssetService {
   @inject(AssetDiscoveryRegistry)
   private readonly assetDiscoveryRegistry!: AssetDiscoveryRegistry;
 
+  @inject(CORE_IDENTIFIERS.EVENT_BUS)
+  @optional()
+  private readonly eventBus?: EventBus<CoreEventMap>;
+
   async getAssetsByAddress(addressId: string): Promise<IAsset[]> {
     const context = await this.readAddressAssetContext(addressId);
     const fungibleAssets = await this.buildFungibleAssets(context);
     const nonFungibleAssets = this.buildNonFungibleAssets(context.trackedAssets);
     return [...this.orderFungibleAssets(fungibleAssets), ...nonFungibleAssets];
+  }
+
+  async getLocalContractAssets(addressId: string, contractAddresses: Iterable<string>) {
+    const address = await this.findAddress(addressId);
+    const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
+    const matches = new Map<string, AssetMetadata>();
+    if (!chain) return matches;
+
+    const contractKey = (contract: string) => {
+      try {
+        return chain.getAddressComparisonKey(contract);
+      } catch {
+        return null;
+      }
+    };
+
+    const rule = await address.assetRule.fetch();
+    const assets = await rule.assets.extend(Q.where('network_id', rule.network.id), Q.where('type', Q.notEq(DbAssetType.Native))).fetch();
+    const assetsByContract = new Map<string, Asset>();
+    for (const asset of assets) {
+      const key = asset.contractAddress && contractKey(asset.contractAddress);
+      if (key) assetsByContract.set(key, asset);
+    }
+
+    for (const contract of new Set(contractAddresses)) {
+      const key = contractKey(contract);
+      const asset = key && assetsByContract.get(key);
+      if (asset) matches.set(contract, toAssetMetadata(asset));
+    }
+    return matches;
   }
 
   async getAssetBalance(addressId: string, assetId: string): Promise<string> {
@@ -161,6 +208,7 @@ export class AssetService {
       });
     });
 
+    this.eventBus?.emit('assets/added');
     const balance = await this.fetchFungibleAssetBalance(address, asset);
     return this.toInterface(asset, balance);
   }
@@ -384,7 +432,7 @@ export class AssetService {
     const assetRule = await this.database.get<AssetRule>(TableName.AssetRule).find(params.assetRuleId);
     const createdTrackedAssetsByKey = new Map<string, Asset>();
 
-    await this.database.write(async () => {
+    const created = await this.database.write(async () => {
       const ops: Asset[] = [];
       const contractsToCreate = Array.from(new Set(Array.from(assetsToCreateByKey.values()).map((candidate) => candidate.contractAddress)));
       const existingTrackedAssets = await this.database
@@ -435,8 +483,10 @@ export class AssetService {
       if (ops.length > 0) {
         await this.database.batch(...ops);
       }
+      return ops.length;
     });
 
+    if (created > 0) this.eventBus?.emit('assets/added');
     return createdTrackedAssetsByKey;
   }
 
@@ -532,19 +582,14 @@ export class AssetService {
   }
 
   private toInterface(asset: Asset, balance: NormalizedBalance): IAsset {
-    const type = this.mapAssetType(asset.type);
+    const metadata = toAssetMetadata(asset);
     return {
+      ...metadata,
       id: asset.id,
-      name: this.getAssetDisplayName(type, asset.name, asset.symbol),
-      symbol: asset.symbol,
-      type,
-      contractAddress: asset.contractAddress,
-      decimals: asset.decimals,
-      icon: asset.icon,
+      name: this.getAssetDisplayName(metadata.type, asset.name, asset.symbol),
       source: this.mapAssetSource(asset.source),
       balance: balance.value,
       formattedBalance: balance.formatted,
-      priceInUSDT: asset.priceInUSDT,
       priceValue: this.computePriceValue(balance.value, asset.priceInUSDT),
       networkId: asset.network.id,
       assetRuleId: asset.assetRule.id,

@@ -276,7 +276,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
         // only support android: https://reactnative.dev/docs/scrollview#persistentscrollbar-android
         persistentScrollbar
       >
-        <Text style={[styles.sendTitle, { color: colors.textPrimary, marginBottom: isSmallDevice ? 16 : 24 }]}>{t('common.send')}</Text>
+        <Text style={[styles.sendTitle, { color: colors.textPrimary }]}>{t('common.send')}</Text>
 
         {nftItemDetail && <NFT colors={colors} asset={asset} nftItemDetail={nftItemDetail} />}
         <SendAsset
@@ -298,7 +298,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
         <GasFeeSetting show={showGasFeeSetting} tx={txHalf} onClose={() => setShowGasFeeSetting(false)} onConfirm={setGasEstimate} />
       </SheetScrollView>
       <SheetFooter style={styles.footer}>
-        <View style={[styles.divider, { backgroundColor: colors.borderFourth, marginVertical: isSmallDevice ? 16 : 24 }]} />
+        <View style={[styles.divider, styles.dividerSpacing, { backgroundColor: colors.borderFourth }]} />
 
         <Text style={[styles.signWith, { color: colors.textSecondary }]}>{t('tx.confirm.signingWith')}</Text>
         <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAddressValue}>
@@ -317,7 +317,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
 
         {error && (
           <>
-            <View style={[styles.divider, { backgroundColor: colors.borderFourth, marginVertical: isSmallDevice ? 16 : 24 }]} />
+            <View style={[styles.divider, styles.dividerSpacing, { backgroundColor: colors.borderFourth }]} />
             {error.type === 'out of balance' ? (
               <View style={styles.errorWarp}>
                 <WarnIcon style={styles.errorIcon} color={colors.middle} width={24} height={24} />
@@ -360,6 +360,7 @@ export const styles = StyleSheet.create({
   },
   sendTitle: {
     marginTop: 16,
+    marginBottom: isSmallDevice ? 16 : 24,
     paddingHorizontal: 16,
     fontSize: 22,
     fontWeight: '600',
@@ -368,6 +369,9 @@ export const styles = StyleSheet.create({
   divider: {
     width: '100%',
     height: 1,
+  },
+  dividerSpacing: {
+    marginVertical: isSmallDevice ? 16 : 24,
   },
   signWith: {
     marginVertical: 4,

@@ -1,9 +1,12 @@
 import MessageFail from '@assets/icons/message-fail.svg';
+import DefaultSiteIcon from '@assets/images/browser-site-default.webp';
 import Button from '@components/Button';
+import Icon from '@components/Icon';
 import { SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { parseEvmRpcTransactionRequest } from '@core/services/transaction';
 import { ASSET_TYPE, type AssetTypeValue, type Hex } from '@core/types';
+import { convertBalanceToDecimal } from '@core/utils/balance';
 import { isApproveMethod, type ParseTxDataReturnType } from '@core/utils/txData';
 import useFormatBalance from '@hooks/useFormatBalance';
 import useInAsync from '@hooks/useInAsync';
@@ -20,7 +23,9 @@ import { useTheme } from '@react-navigation/native';
 import type { DappTransactionStackName, StackScreenProps } from '@router/configs';
 import { type EthereumApprovalInput, isSigningCanceledError, useRpcApproval } from '@service/approval';
 import { useAssetsOfAddress } from '@service/asset';
+import { useBrowserSiteIcon } from '@service/browserTabs';
 import { getAssetService, getTransactionService } from '@service/core';
+import { calculateTokenPrice } from '@utils/calculateTokenPrice';
 import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavailable';
 import matchRPCErrorMessage from '@utils/matchRPCErrorMssage';
 import Decimal from 'decimal.js';
@@ -56,7 +61,11 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
   const currentAccount = request.account;
   const currentAddress = { id: request.address.addressId, value: request.address.address };
   const currentNetwork = request.network;
-  const { isContract } = request;
+  const { isContract, metadata, origin } = request;
+  const { data: siteIcon } = useBrowserSiteIcon(origin);
+  // An empty WalletConnect icon list must not fall back to a browser tab.
+  const dappIcon = metadata.icons ? metadata.icons[0] : siteIcon;
+
   const { data: assets } = useAssetsOfAddress(currentAddress.id);
   const nativeAsset = useMemo(() => assets?.find((a) => a.type === ASSET_TYPE.Native) ?? null, [assets]);
 
@@ -64,8 +73,6 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
   const [parseData, setParseData] = useState<TxDataWithTokenInfo>();
   const [showEditAllowance, setShowEditAllowance] = useState(false);
   const [allowanceValue, setAllowanceValue] = useState('');
-
-  const metadata = request?.metadata ?? { url: '', name: '', icons: [] };
 
   const rpcTx = useMemo(() => {
     try {
@@ -155,7 +162,9 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
   const isSupport1559 = !!gasEstimate?.gasSetting && isEip1559GasSetting(gasEstimate.gasSetting);
   const shouldUse1559 = isSupport1559 && (isNil(type) || (Number(type) !== 0 && Number(type) !== 1));
 
-  const amount = useFormatBalance(value ? value.toString() : '0', nativeAsset?.decimals ?? 18);
+  const nativeAmount = convertBalanceToDecimal(value, nativeAsset?.decimals ?? 18);
+  const amount = useFormatBalance(nativeAmount);
+  const price = isContract ? null : calculateTokenPrice({ price: nativeAsset?.priceInUSDT, amount: nativeAmount });
 
   const _handleReject = async () => approval.reject();
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -243,20 +252,6 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
           decimals: inspection.decimals ?? undefined,
           assetType,
         });
-
-        if (assetType === ASSET_TYPE.ERC20) {
-          try {
-            await getAssetService().addCustomToken({
-              addressId: currentAddress.id,
-              contractAddress: to,
-              name: inspection.name ?? undefined,
-              symbol: inspection.symbol ?? undefined,
-              decimals: inspection.decimals ?? undefined,
-            });
-          } catch {
-            // ignore
-          }
-        }
       } else {
         setParseData(parsed);
       }
@@ -282,13 +277,20 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
   return (
     <View style={styles.container} collapsable={false}>
       <SheetHeader title={t('wc.dapp.tx.title')} />
-      <SheetScrollView>
+      <SheetScrollView persistentScrollbar={!isContract}>
+        <View style={styles.dappInfo}>
+          {dappIcon ? <Icon source={dappIcon} placeholder={DefaultSiteIcon} width={32} height={32} style={styles.dappIcon} /> : null}
+          <View style={styles.dappDetails}>
+            <Text style={[styles.requestLabel, { color: colors.textSecondary }]}>{t('wc.dapp.tx.transactionRequest')}</Text>
+            <Text style={[styles.dappName, { color: colors.textPrimary }]}>{metadata.name || origin}</Text>
+          </View>
+        </View>
+
         {isContract ? (
           <SendContract
             networkName={currentNetwork.name}
             to={to}
             data={data}
-            metadata={metadata}
             parseData={parseData}
             openEditAllowance={handleOpenEditAllowanceModel}
             customAllowance={allowanceValue}
@@ -296,7 +298,7 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
         ) : (
           <>
             <Text style={[transactionConfirmStyle.sendTitle, styles.sendTitle, { color: colors.textPrimary }]}>{t('common.send')}</Text>
-            <SendAsset amount={amount} symbol={nativeAsset?.symbol ?? 'CFX'} icon={nativeAsset?.icon} recipientAddress={to ?? ''} />
+            <SendAsset amount={amount} symbol={nativeAsset?.symbol ?? 'CFX'} price={price} icon={nativeAsset?.icon} recipientAddress={to ?? ''} />
           </>
         )}
 
@@ -348,7 +350,7 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
         />
       </SheetScrollView>
       <SheetFooter style={styles.footer}>
-        <View style={[transactionConfirmStyle.divider, { backgroundColor: colors.borderFourth }]} />
+        <View style={[transactionConfirmStyle.divider, !isContract && transactionConfirmStyle.dividerSpacing, { backgroundColor: colors.borderFourth }]} />
 
         <Text style={[transactionConfirmStyle.signWith, { color: colors.textSecondary }]}>{t('tx.confirm.signingWith')}</Text>
         <AccountItemView nickname={currentAccount?.nickname} addressValue={currentAddress?.value ?? ''}>
@@ -357,7 +359,9 @@ function DappTransaction({ navigation, route }: StackScreenProps<typeof DappTran
           </Text>
         </AccountItemView>
 
-        <Text style={[transactionConfirmStyle.estimateFee, { color: colors.textPrimary }]}>{t('tx.confirm.estimatedFee')}</Text>
+        <Text style={[transactionConfirmStyle.estimateFee, { color: isContract ? colors.textPrimary : colors.textSecondary }]}>
+          {t('tx.confirm.estimatedFee')}
+        </Text>
         <EstimateFee
           addressId={currentAddress.id}
           gasSetting={gasEstimate?.gasSetting}
@@ -392,12 +396,26 @@ const styles = StyleSheet.create({
   footer: {
     paddingHorizontal: 0,
   },
-  title: {
-    marginTop: 8,
-    marginBottom: 20,
-    lineHeight: 20,
-    textAlign: 'center',
-    fontSize: 16,
+  dappInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    gap: 8,
+    marginBottom: 24,
+  },
+  dappIcon: {
+    borderRadius: 8,
+  },
+  dappDetails: {
+    flex: 1,
+    gap: 4,
+  },
+  requestLabel: {
+    fontSize: 12,
+    fontWeight: '300',
+  },
+  dappName: {
+    fontSize: 14,
     fontWeight: '600',
   },
   sendTitle: {

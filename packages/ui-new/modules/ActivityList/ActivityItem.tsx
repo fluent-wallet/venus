@@ -85,15 +85,19 @@ const AssetInfo: React.FC<{
       ) : (
         <NFTIcon source={asset?.icon} style={[styles.assetIcon, { borderRadius: 2 }]} />
       )}
-      <TextEllipsisWithSuffix
-        text={
-          <Text style={[styles.assetText, { color: txStatus === TX_STATUS.Failed ? colors.textSecondary : colors.textPrimary }]} numberOfLines={1}>
-            {sign}&nbsp;{isUnlimited ? t('common.approve.unlimited') : formatBalance}
-          </Text>
-        }
-        suffix={symbolSuffix}
-        defaultSuffixWidth={50}
-      />
+      {method === 'approve' && tokenId ? (
+        symbolSuffix
+      ) : (
+        <TextEllipsisWithSuffix
+          text={
+            <Text style={[styles.assetText, { color: txStatus === TX_STATUS.Failed ? colors.textSecondary : colors.textPrimary }]} numberOfLines={1}>
+              {sign}&nbsp;{isUnlimited ? t('common.approve.unlimited') : formatBalance}
+            </Text>
+          }
+          suffix={symbolSuffix}
+          defaultSuffixWidth={50}
+        />
+      )}
     </View>
   );
 };
@@ -148,7 +152,9 @@ const ActivityItem: React.FC<Props> = ({ onPress, tx }) => {
           {display.to && <Text style={[styles.address, { color: colors.textSecondary }]}>To {shortenAddress(display.to)}</Text>}
         </View>
         {tx.source === 'self' && <AssetInfo asset={tx.asset} value={display.value} tokenId={display.tokenId} txStatus={status} sign="-" method={method} />}
-        {method === 'approve' && <AssetInfo asset={tx.asset} value={display.value} tokenId={display.tokenId} txStatus={status} method={method} />}
+        {method === 'approve' && (display.value != null || !!display.tokenId) && (
+          <AssetInfo asset={tx.asset} value={display.value} tokenId={display.tokenId} txStatus={status} method={method} />
+        )}
 
         {showSpeedUp && <SpeedUpButton txId={tx.id} containerStyle={styles.speedUp} cancelDisabled={isCanceling} />}
       </View>

@@ -19,7 +19,7 @@ import { CHAIN_PROVIDER_NOT_FOUND, TX_BROADCAST_FAILED, TX_INVALID_PARAMS } from
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import { InMemoryEventBus } from '@core/modules/eventBus';
 import type { RuntimeConfig } from '@core/runtime/types';
-import { AddressValidationService } from '@core/services/address/AddressValidationService';
+import { AssetDiscoveryRegistry, AssetService } from '@core/services/asset';
 import { NetworkService } from '@core/services/network/NetworkService';
 import { SigningService } from '@core/services/signing';
 import { HardwareSigner } from '@core/signers';
@@ -178,9 +178,10 @@ describe('TransactionService', () => {
     container.bind(CORE_IDENTIFIERS.DB).toConstantValue(database);
     container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue(runtimeConfig);
     container.bind(ChainRegistry).toConstantValue(chainRegistry);
+    container.bind(AssetDiscoveryRegistry).toConstantValue(new AssetDiscoveryRegistry());
+    container.bind(AssetService).toSelf();
 
     container.bind(ChainStatusService).toSelf();
-    container.bind(AddressValidationService).toSelf();
     container.bind(SigningHistoryService).toSelf();
     container.bind(NetworkService).toSelf();
 
@@ -619,21 +620,21 @@ describe('TransactionService', () => {
     expect(await database.get<Tx>(TableName.Tx).query().fetchCount()).toBe(0);
   });
 
-  it('estimates EVM native transfer gas and 1559 suggestions for UI', async () => {
+  it('uses the node gas estimate and EIP-1559 pricing for an EVM native transfer', async () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
     const { address } = await createTestAccount(database, { network, assetRule });
 
     const request: IChainRpc['request'] = async <T = unknown>(method: string): Promise<T> => {
       if (method === 'eth_gasPrice') return '0x1' as T;
       if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x1' } as T;
-      if (method === 'eth_getCode') return '0x' as T;
+      if (method === 'eth_estimateGas') return '0x5248' as T;
       throw new Error(`unexpected method: ${method}`);
     };
     const batch: IChainRpc['batch'] = async <T = unknown>(): Promise<T[]> => [];
 
     chainRegistry.register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType, rpc: { request, batch } }));
 
-    const estimate = await service.estimateLegacyGasForUi({
+    const estimate = await service.estimateGasPricing({
       addressId: address.id,
       withNonce: false,
       tx: {
@@ -644,26 +645,27 @@ describe('TransactionService', () => {
       },
     });
 
-    expect(estimate.gasLimit).toBe('0x5208');
-    expect(estimate.estimate).toBeUndefined();
-    expect(estimate.estimateOf1559?.medium.gasCost).toMatch(/^0x/);
+    expect(estimate.gasLimit).toBe('0x5248');
+    expect(estimate.pricing.kind).toBe('eip1559');
+    expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
     expect(estimate.nonce).toBe(0);
   });
 
-  it('estimates Conflux native transfer gas and legacy suggestions for UI', async () => {
+  it('uses the node gas and storage estimates with legacy pricing for a Conflux native transfer', async () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux Testnet' });
     const { address } = await createTestAccount(database, { network, assetRule });
 
     const request: IChainRpc['request'] = async <T = unknown>(method: string): Promise<T> => {
       if (method === 'cfx_gasPrice') return '0x1' as T;
       if (method === 'cfx_getBlockByEpochNumber') return {} as T;
+      if (method === 'cfx_estimateGasAndCollateral') return { gasLimit: '0x6000', storageCollateralized: '0x40' } as T;
       throw new Error(`unexpected method: ${method}`);
     };
     const batch: IChainRpc['batch'] = async <T = unknown>(): Promise<T[]> => [];
 
     chainRegistry.register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType, rpc: { request, batch } }));
 
-    const estimate = await service.estimateLegacyGasForUi({
+    const estimate = await service.estimateGasPricing({
       addressId: address.id,
       withNonce: false,
       tx: {
@@ -674,10 +676,10 @@ describe('TransactionService', () => {
       },
     });
 
-    expect(estimate.gasLimit).toBe('0x5208');
-    expect(estimate.storageLimit).toBe('0x0');
-    expect(estimate.estimate?.medium.gasCost).toMatch(/^0x/);
-    expect(estimate.estimateOf1559).toBeUndefined();
+    expect(estimate.gasLimit).toBe('0x6000');
+    expect(estimate.storageLimit).toBe('0x40');
+    expect(estimate.pricing.kind).toBe('legacy');
+    expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
     expect(estimate.nonce).toBe(0);
   });
 
@@ -1123,7 +1125,7 @@ describe('TransactionService', () => {
     });
   });
 
-  it('derives dapp tx method from calldata', async () => {
+  it('shows the original DApp approval amount once the token is added', async () => {
     const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
     const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
 
@@ -1133,12 +1135,13 @@ describe('TransactionService', () => {
     });
     chainRegistry.register(provider);
 
+    const contract = '0x00000000000000000000000000000000000000aa';
     const approveData = iface777.encodeFunctionData('approve', ['0x0000000000000000000000000000000000000009', 42n]);
     await service.sendDappTransaction({
       addressId: address.id,
       request: {
         from: address.address,
-        to: '0x00000000000000000000000000000000000000aa',
+        to: contract,
         data: approveData,
         value: '0x0',
         gas: '0x5208',
@@ -1148,8 +1151,12 @@ describe('TransactionService', () => {
       } as any,
     });
 
-    const txs = await database.get<Tx>(TableName.Tx).query(Q.sortBy('created_at', Q.asc)).fetch();
-    expect(txs[0].method).toBe('approve');
+    const [before] = await service.listActivityTransactions({ addressId: address.id });
+    expect(before).toMatchObject({ method: 'approve', display: { value: null } });
+
+    await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress: contract, decimals: 6 });
+    const [after] = await service.listActivityTransactions({ addressId: address.id });
+    expect(after).toMatchObject({ id: before.id, asset: { decimals: 6 }, display: { value: '42' } });
   });
 
   it('keeps explicit 1559 dapp requests in 1559 fee mode when estimate returns both fee models', async () => {

@@ -493,11 +493,11 @@
       "balanceNotEnough" : "Insufficient CFX for gas fee.",
       "chainIdMismatch" : "Unable to find chain information.",
       "contractExecuteFailed" : "Contract execution failed, info: {{msg}}",
-      "gasExceedsLimit" : "Gas limit is too large, reset to < 15000000",
+      "gasExceedsLimit" : "Gas limit exceeds the block limit.",
+      "gasLimitTooLow" : "Gas limit is too low. Increase it and try again.",
       "gasPriceTooLow" : "Gas price is too low.",
       "nodeInCatchUp" : "Node is not working, change the node or waiting.",
       "nonceTooHigh" : "Nonce is too large, change it to the latest one.",
-      "notEnoughBaseGas" : "Gas limit is invalid, reset to >= {{gasLimit}}",
       "signatureError" : "Signature Error.",
       "tooStaleNonce" : "The nonce transaction has been executed, change it to the latest one.",
       "txPoolFull" : "Transactions are too crowded, please increase gas price.",
@@ -509,7 +509,7 @@
       "advanceSetting" : {
         "gasLimit" : "Gas Limit",
         "lowWarning" : "Your offer is lower than the estimated gas limit and may cause a transaction failure.",
-        "miniumGasLimit" : "{{network}} requires a minimum gasLimit of {{gasLimit}}.",
+        "invalidGasLimit" : "Enter a positive whole number.",
         "nonce" : "Nonce",
         "title" : "Advance Setting"
       },

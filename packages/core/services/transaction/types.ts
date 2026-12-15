@@ -1,14 +1,5 @@
-import type {
-  Address,
-  AssetType,
-  AssetTypeValue,
-  DappInfo,
-  EvmRpcTransactionRequest,
-  Hex,
-  ISigner,
-  SpeedUpAction,
-  TransactionStateSnapshot,
-} from '@core/types';
+import type { AssetMetadata } from '@core/services/asset/types';
+import type { Address, AssetType, DappInfo, EvmRpcTransactionRequest, Hex, ISigner, SpeedUpAction, TransactionStateSnapshot } from '@core/types';
 import type { NetworkType } from '@core/utils/consts';
 
 export type GasEstimateTransaction = {
@@ -96,15 +87,7 @@ export type TransactionReceiptSnapshot = {
   }[];
 };
 
-export type TransactionAssetSnapshot = {
-  type: AssetTypeValue;
-  contractAddress: Address | null;
-  name: string | null;
-  symbol: string | null;
-  decimals: number | null;
-  icon: string | null;
-  priceInUSDT: string | null;
-};
+export type TransactionAssetSnapshot = AssetMetadata;
 
 export type TransactionNetworkSnapshot = {
   id: string;

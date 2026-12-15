@@ -15,7 +15,7 @@ import { getCurrentNetworkKey } from './network';
 import { getNftCollectionsByAddressKey, getNftItemsKey } from './nft';
 import { useRuntimeEventBridge } from './runtimeBridge';
 import { getSignatureRecordsKey } from './signature';
-import { getTransactionsByAddressKey } from './transaction';
+import { getActivityTransactionsByAddressKey, getTransactionsByAddressKey } from './transaction';
 
 jest.mock('@react-navigation/native', () => ({
   StackActions: jest.requireActual('@react-navigation/routers').StackActions,
@@ -179,7 +179,9 @@ describe('runtimeBridge', () => {
     expect(queryClient.getQueryState(getAccountAddressKey(nextAccount.id, mockNetwork.caip2ChainId))?.isInvalidated).toBe(true);
   });
 
-  it('writes an assets snapshot into its address cache', () => {
+  it('caches balances and refreshes history when a token is added', () => {
+    const history = getActivityTransactionsByAddressKey('addr_1', 'finished');
+    queryClient.setQueryData(history, []);
     renderHook(() => useRuntimeEventBridge(navigation), { wrapper });
 
     act(() =>
@@ -194,6 +196,10 @@ describe('runtimeBridge', () => {
     );
 
     expect(queryClient.getQueryData(getAssetsByAddressKey('addr_1'))).toEqual([mockAsset]);
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(false);
+
+    act(() => eventBus.emit('assets/added'));
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true);
   });
 
   it('refreshes transactions on either transaction event and leaves NFT queries unchanged', () => {

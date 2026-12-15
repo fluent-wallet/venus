@@ -51,6 +51,7 @@ export type CoreEventMap = {
     timestampMs: number;
   };
 
+  'assets/added': null;
   'assets-sync/started': AssetsSyncEventBase;
   'assets-sync/updated': AssetsSyncEventBase & {
     updatedCount: number;

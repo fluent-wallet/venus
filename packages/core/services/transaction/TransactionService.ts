@@ -34,11 +34,10 @@ import {
 } from '@core/errors';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { Logger, RuntimeConfig } from '@core/runtime/types';
-import { AddressValidationService } from '@core/services/address/AddressValidationService';
+import { AssetService, toAssetMetadata } from '@core/services/asset/AssetService';
 import { SigningService } from '@core/services/signing';
 import { SigningHistoryService } from '@core/services/signing/SigningHistoryService';
 import {
-  ASSET_TYPE,
   AssetType,
   type AssetTypeValue,
   type ChainType,
@@ -61,8 +60,9 @@ import {
 } from '@core/types';
 import { Networks } from '@core/utils/consts';
 import { ProcessErrorType } from '@core/utils/eth';
+import { applyGasBuffer } from '@core/utils/gas';
 import { type ParseTxDataReturnType, parseTxData } from '@core/utils/txData';
-import { Q } from '@nozbe/watermelondb';
+import { type Model, Q } from '@nozbe/watermelondb';
 import { Interface } from 'ethers';
 import { inject, injectable, optional } from 'inversify';
 import * as OxHex from 'ox/Hex';
@@ -99,6 +99,8 @@ const SERVICE_FINISHED_ACTIVITY_TX_STATUS_SET = new Set<DbTxStatus>(SERVICE_FINI
 const GAS_LEVELS = ['low', 'medium', 'high'] as const;
 type GasLevel = (typeof GAS_LEVELS)[number];
 
+type HistoryRecord = { tx: Tx; payload: TxPayload; extra: TxExtra };
+
 @injectable()
 export class TransactionService {
   @inject(CORE_IDENTIFIERS.LOGGER) @optional() private readonly logger?: Logger;
@@ -113,8 +115,8 @@ export class TransactionService {
   @inject(ChainRegistry)
   private readonly chainRegistry!: ChainRegistry;
 
-  @inject(AddressValidationService)
-  private readonly addressValidationService!: AddressValidationService;
+  @inject(AssetService)
+  private readonly assetService!: AssetService;
 
   @inject(SigningService)
   private readonly signingService!: SigningService;
@@ -167,15 +169,7 @@ export class TransactionService {
     const minGasPriceWei = this.getMinGasPrice(network);
 
     if (network.networkType === NetworkType.Ethereum) {
-      const isContract = to
-        ? await this.addressValidationService.isContractAddress({ networkType: network.networkType, chainId: network.chainId, addressValue: to })
-        : true;
-      const isSendNativeToken = ((!!to && !isContract) || !data || data === '0x') && !tx.accessList?.length;
-
-      const gasLimit = isSendNativeToken
-        ? this.applyGasBuffer(21_000n, gasBuffer)
-        : await this.estimateEvmGasLimit({ chainProvider, from, to, data, value, type: tx.type, accessList: tx.accessList, gasBuffer });
-
+      const gasLimit = await this.estimateEvmGasLimit({ chainProvider, from, to, data, value, type: tx.type, accessList: tx.accessList, gasBuffer });
       const use1559 = supports1559 && tx.type !== '0x0' && tx.type !== '0x1';
 
       return {
@@ -190,27 +184,6 @@ export class TransactionService {
     }
 
     if (network.networkType === NetworkType.Conflux) {
-      const isContract = to
-        ? await this.addressValidationService.isContractAddress({ networkType: network.networkType, chainId: network.chainId, addressValue: to })
-        : true;
-      const isSendNativeToken = (!!to && !isContract) || !data || data === '0x';
-
-      if (isSendNativeToken) {
-        const gasLimit = this.applyGasBuffer(21_000n, gasBuffer);
-        const storageLimit = '0x0' as const;
-
-        return {
-          gasLimit,
-          storageLimit,
-          gasPrice,
-          constraints: { minGasPriceWei },
-          pricing: supports1559
-            ? { kind: 'eip1559', levels: this.buildEip1559Levels({ gasPrice, gasLimit, network }) }
-            : { kind: 'legacy', levels: this.buildLegacyLevels({ gasPrice, gasLimit, network }) },
-          nonce,
-        };
-      }
-
       const { gasLimit, storageLimit } = await this.estimateCfxGasAndCollateral({ chainProvider, from, to, data, value, gasBuffer });
 
       return {
@@ -1224,10 +1197,16 @@ export class TransactionService {
     const { addressId, status = 'all', limit } = filter;
     // Deduplicate against the full activity candidate set first so the same nonce cannot leak into both pending and finished partitions.
     const txs = await this.createTxQuery(addressId, 'all').fetch();
-    const deduped = await this.uniqSortByNoncePreferExecuted(txs);
+    const payloads = await this.buildTxPayloadMap(txs);
+    const deduped = this.uniqSortByNoncePreferExecuted(txs, payloads);
     const filtered = this.filterActivityTransactionsByStatus(deduped, status);
-    const sliced = typeof limit === 'number' && limit >= 0 ? filtered.slice(0, limit) : filtered;
-    return Promise.all(sliced.map((tx) => this.toActivityInterface(tx)));
+    const records = await this.loadHistoryRecords(filtered, payloads);
+    const page = typeof limit === 'number' && limit >= 0 ? records.slice(0, limit) : records;
+    if (!page.length) return [];
+
+    const address = await this.findAddress(addressId);
+    const [network, assetsByTxId] = await Promise.all([this.getNetwork(address), this.loadHistoryAssets(addressId, page)]);
+    return page.map((record) => this.toActivityInterface(record, address, network, assetsByTxId.get(record.tx.id) ?? null));
   }
 
   async getTransactionById(txId: string): Promise<ITransaction | null> {
@@ -1346,39 +1325,26 @@ export class TransactionService {
     return values;
   }
 
-  private async buildTxPayloadMap(txs: Tx[]): Promise<Map<string, TxPayload>> {
-    const payloadIds = Array.from(new Set(txs.map((tx) => tx.txPayload.id).filter((id): id is string => typeof id === 'string' && id.length > 0)));
-    if (!payloadIds.length) {
-      return new Map();
-    }
+  private async loadByIds<T extends Model>(table: TableName, ids: string[]): Promise<Map<string, T>> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (!uniqueIds.length) return new Map();
 
-    const payloads = await this.database
-      .get<TxPayload>(TableName.TxPayload)
-      .query(Q.where('id', Q.oneOf(payloadIds)))
+    const records = await this.database
+      .get<T>(table)
+      .query(Q.where('id', Q.oneOf(uniqueIds)))
       .fetch();
+    return new Map(records.map((record) => [record.id, record]));
+  }
 
-    return new Map(payloads.map((payload) => [payload.id, payload]));
+  private buildTxPayloadMap(txs: Tx[]) {
+    const payloadIds = txs.map((tx) => tx.txPayload.id);
+    return this.loadByIds<TxPayload>(TableName.TxPayload, payloadIds);
   }
 
   private async buildTxAssetTypeMap(txs: Tx[]): Promise<Map<string, AssetTypeValue>> {
-    const assetIds = Array.from(
-      new Set(
-        txs
-          .filter((tx) => tx.method === 'transfer')
-          .map((tx) => tx.asset.id)
-          .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      ),
-    );
-    if (!assetIds.length) {
-      return new Map();
-    }
-
-    const assets = await this.database
-      .get<Asset>(TableName.Asset)
-      .query(Q.where('id', Q.oneOf(assetIds)))
-      .fetch();
-
-    return new Map(assets.map((asset) => [asset.id, this.mapAssetTypeSnapshot(asset.type)]));
+    const assetIds = txs.filter((tx) => tx.method === 'transfer').map((tx) => tx.asset.id);
+    const assets = await this.loadByIds<Asset>(TableName.Asset, assetIds);
+    return new Map(Array.from(assets.values(), (asset) => [asset.id, asset.type]));
   }
 
   // get peer address by tx
@@ -1512,7 +1478,7 @@ export class TransactionService {
       'latest',
     ])) as Hex;
 
-    return this.applyGasBuffer(this.toBigInt(gas), params.gasBuffer);
+    return applyGasBuffer(this.toBigInt(gas), params.gasBuffer);
   }
 
   private async estimateCfxGasAndCollateral(params: {
@@ -1533,7 +1499,7 @@ export class TransactionService {
       'latest_state',
     ])) as { gasLimit: Hex; storageCollateralized: Hex };
 
-    return { gasLimit: this.applyGasBuffer(this.toBigInt(result.gasLimit), params.gasBuffer), storageLimit: result.storageCollateralized };
+    return { gasLimit: applyGasBuffer(this.toBigInt(result.gasLimit), params.gasBuffer), storageLimit: result.storageCollateralized };
   }
 
   private getMinGasPrice(network: Pick<Network, 'chainId' | 'networkType'>): Hex {
@@ -1568,13 +1534,6 @@ export class TransactionService {
       default:
         return base;
     }
-  }
-
-  private applyGasBuffer(value: bigint, gasBuffer: number): Hex {
-    // Use integer math to avoid float precision loss (gas values are bigint).
-    const factor = BigInt(Math.round(gasBuffer * 1000));
-    const buffered = (value * factor + 999n) / 1000n; // ceil
-    return this.toHex(buffered);
   }
 
   private buildLegacyLevels(params: {
@@ -2009,17 +1968,54 @@ export class TransactionService {
     return tx;
   }
 
-  private async uniqSortByNoncePreferExecuted(txs: Tx[]): Promise<Tx[]> {
-    if (txs.length === 0) return [];
+  private async loadHistoryRecords(txs: Tx[], payloads: ReadonlyMap<string, TxPayload>): Promise<HistoryRecord[]> {
+    const extraIds = txs.map((tx) => tx.txExtra.id);
+    const extras = await this.loadByIds<TxExtra>(TableName.TxExtra, extraIds);
 
-    const payloads = await Promise.all(txs.map((tx) => tx.txPayload.fetch()));
+    const records: HistoryRecord[] = [];
+    for (const tx of txs) {
+      const payload = payloads.get(tx.txPayload.id);
+      const extra = extras.get(tx.txExtra.id);
+      if (!payload || !extra) {
+        this.logger?.warn('TransactionService:incomplete-history', { txId: tx.id, missing: !payload ? 'payload' : 'extra' });
+        continue;
+      }
+      records.push({ tx, payload, extra });
+    }
+    return records;
+  }
 
+  private async loadHistoryAssets(addressId: string, records: HistoryRecord[]) {
+    const assetIds = records.map(({ tx }) => tx.asset.id);
+    const assetsById = await this.loadByIds<Asset>(TableName.Asset, assetIds);
+    const assetsByTxId = new Map<string, TransactionAssetSnapshot>();
+    const unlinkedApprovals: { txId: string; contract: string }[] = [];
+
+    for (const { tx, payload } of records) {
+      const asset = assetsById.get(tx.asset.id);
+      if (asset) {
+        assetsByTxId.set(tx.id, toAssetMetadata(asset));
+      } else if (tx.method === 'approve' && payload.to && payload.data && payload.data !== '0x') {
+        unlinkedApprovals.push({ txId: tx.id, contract: payload.to });
+      }
+    }
+    if (!unlinkedApprovals.length) return assetsByTxId;
+
+    const contracts = unlinkedApprovals.map(({ contract }) => contract);
+    const assetsByContract = await this.assetService.getLocalContractAssets(addressId, contracts);
+    for (const { txId, contract } of unlinkedApprovals) {
+      const asset = assetsByContract.get(contract);
+      if (asset) assetsByTxId.set(txId, asset);
+    }
+    return assetsByTxId;
+  }
+
+  private uniqSortByNoncePreferExecuted(txs: Tx[], payloads: ReadonlyMap<string, TxPayload>): Tx[] {
     const nonceMap = new Map<number, Tx>();
     const noNonce: Tx[] = [];
 
-    for (let i = 0; i < txs.length; i += 1) {
-      const tx = txs[i];
-      const nonce = payloads[i]?.nonce;
+    for (const tx of txs) {
+      const nonce = payloads.get(tx.txPayload.id)?.nonce;
       if (typeof nonce !== 'number') {
         noNonce.push(tx);
         continue;
@@ -2070,28 +2066,6 @@ export class TransactionService {
     if (source === TxSource.DAPP) return 'dapp';
     if (source === TxSource.SCAN) return 'scan';
     return 'unknown';
-  }
-
-  private toAssetSnapshot(asset: Asset | null): TransactionAssetSnapshot | null {
-    if (!asset) return null;
-    return {
-      type: this.mapAssetTypeSnapshot(asset.type),
-      contractAddress: asset.contractAddress,
-      name: asset.name,
-      symbol: asset.symbol,
-      decimals: asset.decimals,
-      icon: asset.icon,
-      priceInUSDT: asset.priceInUSDT,
-    };
-  }
-
-  private mapAssetTypeSnapshot(value: unknown): AssetTypeValue {
-    const type = String(value ?? '');
-    if (type === ASSET_TYPE.Native) return ASSET_TYPE.Native;
-    if (type === ASSET_TYPE.ERC20) return ASSET_TYPE.ERC20;
-    if (type === ASSET_TYPE.ERC721) return ASSET_TYPE.ERC721;
-    if (type === ASSET_TYPE.ERC1155) return ASSET_TYPE.ERC1155;
-    return ASSET_TYPE.ERC20;
   }
 
   private toNetworkSnapshot(network: Network): TransactionNetworkSnapshot {
@@ -2153,12 +2127,17 @@ export class TransactionService {
     };
   }
 
-  private deriveDisplay(params: { method: string; payload: TxPayload; assetType: AssetTypeValue | null }): TransactionDisplaySnapshot {
-    const { method, payload, assetType } = params;
+  private deriveDisplay(params: {
+    method: string;
+    payload: TxPayload;
+    assetType: AssetTypeValue | null;
+    decimals?: number | null;
+  }): TransactionDisplaySnapshot {
+    const { method, payload, assetType, decimals } = params;
 
     let from = payload.from ?? null;
     let to = payload.to ?? null;
-    let value = payload.value ?? null;
+    let value = method === 'approve' ? null : (payload.value ?? null);
     let tokenId = '';
     let isTransfer = false;
 
@@ -2189,36 +2168,20 @@ export class TransactionService {
           value = params[1]?.toString?.() ?? value;
           isTransfer = true;
         }
-      }
-    } catch {
-      // Best effort: keep raw payload fields.
-    }
-
-    // Approve value is shown for `approve` method when decoding is possible.
-    if (!isTransfer && method === 'approve' && data) {
-      try {
-        const erc20 = iface777.decodeFunctionData('approve', data);
-        value = erc20[1]?.toString?.() ?? value;
-      } catch {
-        try {
-          const erc721 = iface721.decodeFunctionData('approve', data);
-          value = erc721[1]?.toString?.() ?? value;
-        } catch {
-          // ignore
+      } else if (method === 'approve' && assetType && data && data !== '0x') {
+        // ERC-20 and ERC-721 share approve(address,uint256).
+        const amountOrId = iface777.decodeFunctionData('approve', data)[1].toString();
+        if (assetType === AssetType.ERC721) {
+          tokenId = amountOrId;
+        } else if (assetType === AssetType.ERC20 && decimals != null && Number.isInteger(decimals) && decimals >= 0 && decimals <= 255) {
+          value = amountOrId;
         }
       }
+    } catch {
+      // Keep the original transfer fields or leave an unknown approval amount hidden.
     }
 
     return { from, to, value, tokenId, isTransfer };
-  }
-
-  private async loadTxAssetOrNull(tx: Tx): Promise<Asset | null> {
-    try {
-      const asset = await tx.asset.fetch();
-      return asset ?? null;
-    } catch {
-      return null;
-    }
   }
 
   private async loadNativeAssetForAddressOrNull(params: { address: Address; network: Network }): Promise<Asset | null> {
@@ -2233,79 +2196,54 @@ export class TransactionService {
     return res[0] ?? null;
   }
 
-  private async toActivityInterface(tx: Tx): Promise<IActivityTransaction> {
-    const [address, payload, extra] = await Promise.all([tx.address.fetch(), tx.txPayload.fetch(), tx.txExtra.fetch()]);
-    const network = await this.getNetwork(address);
-    const from = payload.from ?? address.address;
-    const state = this.buildState(tx.status, tx.executedStatus ?? null);
-
-    const asset = await this.loadTxAssetOrNull(tx);
-    const assetSnapshot = this.toAssetSnapshot(asset);
+  private toHistorySnapshot({ tx, payload }: HistoryRecord, address: Address, asset: TransactionAssetSnapshot | null) {
     const createdAtMs = tx.createdAt.getTime();
-    const executedAtMs = tx.executedAt ? tx.executedAt.getTime() : null;
-    const sendAtMs = tx.sendAt ? tx.sendAt.getTime() : createdAtMs;
-    const timestampMs = executedAtMs ?? sendAtMs ?? createdAtMs;
-
     return {
       id: tx.id,
       hash: tx.hash ?? '',
-      state,
+      state: this.buildState(tx.status, tx.executedStatus ?? null),
       source: this.normalizeSource(tx.source),
       dapp: tx.dapp,
       method: tx.method,
-
       createdAtMs,
-      executedAtMs,
-      sendAtMs,
-      timestampMs,
-
-      networkId: network.id,
-      sendAction: (extra.sendAction as SpeedUpAction | null) ?? null,
-
-      payload: this.toPayloadSnapshot(payload, from),
-      asset: assetSnapshot,
-      display: this.deriveDisplay({ method: tx.method, payload, assetType: assetSnapshot?.type ?? null }),
+      executedAtMs: tx.executedAt?.getTime() ?? null,
+      sendAtMs: tx.sendAt?.getTime() ?? createdAtMs,
+      payload: this.toPayloadSnapshot(payload, payload.from ?? address.address),
+      asset,
+      display: this.deriveDisplay({ method: tx.method, payload, assetType: asset?.type ?? null, decimals: asset?.decimals }),
     };
   }
 
-  private async toDetailInterface(tx: Tx): Promise<ITransactionDetail> {
-    const [address, payload, extra] = await Promise.all([tx.address.fetch(), tx.txPayload.fetch(), tx.txExtra.fetch()]);
+  private toActivityInterface(record: HistoryRecord, address: Address, network: Network, asset: TransactionAssetSnapshot | null): IActivityTransaction {
+    const item = this.toHistorySnapshot(record, address, asset);
+    return {
+      ...item,
+      timestampMs: item.executedAtMs ?? item.sendAtMs,
+      networkId: network.id,
+      sendAction: record.extra.sendAction ?? null,
+    };
+  }
+
+  private async toDetailInterface(tx: Tx): Promise<ITransactionDetail | null> {
+    const payloads = await this.buildTxPayloadMap([tx]);
+    const [record] = await this.loadHistoryRecords([tx], payloads);
+    if (!record) return null;
+
+    const address = await tx.address.fetch();
     const network = await this.getNetwork(address);
-    const from = payload.from ?? address.address;
-    const state = this.buildState(tx.status, tx.executedStatus ?? null);
-
-    const [asset, nativeAsset] = await Promise.all([this.loadTxAssetOrNull(tx), this.loadNativeAssetForAddressOrNull({ address, network })]);
-
-    const assetSnapshot = this.toAssetSnapshot(asset);
-    const nativeAssetSnapshot = this.toAssetSnapshot(nativeAsset);
-    const createdAtMs = tx.createdAt.getTime();
-    const executedAtMs = tx.executedAt ? tx.executedAt.getTime() : null;
-    const sendAtMs = tx.sendAt ? tx.sendAt.getTime() : createdAtMs;
+    const [assetsByTxId, nativeAsset] = await Promise.all([
+      this.loadHistoryAssets(address.id, [record]),
+      this.loadNativeAssetForAddressOrNull({ address, network }),
+    ]);
 
     return {
-      id: tx.id,
-      hash: tx.hash ?? '',
-      state,
-      source: this.normalizeSource(tx.source),
-      dapp: tx.dapp,
-      method: tx.method,
-
-      createdAtMs,
-      executedAtMs,
-      sendAtMs,
-
+      ...this.toHistorySnapshot(record, address, assetsByTxId.get(tx.id) ?? null),
       network: this.toNetworkSnapshot(network),
-      asset: assetSnapshot,
-      nativeAsset: nativeAssetSnapshot,
-
-      payload: this.toPayloadSnapshot(payload, from),
-      extra: this.toExtraSnapshot(extra),
+      nativeAsset: nativeAsset ? toAssetMetadata(nativeAsset) : null,
+      extra: this.toExtraSnapshot(record.extra),
       receipt: this.toReceiptSnapshot(tx.receipt),
-
       err: tx.err ?? null,
       errorType: tx.errorType ? String(tx.errorType) : null,
-
-      display: this.deriveDisplay({ method: tx.method, payload, assetType: assetSnapshot?.type ?? null }),
     };
   }
 }

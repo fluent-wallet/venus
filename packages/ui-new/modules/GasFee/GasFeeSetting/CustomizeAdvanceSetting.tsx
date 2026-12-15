@@ -4,13 +4,11 @@ import Button from '@components/Button';
 import Sheet, { SheetBody, SheetFooter, SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
-import type { INetwork } from '@service/core';
-import { useCurrentNetwork } from '@service/network';
 import Decimal from 'decimal.js';
 /* eslint-disable react-hooks/exhaustive-deps */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import type React from 'react';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
@@ -18,7 +16,6 @@ import { controlRule, styles, TextInput } from './CustomizeGasSetting';
 import type { AdvanceSetting } from './index';
 
 interface Props {
-  network?: INetwork;
   isOpen: boolean;
   customizeAdvanceSetting: AdvanceSetting | null;
   estimateGasLimit: string;
@@ -34,7 +31,7 @@ type FormData = {
   storageLimit: string;
 };
 
-const minGasLimit = new Decimal(21000);
+const positiveInteger = /^0*[1-9]\d*$/;
 
 const CustomizeAdvanceSetting: React.FC<Props> = ({ isOpen, ...props }) => {
   const { colors } = useTheme();
@@ -48,7 +45,6 @@ const CustomizeAdvanceSetting: React.FC<Props> = ({ isOpen, ...props }) => {
 
 const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
   customizeAdvanceSetting,
-  network,
   estimateGasLimit,
   estimateNonce,
   nonceDisabled,
@@ -57,8 +53,6 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
 }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { data: homeNetwork } = useCurrentNetwork();
-  const currentNetwork = network ?? homeNetwork;
 
   const {
     control,
@@ -86,32 +80,8 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
     [onConfirm, onClose],
   );
 
-  const gasLimitInputVal = watch('gasLimit');
-  const isGasLimitLowerThanEstimate = useMemo(() => Number(gasLimitInputVal ?? 0) < Number(estimateGasLimit ?? 0), [gasLimitInputVal, estimateGasLimit]);
-  const LowerTip = useMemo(
-    () => (
-      <View style={styles.tooLowTipWrapper}>
-        <Warning color={colors.middle} />
-        <Text style={[styles.tooLowTip, { color: colors.textPrimary }]}>{t('tx.gasFee.advanceSetting.lowWarning')}</Text>
-      </View>
-    ),
-    [colors, t],
-  );
-
-  const LessThanMinTip = useMemo(
-    () => (
-      <View style={styles.tooLowTipWrapper}>
-        <Failed color={colors.down} />
-        <Text style={[styles.tooLowTip, { color: colors.down }]}>
-          {t('tx.gasFee.advanceSetting.miniumGasLimit', {
-            network: currentNetwork?.name,
-            gasLimit: minGasLimit.toString(),
-          })}
-        </Text>
-      </View>
-    ),
-    [colors, currentNetwork?.name, t],
-  );
+  const gasLimit = watch('gasLimit');
+  const isGasLimitLowerThanEstimate = positiveInteger.test(gasLimit) && new Decimal(gasLimit).lt(estimateGasLimit);
 
   return (
     <>
@@ -120,24 +90,23 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
         <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.advanceSetting.gasLimit')}</Text>
         <Controller
           control={control}
-          rules={{
-            required: true,
-            validate: (newGasLimit) => new Decimal(newGasLimit || '0').greaterThanOrEqualTo(minGasLimit) || 'less-than-min',
-          }}
+          rules={{ required: true, pattern: positiveInteger }}
           render={({ field: { onChange, onBlur, value } }) => (
-            <TextInput
-              error={!!errors.gasLimit}
-              colors={colors}
-              onBlur={onBlur}
-              onChangeText={(v) => onChange((v || '').replace(/[^0-9]/g, ''))}
-              value={value}
-              showGweiSuffix={false}
-            />
+            <TextInput error={!!errors.gasLimit} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} showGweiSuffix={false} />
           )}
           name="gasLimit"
         />
-        {errors.gasLimit?.type === 'validate' && LessThanMinTip}
-        {!errors.gasLimit && isGasLimitLowerThanEstimate && LowerTip}
+        {errors.gasLimit ? (
+          <View style={styles.tooLowTipWrapper}>
+            <Failed color={colors.down} />
+            <Text style={[styles.tooLowTip, { color: colors.down }]}>{t('tx.gasFee.advanceSetting.invalidGasLimit')}</Text>
+          </View>
+        ) : isGasLimitLowerThanEstimate ? (
+          <View style={styles.tooLowTipWrapper}>
+            <Warning color={colors.middle} />
+            <Text style={[styles.tooLowTip, { color: colors.textPrimary }]}>{t('tx.gasFee.advanceSetting.lowWarning')}</Text>
+          </View>
+        ) : null}
 
         <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.advanceSetting.nonce')}</Text>
         <Controller

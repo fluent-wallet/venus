@@ -131,9 +131,9 @@ export class TxSyncService {
     await this.db.write(async () => {
       const ops: Tx[] = [];
 
-      for (const patch of patches) {
+      patches.forEach((patch) => {
         const tx = byId.get(patch.txId);
-        if (!tx) continue;
+        if (!tx) return;
 
         updatedTxIds.push(patch.txId);
         ops.push(
@@ -156,7 +156,7 @@ export class TxSyncService {
             if (set.isTempReplacedByInner !== undefined) record.isTempReplacedByInner = set.isTempReplacedByInner;
           }),
         );
-      }
+      });
 
       if (ops.length > 0) await this.db.batch(...ops);
     });

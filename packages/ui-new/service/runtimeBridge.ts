@@ -26,7 +26,7 @@ import { getApprovalService, getAuthService, getRuntimeEventBus, type IAccount, 
 import { getCurrentNetworkKey, getNetworkRootKey } from './network';
 import { getSignatureRootKey } from './signature';
 import { getSiteConnectionKey, getSiteConnectionRootKey } from './siteConnection';
-import { getTransactionRootKey } from './transaction';
+import { getTransactionHistoryRootKey, getTransactionRootKey } from './transaction';
 import { getWalletConnectRootKey } from './walletConnectKeys';
 
 function isBiometricPromptCanceled(error: unknown): boolean {
@@ -66,8 +66,13 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
       void queryClient.invalidateQueries({ queryKey: getSignatureRootKey() });
     };
 
-    const invalidateAsset = () => {
+    const invalidateTransactionHistory = () => {
+      void queryClient.invalidateQueries({ queryKey: getTransactionHistoryRootKey() });
+    };
+
+    const invalidateAsset = ({ createdCount, updatedCount }: CoreEventMap['receive-assets-sync/succeeded']) => {
       void queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
+      if (createdCount || updatedCount) invalidateTransactionHistory();
     };
 
     const syncAssetSnapshot = (payload: { key: { addressId: string }; snapshot: { assets: IAsset[] } }) => {
@@ -166,6 +171,7 @@ export function useRuntimeEventBridge(navigation: StackNavigation) {
 
       eventBus.on('signature/changed', invalidateSignature),
 
+      eventBus.on('assets/added', invalidateTransactionHistory),
       eventBus.on('assets-sync/succeeded', syncAssetSnapshot),
       eventBus.on('receive-assets-sync/succeeded', invalidateAsset),
 

@@ -17,6 +17,8 @@ export interface IAsset {
   assetRuleId: string;
 }
 
+export type AssetMetadata = Pick<IAsset, 'type' | 'contractAddress' | 'name' | 'symbol' | 'decimals' | 'icon' | 'priceInUSDT'>;
+
 export interface AddCustomTokenInput {
   addressId: string;
   contractAddress: string;

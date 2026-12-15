@@ -26,12 +26,13 @@ export interface ITransactionGasEstimate {
 }
 
 export const getTransactionRootKey = () => ['tx'] as const;
+export const getTransactionHistoryRootKey = () => [...getTransactionRootKey(), 'history'] as const;
 export const getGasEstimateRootKey = () => ['gasEstimate'] as const;
 export const getTransactionsByAddressKey = (addressId: string, status: string, limit?: number) =>
   ['tx', 'byAddress', addressId, status, limit ?? 'all'] as const;
 export const getActivityTransactionsByAddressKey = (addressId: string, status: string, limit?: number) =>
-  ['tx', 'activity', 'byAddress', addressId, status, limit ?? 'all'] as const;
-export const getTransactionDetailKey = (txId: string) => ['tx', 'detail', txId] as const;
+  [...getTransactionHistoryRootKey(), 'activity', addressId, status, limit ?? 'all'] as const;
+export const getTransactionDetailKey = (txId: string) => [...getTransactionHistoryRootKey(), 'detail', txId] as const;
 export const getRecentlyAddressesKey = (addressId: string) => ['tx', 'recently', addressId] as const;
 export const getSpeedUpContextKey = (txId: string) => ['tx', 'speedUpContext', txId] as const;
 export const getGasEstimateKey = (params: { addressId: string; withNonce: boolean; tx: GasEstimateTransaction | null }) =>

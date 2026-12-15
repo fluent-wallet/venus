@@ -49,7 +49,7 @@ export class NftService {
       const storedByContract = new Map(storedCollections.map((collection) => [collection.contractAddress?.toLowerCase(), collection]));
       const changes: Asset[] = [];
 
-      for (const [contract, collection] of remoteByContract) {
+      remoteByContract.forEach((collection, contract) => {
         const existingCollection = storedByContract.get(contract);
         const name = collection.name ?? existingCollection?.name ?? null;
         const symbol = collection.symbol ?? existingCollection?.symbol ?? null;
@@ -66,7 +66,7 @@ export class NftService {
             );
           }
 
-          continue;
+          return;
         }
 
         const newCollection = this.database.get<Asset>(TableName.Asset).prepareCreate((record) => {
@@ -85,7 +85,7 @@ export class NftService {
 
         storedCollections.push(newCollection);
         changes.push(newCollection);
-      }
+      });
 
       if (changes.length) await this.database.batch(...changes);
 

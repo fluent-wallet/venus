@@ -277,7 +277,6 @@ const GasFeeSetting = forwardRef<GasFeeSettingMethods, Props>(
             )}
             {estimateRes && (
               <CustomizeAdvanceSetting
-                network={network}
                 isOpen={showCustomizeAdvanceSetting}
                 customizeAdvanceSetting={customizeAdvanceSetting}
                 estimateNonce={estimateRes.nonce}
