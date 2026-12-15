@@ -91,8 +91,9 @@ it('grants the selected accounts and chains while exposing only the current acco
 
   await expect(service.selectAccount({ origin, caip2ChainId: mainnet, ...input.accounts[0] })).resolves.toBe(true);
   await service.selectNetwork({ origin, caip2ChainId: testnet });
-  await expect(service.getProviderConnection(origin, NetworkType.Ethereum)).resolves.toMatchObject({
+  await expect(service.getDisplayedConnection(origin)).resolves.toMatchObject({
     accountId: first.account.id,
+    network: { caip2ChainId: testnet },
     address: { address: first.address.address, caip2ChainId: testnet },
   });
   await expect(permissions.getApprovedAddresses('https://other.example')).resolves.toEqual([]);
