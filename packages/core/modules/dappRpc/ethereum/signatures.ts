@@ -33,8 +33,7 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
   }
 
   async function personalSign(params: unknown, info: Info, requestApproval: RequestApproval): Promise<string> {
-    const requestParams = params == null ? params : JSON.parse(JSON.stringify(params));
-    const parsed = parseSignMessageParameters(requestParams);
+    const parsed = parseSignMessageParameters(params);
     const connection = await getAuthorizedAccount(info, parsed.from);
 
     const request: EthereumSignatureApproval = {
@@ -44,7 +43,7 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
       type: 'signature',
       method: 'personal_sign',
       authReason: AUTH_REASON.SIGN_PERSONAL_MESSAGE,
-      params: requestParams,
+      message: typeof parsed.message === 'string' ? parsed.message : { ...parsed.message },
     };
     return requestApproval({
       request,
@@ -62,10 +61,9 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
   }
 
   async function signTypedDataV4(params: unknown, info: Info, requestApproval: RequestApproval): Promise<string> {
-    const requestParams = params == null ? params : JSON.parse(JSON.stringify(params));
-    const parsed = parseSignTypedDataParameters(requestParams);
-    const connection = await getAuthorizedAccount(info, parsed.from);
-    const chainId = parsed.typedData.domain.chainId;
+    const { signingRequest, message } = parseSignTypedDataParameters(params);
+    const connection = await getAuthorizedAccount(info, signingRequest.from);
+    const chainId = signingRequest.typedData.domain.chainId;
     if (chainId != null) {
       const parsedChainId = domainChainId.safeParse(chainId);
       if (!parsedChainId.success) throw new RpcRequestError(invalidParamsError);
@@ -84,7 +82,7 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
       type: 'signature',
       method: 'eth_signTypedData_v4',
       authReason: AUTH_REASON.SIGN_TYPED_DATA_V4,
-      params: requestParams,
+      message,
     };
     return requestApproval({
       request,
@@ -92,10 +90,10 @@ export function createSignatureMethods<Info extends RpcRequestInfo>({
         const signature = await signing.signTypedDataV4({
           accountId: request.account.id,
           addressId: request.address.addressId,
-          request: parsed,
+          request: signingRequest,
           signer,
         });
-        await saveHistory(request, SignType.JSON, JSON.stringify(parsed.typedData));
+        await saveHistory(request, SignType.JSON, JSON.stringify(signingRequest.typedData));
         return signature;
       },
     });

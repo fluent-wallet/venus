@@ -1,10 +1,10 @@
-import { hashTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
+import { hashTypedDataV4, parseTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
 import { CoreError, TX_INVALID_PARAMS } from '@core/errors';
 import type { Address, EvmRpcTransactionRequest, Hex } from '@core/types';
 import { accessListify } from 'ethers';
 import { validate as isEvmAddress } from 'ox/Address';
 import { z } from 'zod';
-import type { EvmSignableMessage, EvmSignMessageParameters, EvmSignTypedDataParameters, EvmTypedDataV4 } from './dappTypes';
+import type { EvmSignableMessage, EvmSignMessageParameters } from './dappTypes';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null) return false;
@@ -74,37 +74,29 @@ const parseJson = (value: string): unknown => {
   }
 };
 
-const typedDataV4Schema = z.object({
-  domain: z.record(z.string(), z.unknown()),
-  types: z.record(z.string(), z.array(z.object({ name: z.string(), type: z.string() }))),
-  primaryType: z.string().min(1),
-  message: z.record(z.string(), z.unknown()),
-});
+export const parseSignMessageParameters = (params: unknown): EvmSignMessageParameters => {
+  const list = parseRpcParamsArray(params);
+  const { from, payload } = pickAddressAndPayload(list, 1);
+  return { from, message: toSignableMessage(payload) };
+};
 
-const parseTypedDataV4 = (value: unknown): EvmTypedDataV4 => {
-  const raw = typeof value === 'string' ? parseJson(value) : value;
+export const parseSignTypedDataParameters = (params: unknown) => {
+  const list = parseRpcParamsArray(params);
+  const { from, payload } = pickAddressAndPayload(list, 0);
+
   try {
-    const data = typedDataV4Schema.parse(raw);
-    hashTypedDataV4(data);
-    return data;
+    const raw = typeof payload === 'string' ? parseJson(payload) : structuredClone(payload);
+    const { typedData, message } = parseTypedDataV4(raw);
+    hashTypedDataV4(typedData);
+    return { signingRequest: { from, typedData }, message };
   } catch (error) {
+    if (error instanceof CoreError) throw error;
     throw new CoreError({
       code: TX_INVALID_PARAMS,
       message: error instanceof z.ZodError ? 'Data must conform to EIP-712 schema. See https://git.io/fNtcx.' : 'Invalid method parameter(s).',
       cause: error,
     });
   }
-};
-
-export const parseSignMessageParameters = (params: unknown): EvmSignMessageParameters => {
-  const list = parseRpcParamsArray(params);
-  const { from, payload } = pickAddressAndPayload(list, 1);
-  return { from, message: toSignableMessage(payload) };
-};
-export const parseSignTypedDataParameters = (params: unknown): EvmSignTypedDataParameters => {
-  const list = parseRpcParamsArray(params);
-  const { from, payload } = pickAddressAndPayload(list, 0);
-  return { from, typedData: parseTypedDataV4(payload) };
 };
 
 const isHexQuantity = (value: string): value is Hex => /^0x[0-9a-fA-F]+$/.test(value);

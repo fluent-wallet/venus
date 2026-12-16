@@ -18,15 +18,19 @@ it('rejects invalid V4 data before approval', async () => {
   const sign = methods.get('eth_signTypedData_v4');
   if (!sign) throw new Error('Expected V4 signing to be available.');
 
-  const data = {
-    domain: {},
-    types: { Mail: [{ name: 'replyTo', type: 'Mail' }] },
-    primaryType: 'Mail',
-    message: { replyTo: null },
-  };
-  await expect(sign(['0x1111111111111111111111111111111111111111', data], { origin: 'https://dapp.example' }, requestApproval)).rejects.toMatchObject({
-    code: TX_INVALID_PARAMS,
-  });
+  const from = '0x1111111111111111111111111111111111111111';
+  const text = { name: 'body', type: 'string' };
+  const invalidMessages = [
+    { types: { Mail: [{ name: 'replyTo', type: 'Mail' }] }, message: { replyTo: null } },
+    { types: { Mail: [text, text] }, message: { body: 'Hello' } },
+    { types: { Mail: [{ name: 'body', type: 'Empty' }], Empty: [] }, message: { body: 'Hello' } },
+    { types: { Mail: [text] }, message: { body: { extra: 'Hello' } } },
+    { types: { Mail: [{ name: 'flags', type: 'bool[2]' }] }, message: { flags: [true] } },
+  ];
+  for (const { types, message } of invalidMessages) {
+    const data = { domain: {}, primaryType: 'Mail', types, message };
+    await expect(sign([from, data], { origin: 'https://dapp.example' }, requestApproval)).rejects.toMatchObject({ code: TX_INVALID_PARAMS });
+  }
   expect(requestApproval).not.toHaveBeenCalled();
 });
 

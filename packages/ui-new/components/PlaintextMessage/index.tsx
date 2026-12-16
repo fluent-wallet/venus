@@ -1,60 +1,36 @@
 import { useTheme } from '@react-navigation/native';
 import { StyleSheet, Text, View } from 'react-native';
 
-type Primitive = null | undefined | string | number | boolean | symbol | bigint;
-
-interface Props {
-  data: Record<string, unknown> | Array<unknown> | Primitive | object;
-}
-
-export const PlaintextMessage = ({ data }: Props) => {
+export const PlaintextMessage = ({ data }: { data: object | undefined }) => {
   const { colors } = useTheme();
-  if (data === null || data === undefined) {
-    return null;
-  }
+  if (data === undefined) return null;
 
-  if (Array.isArray(data)) {
+  const isArray = Array.isArray(data);
+  const entries: [string, unknown][] = Object.entries(data);
+  const textStyle = { color: colors.textPrimary };
+  if (!entries.length) return <Text style={textStyle}>{isArray ? '[]' : '{}'}</Text>;
+
+  return entries.map(([key, value]) => {
+    const nested = value !== null && typeof value === 'object';
+    const label = isArray ? `[${key}]` : key;
+
     return (
-      <View>
-        {data.map((item, index) => {
-          if (typeof item === 'object') {
-            return <PlaintextMessage key={`item-${index}`} data={item} />;
-          }
-
-          return (
-            <Text style={{ color: colors.textPrimary }} key={`item-${String(item)}-${index}`}>
-              {item}
-            </Text>
-          );
-        })}
-      </View>
-    );
-  }
-
-  if (typeof data === 'object') {
-    return Object.entries(data).map(([key, value]) => (
-      <View key={key}>
-        {typeof value === 'object' || Array.isArray(value) ? (
-          <View>
-            <Text style={{ color: colors.textPrimary }}>{key}: </Text>
+      <View key={key} style={nested ? undefined : styles.row}>
+        <Text style={textStyle}>{label}: </Text>
+        {nested ? (
+          <View style={styles.nested}>
             <PlaintextMessage data={value} />
           </View>
         ) : (
-          <View style={styles.flex}>
-            <Text style={{ color: colors.textPrimary }}>{key}: </Text>
-            <Text style={{ color: colors.textPrimary, flex: 1, flexWrap: 'wrap' }}>{value?.toString()}</Text>
-          </View>
+          <Text style={[textStyle, styles.value]}>{String(value)}</Text>
         )}
       </View>
-    ));
-  }
-
-  return <Text style={{ color: colors.textPrimary }}>{data.toString()}</Text>;
+    );
+  });
 };
 
 const styles = StyleSheet.create({
-  flex: {
-    display: 'flex',
-    flexDirection: 'row',
-  },
+  row: { flexDirection: 'row' },
+  value: { flex: 1 },
+  nested: { paddingStart: 12 },
 });
