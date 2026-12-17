@@ -162,7 +162,7 @@ describe('AssetService', () => {
     expect(assets.find((asset) => asset.type === AssetType.ERC20)?.name).toBe('Conflux Token');
   });
 
-  it('adds custom token with metadata fetched from chain', async () => {
+  it('imports a token and distinguishes unavailable decimals from zero on subsequent reads', async () => {
     const nameData = iface777.encodeFunctionData('name', []) as Hex;
     const symbolData = iface777.encodeFunctionData('symbol', []) as Hex;
     const decimalsData = iface777.encodeFunctionData('decimals', []) as Hex;
@@ -173,33 +173,28 @@ describe('AssetService', () => {
     provider.setCallResponse(newTokenContract, symbolData, iface777.encodeFunctionResult('symbol', ['MCK']) as Hex);
     provider.setCallResponse(newTokenContract, decimalsData, iface777.encodeFunctionResult('decimals', [18]) as Hex);
 
-    const result = await service.addCustomToken({
-      addressId: address.id,
-      contractAddress: newTokenContract,
-    });
+    const input = { addressId: address.id, contractAddress: newTokenContract };
+    const result = await service.addCustomToken(input);
 
     expect(result.name).toBe('MockToken');
     expect(result.symbol).toBe('MCK');
     expect(result.decimals).toBe(18);
 
     provider.setTokenBalance(newTokenContract, '0x2a');
+    provider.setCallResponse(newTokenContract, decimalsData, '0x');
     const readBalancesSpy = jest.spyOn(provider, 'readFungibleAssetBalances');
     jest.spyOn(provider, 'batchCall').mockRejectedValueOnce(new Error('Batch unavailable'));
-    await expect(service.getErc20TokenInfo({ addressId: address.id, contractAddress: newTokenContract })).resolves.toEqual({
+    await expect(service.getErc20TokenInfo(input)).resolves.toEqual({
       name: 'MockToken',
       symbol: 'MCK',
-      decimals: 18,
+      decimals: null,
       balance: '42',
     });
     expect(readBalancesSpy).toHaveBeenCalledWith(address.address, [{ assetType: 'ERC20', contractAddress: newTokenContract }]);
 
     provider.setCallResponse(newTokenContract, symbolData, '0x');
-    await expect(service.getErc20TokenInfo({ addressId: address.id, contractAddress: newTokenContract })).resolves.toMatchObject({
-      name: 'MockToken',
-      symbol: null,
-      decimals: 18,
-      balance: '42',
-    });
+    provider.setCallResponse(newTokenContract, decimalsData, iface777.encodeFunctionResult('decimals', [0]) as Hex);
+    await expect(service.getErc20TokenInfo(input)).resolves.toMatchObject({ symbol: null, decimals: 0 });
   });
 
   it('prevents duplicate custom tokens during concurrent additions', async () => {

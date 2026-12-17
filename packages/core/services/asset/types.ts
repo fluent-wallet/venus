@@ -31,7 +31,7 @@ export interface AddCustomTokenInput {
 export type Erc20TokenInfo = {
   name: string | null;
   symbol: string | null;
-  decimals: number;
+  decimals: number | null;
   /**
    * ERC20 `balanceOf` result in base units (decimal string).
    */

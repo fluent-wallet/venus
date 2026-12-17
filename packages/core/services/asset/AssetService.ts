@@ -132,10 +132,6 @@ export class AssetService {
     return balance.value;
   }
 
-  /**
-   * Resolve ERC20 metadata + balance for a given contract address, scoped to an address.
-   * Used by WalletConnect transaction UI to keep legacy "approve allowance" rendering behavior.
-   */
   async getErc20TokenInfo(input: { addressId: string; contractAddress: string }): Promise<Erc20TokenInfo> {
     const address = await this.findAddress(input.addressId);
     const network = await this.getAddressNetwork(address);
@@ -151,7 +147,7 @@ export class AssetService {
     return {
       name: metadata.name?.trim() ? metadata.name : null,
       symbol: metadata.symbol?.trim() ? metadata.symbol : null,
-      decimals: metadata.decimals ?? 18,
+      decimals: metadata.decimals,
       balance,
     };
   }
