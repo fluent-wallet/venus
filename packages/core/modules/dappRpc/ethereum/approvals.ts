@@ -6,6 +6,7 @@ import type { EvmRpcTransactionRequest, ISigner } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
 import type { ApprovalService } from '../../approvals';
 import type { RpcAccount, RpcRequestInfo } from '../types';
+import { parseTransactionParams } from './transactionParams';
 
 type EthereumApprovalData = RpcAccount & RpcRequestInfo & { authReason: AuthReason };
 
@@ -17,21 +18,24 @@ export type EthereumSignatureApproval = EthereumApprovalData &
 
 export type EthereumTransactionApproval = EthereumApprovalData & {
   type: 'transaction';
-  method: string;
-  params: unknown;
+  method: 'eth_sendTransaction';
+  transaction: EvmRpcTransactionRequest;
   isContract: boolean;
   pendingLimitReached: boolean;
 };
+
 export type EthereumOperationApproval = EthereumSignatureApproval | EthereumTransactionApproval;
 
-export type EthereumApprovalInput = {
-  transaction?: Pick<EvmRpcTransactionRequest, 'data' | 'gas' | 'nonce' | 'gasPrice' | 'maxFeePerGas' | 'maxPriorityFeePerGas' | 'type'>;
+export type EthereumTransactionApprovalInput = {
+  transaction: EvmRpcTransactionRequest;
   signal?: AbortSignal;
 };
-export type ApprovedEthereumOperation = EthereumApprovalInput & { signer: ISigner };
+
+export type ApprovedEthereumOperation = { signer: ISigner };
+export type ApprovedEthereumTransaction = ApprovedEthereumOperation & EthereumTransactionApprovalInput;
 
 export function createEthereumApprovalHandler(approvals: ApprovalService, signing: Pick<SigningService, 'getSigner'>) {
-  return async (approvalId: string, data: EthereumApprovalInput = {}): Promise<void> => {
+  return async (approvalId: string, data?: EthereumTransactionApprovalInput): Promise<void> => {
     const current = approvals.activeApproval;
     const request = current?.request as EthereumOperationApproval | undefined;
     if (
@@ -43,8 +47,10 @@ export function createEthereumApprovalHandler(approvals: ApprovalService, signin
       throw new CoreError({ code: APPROVAL_NOT_FOUND, message: 'The signing approval is no longer pending.' });
     }
 
-    // Authentication cancellation leaves the original approval pending.
+    // Capture the confirmed transaction before waiting for authentication.
+    const transaction = request.type === 'transaction' ? parseTransactionParams(data?.transaction).transaction : undefined;
     const signer = await signing.getSigner(request.account.id, request.address.addressId, { reason: request.authReason });
-    await approvals.approve({ approvalId, data: { ...data, signer } satisfies ApprovedEthereumOperation });
+    const operation: ApprovedEthereumOperation | ApprovedEthereumTransaction = transaction ? { transaction, signer, signal: data?.signal } : { signer };
+    await approvals.approve({ approvalId, data: operation });
   };
 }

@@ -1,8 +1,9 @@
-import type { GasEstimateTransaction, GasPricingEstimate, SendERC20Input, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
-import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { GasEstimateTransaction, GasPricingEstimate, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
+import { AssetType } from '@core/types';
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useCurrentAddress } from './account';
-import { getAssetRootKey } from './asset';
+import { getAssetRootKey, getAssetsByAddressKey } from './asset';
 import { getTransactionService, type IActivityTransaction, type ITransaction, type ITransactionDetail, type RecentlyAddress } from './core';
 
 export type TransactionsQuery = UseQueryResult<ITransaction[]>;
@@ -250,37 +251,24 @@ export function useRecentlyAddressesOfCurrentAddress(limit = 20): RecentlyAddres
   return useRecentlyAddressesOfAddress(addressId, limit);
 }
 
-/**
- * Send a native transaction and refresh related caches.
- */
-export function useSendNative() {
+export function useSendTransaction() {
   const service = getTransactionService();
   const queryClient = useQueryClient();
 
-  return useCallback(
-    async (input: SendTransactionInput) => {
-      const tx = await service.sendNative(input);
-      await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
-      await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      return tx;
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: (input: SendTransactionInput) => {
+      if (input.assetType === AssetType.ERC20 && input.contractAddress) {
+        return service.sendERC20({ ...input, contractAddress: input.contractAddress });
+      }
+      return service.sendNative(input);
     },
-    [service, queryClient],
-  );
-}
-
-/**
- * Send an ERC20 transaction and refresh related caches.
- */
-export function useSendERC20() {
-  const service = getTransactionService();
-  const queryClient = useQueryClient();
-
-  return useCallback(
-    async (input: SendERC20Input) => {
-      const tx = await service.sendERC20(input);
-      await Promise.all([queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }), queryClient.invalidateQueries({ queryKey: getAssetRootKey() })]);
-      return tx;
+    onSuccess: async (_transaction, input) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }),
+        queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) }),
+      ]);
     },
-    [service, queryClient],
-  );
+  });
 }

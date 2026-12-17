@@ -3,18 +3,17 @@ import type { QueryClient } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type React from 'react';
 import { useCurrentAddress } from './account';
+import { getAssetsByAddressKey } from './asset';
 import { getTransactionService } from './core';
 import { mockRecentlyAddress, mockTransaction } from './mocks/fixtures';
 import { createTestQueryClient, createWrapper } from './mocks/reactQuery';
 import {
   getRecentlyAddressesKey,
-  getTransactionRootKey,
   getTransactionsByAddressKey,
   useFinishedTxsOfAddress,
   useRecentlyAddressesOfAddress,
   useRecentlyAddressesOfCurrentAddress,
-  useSendERC20,
-  useSendNative,
+  useSendTransaction,
   useTransactionsOfAddress,
   useTransactionsOfCurrentAddress,
   useUnfinishedTxsOfAddress,
@@ -96,27 +95,28 @@ describe('transaction service hooks', () => {
     expect(service.getRecentlyAddresses).not.toHaveBeenCalled();
   });
 
-  it('useSendNative invalidates transaction and asset caches', async () => {
-    const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
-    const { result } = renderHook(() => useSendNative(), { wrapper });
+  it('refreshes transactions and limits asset invalidation to the sender on successful retry', async () => {
+    const transfer = { addressId: 'addr_1', assetType: AssetType.ERC20, contractAddress: '0xccc', to: '0xbbb', amount: '1', assetDecimals: 18 };
+    const txKey = getTransactionsByAddressKey(transfer.addressId, 'pending');
+    const assetsKey = getAssetsByAddressKey(transfer.addressId);
+    const otherAssetsKey = getAssetsByAddressKey('addr_2');
+    for (const key of [txKey, assetsKey, otherAssetsKey]) queryClient.setQueryData(key, []);
+
+    const canceled = new Error('Authentication canceled');
+    service.sendERC20.mockRejectedValueOnce(canceled);
+    const { result } = renderHook(() => useSendTransaction(), { wrapper });
 
     await act(async () => {
-      await result.current({ addressId: 'addr_1', to: '0xbbb', amount: '1', assetType: AssetType.Native, assetDecimals: 18 });
+      await expect(result.current.mutateAsync(transfer)).rejects.toBe(canceled);
     });
-
-    expect(service.sendNative).toHaveBeenCalled();
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getTransactionRootKey() });
-  });
-
-  it('useSendERC20 invalidates caches after sending token transfer', async () => {
-    const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
-    const { result } = renderHook(() => useSendERC20(), { wrapper });
+    expect(queryClient.getQueryState(txKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(assetsKey)?.isInvalidated).toBe(false);
 
     await act(async () => {
-      await result.current({ addressId: 'addr_1', contractAddress: '0xccc', to: '0xbbb', amount: '1', assetDecimals: 18 });
+      await result.current.mutateAsync(transfer);
     });
-
-    expect(service.sendERC20).toHaveBeenCalled();
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getTransactionRootKey() });
+    expect(queryClient.getQueryState(txKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(assetsKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherAssetsKey)?.isInvalidated).toBe(false);
   });
 });

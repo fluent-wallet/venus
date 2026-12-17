@@ -21,7 +21,7 @@ import { isTransactionPendingState, isTransactionSuccessfulState } from '@servic
 import backToHome from '@utils/backToHome';
 import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavailable';
 import matchRPCErrorMessage from '@utils/matchRPCErrorMssage';
-import Decimal from 'decimal.js';
+import * as OxHex from 'ox/Hex';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,8 +32,8 @@ import CustomizeAdvanceSetting from '../GasFeeSetting/CustomizeAdvanceSetting';
 import CustomizeGasSetting from '../GasFeeSetting/CustomizeGasSetting';
 import { buildGasSetting, isEip1559GasSetting } from '../GasFeeSetting/gasSetting';
 
-const higherRatio = 1.1;
-const fasterRatio = 1.2;
+const higherPercent = 110n;
+const fasterPercent = 120n;
 
 const isUserCanceledError = (error: unknown): boolean => {
   const code = (error as { code?: unknown } | null)?.code;
@@ -61,26 +61,16 @@ type SpeedUpTxPayloadLike = {
   maxFeePerGas?: string | null;
 };
 
-const createGasSetting = (txPayload: SpeedUpTxPayloadLike | null, ratio: number, currentGasPrice: string | null) => {
+const createGasSetting = (txPayload: SpeedUpTxPayloadLike | null, percent: bigint, currentGasPrice: string | null) => {
   if (!txPayload || !currentGasPrice) return null;
-  if (txPayload.maxFeePerGas) {
-    let suggestedMaxFeePerGas = new Decimal(txPayload.maxFeePerGas || 0).mul(ratio);
-    if (suggestedMaxFeePerGas.lessThanOrEqualTo(currentGasPrice)) {
-      suggestedMaxFeePerGas = new Decimal(currentGasPrice || 0).mul(ratio);
-    }
-    return buildGasSetting({
-      pricingKind: 'eip1559',
-      primaryFee: suggestedMaxFeePerGas.toHex(),
-      priorityFee: suggestedMaxFeePerGas.toHex(),
-    });
-  }
-  let suggestedGasPrice = new Decimal(txPayload.gasPrice || 0).mul(ratio);
-  if (suggestedGasPrice.lessThanOrEqualTo(currentGasPrice)) {
-    suggestedGasPrice = new Decimal(currentGasPrice || 0).mul(ratio);
-  }
+
+  const original = BigInt(txPayload.maxFeePerGas ?? txPayload.gasPrice ?? 0);
+  const current = BigInt(currentGasPrice);
+  const base = original * percent <= current * 100n ? current : original;
+
   return buildGasSetting({
-    pricingKind: 'legacy',
-    primaryFee: suggestedGasPrice.toHex(),
+    pricingKind: txPayload.maxFeePerGas ? 'eip1559' : 'legacy',
+    primaryFee: OxHex.fromNumber((base * percent) / 100n),
   });
 };
 
@@ -130,12 +120,18 @@ const SpeedUp: React.FC<StackScreenProps<typeof SpeedUpStackName>> = ({ navigati
   const estimateRes = usePollingGasEstimateAndNonce(txHalf, true, addressId);
   const estimateCurrentGasPrice = estimateRes?.gasPrice ?? null;
 
-  const higherGasSetting = useMemo(() => createGasSetting(ctx?.payload ?? null, higherRatio, estimateCurrentGasPrice), [ctx?.payload, estimateCurrentGasPrice]);
-  const fasterGasSetting = useMemo(() => createGasSetting(ctx?.payload ?? null, fasterRatio, estimateCurrentGasPrice), [ctx?.payload, estimateCurrentGasPrice]);
+  const higherGasSetting = useMemo(
+    () => createGasSetting(ctx?.payload ?? null, higherPercent, estimateCurrentGasPrice),
+    [ctx?.payload, estimateCurrentGasPrice],
+  );
+  const fasterGasSetting = useMemo(
+    () => createGasSetting(ctx?.payload ?? null, fasterPercent, estimateCurrentGasPrice),
+    [ctx?.payload, estimateCurrentGasPrice],
+  );
   const [customizeGasSetting, setCustomizeGasSetting] = useState<GasSetting | null>(null);
   const [showCustomizeSetting, setShowCustomizeSetting] = useState(false);
   const [showCustomizeAdvanceSetting, setShowCustomizeAdvanceSetting] = useState(false);
-  const [customizeAdvanceSetting, setCustomizeAdvanceSetting] = useState<AdvanceSetting | null>(null);
+  const [customizeAdvanceSetting, setCustomizeAdvanceSetting] = useState<Partial<AdvanceSetting> | null>(null);
 
   useEffect(() => {
     if (customizeGasSetting === null && fasterGasSetting && higherGasSetting) {

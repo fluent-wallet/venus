@@ -11,7 +11,7 @@ import { createBrowserMethods } from './browserMethods';
 import { toEip1193RpcError } from './browserRpcErrors';
 import { confluxNetworkType } from './conflux';
 import { createEthereumMethods, ethereumNetworkType } from './ethereum';
-import { createEthereumApprovalHandler, type EthereumApprovalInput } from './ethereum/approvals';
+import { createEthereumApprovalHandler, type EthereumTransactionApprovalInput } from './ethereum/approvals';
 import type { RpcAccount, RpcHandler, RpcRequestInfo, SiteRpcDependencies } from './types';
 
 export type DappRpcDependencies = SiteRpcDependencies & {
@@ -41,7 +41,7 @@ export class DappRpcService {
           getNetwork: (info: Info) => Promise<INetwork>,
           getAuthorizedAccount: (info: Info, requestedAddress: string) => Promise<RpcAccount>,
         ) => ReadonlyMap<string, RpcHandler<Info>>;
-        approve: (approvalId: string, data?: EthereumApprovalInput) => Promise<void>;
+        approve: (approvalId: string, data?: EthereumTransactionApprovalInput) => Promise<void>;
       }
     >
   >;
@@ -72,7 +72,15 @@ export class DappRpcService {
     return provider.createMethods(getNetwork, getAuthorizedAccount);
   }
 
-  async approveRequest({ approvalId, networkType, data }: { approvalId: string; networkType: NetworkType; data?: EthereumApprovalInput }): Promise<void> {
+  async approveRequest({
+    approvalId,
+    networkType,
+    data,
+  }: {
+    approvalId: string;
+    networkType: NetworkType;
+    data?: EthereumTransactionApprovalInput;
+  }): Promise<void> {
     const provider = this.providers[networkType];
     if (!provider) throw new CoreError({ code: APPROVAL_NOT_FOUND, message: 'The signing approval is unavailable.' });
     await provider.approve(approvalId, data);

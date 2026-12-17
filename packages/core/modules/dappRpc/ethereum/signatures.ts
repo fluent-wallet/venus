@@ -2,12 +2,12 @@ import { SignType } from '@core/database/models/Signature/type';
 import { AUTH_REASON } from '@core/modules/auth/reasons';
 import type { Logger } from '@core/runtime/types';
 import type { SigningHistoryService, SigningService } from '@core/services';
-import { parseSignMessageParameters, parseSignTypedDataParameters } from '@core/services/transaction';
 import { z } from 'zod';
 import { getDappInfo } from '../dapp';
 import { invalidParamsError, RpcRequestError } from '../errors';
 import type { RequestApproval, RpcAccount, RpcMethod, RpcRequestInfo } from '../types';
 import type { ApprovedEthereumOperation, EthereumSignatureApproval } from './approvals';
+import { parseSignMessageParameters, parseSignTypedDataParameters } from './signatureParams';
 
 type Dependencies<Info extends RpcRequestInfo> = {
   getAuthorizedAccount: (info: Info, requestedAddress: string) => Promise<RpcAccount>;

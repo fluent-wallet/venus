@@ -1,69 +1,51 @@
 import ArrowLeft from '@assets/icons/arrow-left.svg';
 import ModifyIcon from '@assets/icons/modify.svg';
 import Spinner from '@components/Spinner';
-import { ASSET_TYPE } from '@core/types';
 import { numberWithCommas } from '@core/utils/balance';
-import { isApproveMethod } from '@core/utils/txData';
 import { useTheme } from '@react-navigation/native';
-import { formatUnits } from 'ethers';
-import { useCallback, useState } from 'react';
+import { MaxUint256 } from 'ethers';
+import * as Value from 'ox/Value';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { TxDataWithTokenInfo } from '.';
+import type { TokenApproval } from './approval';
+
+export type ContractDetails = {
+  functionName: string;
+  approval?: TokenApproval;
+};
 
 interface IProps {
   networkName: string;
   to?: string;
-  data?: string;
-  parseData?: TxDataWithTokenInfo;
-  openEditAllowance?: () => void;
-  customAllowance?: string;
+  details?: ContractDetails;
+  openEditAllowance: () => void;
+  customAllowance?: bigint;
 }
 
-function Contract({
-  to,
-  networkName,
-  parseData,
-  openEditAllowance: openModifyModal = () => {
-    //
-  },
-  customAllowance,
-}: IProps) {
+function Contract({ to, networkName, details, openEditAllowance, customAllowance }: IProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
-
-  const getFormatValue = useCallback(
-    (value: bigint | string) => {
-      if (parseData?.decimals) {
-        return numberWithCommas(formatUnits(value, parseData.decimals));
-      }
-      return numberWithCommas(value.toString());
-    },
-    [parseData],
-  );
+  const approval = details?.approval;
+  const amount = customAllowance ?? approval?.amount;
+  const unlimited = amount === MaxUint256;
 
   return (
     <View style={{ paddingHorizontal: 16 }}>
       <View>
-        {parseData && isApproveMethod(parseData) && parseData.assetType === ASSET_TYPE.ERC20 ? (
+        {approval && amount !== undefined ? (
           <View>
             <View>
               <Text style={[styles.font14, { color: colors.textPrimary }]}>{t('wc.dapp.tx.simulatedResult')}</Text>
             </View>
-            <Pressable testID="edit" style={[styles.mTop16, styles.flexWithRow]} onPress={openModifyModal}>
-              <Text style={[styles.font22, { color: colors.textPrimary, textTransform: 'capitalize' }]}>{parseData.functionName}</Text>
-              <Text style={[styles.font22, styles.value, { color: parseData.isUnlimited ? colors.textNotice : colors.textPrimary }]} numberOfLines={1}>
-                {customAllowance
-                  ? numberWithCommas(customAllowance.toString())
-                  : parseData.isUnlimited
-                    ? t('wc.dapp.tx.unlimited')
-                    : getFormatValue(parseData.value)}
+            <Pressable testID="edit" style={[styles.mTop16, styles.flexWithRow]} onPress={openEditAllowance}>
+              <Text style={[styles.font22, { color: colors.textPrimary, textTransform: 'capitalize' }]}>{details.functionName}</Text>
+              <Text style={[styles.font22, styles.value, { color: unlimited ? colors.textNotice : colors.textPrimary }]} numberOfLines={1}>
+                {unlimited ? t('wc.dapp.tx.unlimited') : numberWithCommas(Value.format(amount, approval.decimals))}
               </Text>
-              {parseData.symbol && <Text style={[styles.font22, { color: colors.textPrimary }]}>{parseData.symbol}</Text>}
-              {parseData && isApproveMethod(parseData) && parseData.assetType === ASSET_TYPE.ERC20 ? (
-                <ModifyIcon width={24} height={24} color={colors.iconPrimary} />
-              ) : null}
+              {approval.symbol && <Text style={[styles.font22, { color: colors.textPrimary }]}>{approval.symbol}</Text>}
+              <ModifyIcon width={24} height={24} color={colors.iconPrimary} />
             </Pressable>
           </View>
         ) : (
@@ -78,7 +60,7 @@ function Contract({
         )}
       </View>
 
-      {!parseData ? (
+      {!details ? (
         <View style={[styles.infoBox, styles.flexWithRow, styles.mTop24, { borderColor: colors.borderPrimary }]}>
           <Spinner color={colors.iconPrimary} width={24} height={24} />
           <Text style={[styles.font14, { color: colors.textPrimary }]}>{t('wc.dapp.tx.simulating')}...</Text>
@@ -101,7 +83,7 @@ function Contract({
               )}
               <View style={[styles.detailItem, styles.mTop16]}>
                 <Text style={[styles.font14, { color: colors.textSecondary }]}>{t('wc.dapp.tx.function')}</Text>
-                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>{parseData.functionName || t('wc.dapp.tx.unknown')}</Text>
+                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>{details.functionName || t('wc.dapp.tx.unknown')}</Text>
               </View>
               <View style={[styles.detailItem, styles.mTop16]}>
                 <Text style={[styles.font14, { color: colors.textSecondary }]}>{t('wc.dapp.tx.network')}</Text>

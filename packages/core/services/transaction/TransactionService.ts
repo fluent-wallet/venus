@@ -164,13 +164,14 @@ export class TransactionService {
     const gasBuffer = network.gasBuffer > 0 ? network.gasBuffer : 1;
     const nonce = withNonce ? await chainProvider.getNonce(from) : 0;
 
-    const [gasPrice, supports1559] = await Promise.all([this.getGasPrice({ chainProvider, network }), this.is1559Supported({ chainProvider, network })]);
-
     const minGasPriceWei = this.getMinGasPrice(network);
 
     if (network.networkType === NetworkType.Ethereum) {
+      const [gasPrice, use1559] = await Promise.all([
+        chainProvider.rpc.request<Hex>('eth_gasPrice'),
+        tx.type !== '0x0' && tx.type !== '0x1' && this.supportsEip1559(chainProvider),
+      ]);
       const gasLimit = await this.estimateEvmGasLimit({ chainProvider, from, to, data, value, type: tx.type, accessList: tx.accessList, gasBuffer });
-      const use1559 = supports1559 && tx.type !== '0x0' && tx.type !== '0x1';
 
       return {
         gasLimit,
@@ -184,6 +185,8 @@ export class TransactionService {
     }
 
     if (network.networkType === NetworkType.Conflux) {
+      // ConfluxChainProvider currently builds legacy Core Space transactions.
+      const gasPrice = await chainProvider.rpc.request<Hex>('cfx_gasPrice');
       const { gasLimit, storageLimit } = await this.estimateCfxGasAndCollateral({ chainProvider, from, to, data, value, gasBuffer });
 
       return {
@@ -191,9 +194,7 @@ export class TransactionService {
         storageLimit,
         gasPrice,
         constraints: { minGasPriceWei },
-        pricing: supports1559
-          ? { kind: 'eip1559', levels: this.buildEip1559Levels({ gasPrice, gasLimit, network }) }
-          : { kind: 'legacy', levels: this.buildLegacyLevels({ gasPrice, gasLimit, network }) },
+        pricing: { kind: 'legacy', levels: this.buildLegacyLevels({ gasPrice, gasLimit, network }) },
         nonce,
       };
     }
@@ -1440,19 +1441,8 @@ export class TransactionService {
     return OxHex.toBigInt(value as OxHex.Hex);
   }
 
-  private async getGasPrice(params: { chainProvider: IChainProvider; network: Pick<Network, 'networkType'> }): Promise<Hex> {
-    const { chainProvider, network } = params;
-    const method = network.networkType === NetworkType.Conflux ? 'cfx_gasPrice' : 'eth_gasPrice';
-    return (await chainProvider.rpc.request(method)) as Hex;
-  }
-
-  private async is1559Supported(params: { chainProvider: IChainProvider; network: Pick<Network, 'networkType'> }): Promise<boolean> {
-    const { chainProvider, network } = params;
-    if (network.networkType === NetworkType.Conflux) {
-      const block = (await chainProvider.rpc.request('cfx_getBlockByEpochNumber', ['latest_state', false])) as { baseFeePerGas?: unknown };
-      return typeof block?.baseFeePerGas === 'string';
-    }
-    const block = (await chainProvider.rpc.request('eth_getBlockByNumber', ['latest', false])) as { baseFeePerGas?: unknown };
+  private async supportsEip1559(chainProvider: IChainProvider): Promise<boolean> {
+    const block = await chainProvider.rpc.request<{ baseFeePerGas?: unknown }>('eth_getBlockByNumber', ['latest', false]);
     return typeof block?.baseFeePerGas === 'string';
   }
 

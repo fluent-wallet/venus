@@ -1,3 +1,4 @@
+import type { TransactionParams } from '@core/types';
 import type { Level } from '@service/transaction';
 
 export interface LegacyGasSetting {
@@ -14,26 +15,15 @@ export interface Eip1559GasSetting {
 
 export type GasSetting = LegacyGasSetting | Eip1559GasSetting;
 
-export type GasSettingLike = {
-  suggestedGasPrice?: string;
-  suggestedMaxFeePerGas?: string;
-  suggestedMaxPriorityFeePerGas?: string;
-};
-
 export type GasSettingWithLevel = GasSetting & {
   level: 'customize' | Level;
 };
 
-export const isEip1559GasSetting = (setting: GasSettingLike | null | undefined): setting is Eip1559GasSetting => {
-  return typeof setting?.suggestedMaxFeePerGas === 'string' && setting.suggestedMaxFeePerGas.length > 0;
-};
+export type RequestedFees = Pick<TransactionParams, 'gasPrice' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>;
 
-export const getGasSettingPrimaryFee = (setting: GasSettingLike | null | undefined): string | undefined => {
-  if (isEip1559GasSetting(setting)) {
-    return setting.suggestedMaxFeePerGas;
-  }
-  return setting?.suggestedGasPrice;
-};
+export const isEip1559GasSetting = (setting: GasSetting): setting is Eip1559GasSetting => setting.suggestedMaxFeePerGas !== undefined;
+
+export const getGasSettingPrimaryFee = (setting: GasSetting): string => setting.suggestedMaxFeePerGas ?? setting.suggestedGasPrice;
 
 export const buildGasSetting = (params: { pricingKind: 'legacy' | 'eip1559'; primaryFee: string; priorityFee?: string }): GasSetting => {
   if (params.pricingKind === 'eip1559') {
@@ -48,14 +38,20 @@ export const buildGasSetting = (params: { pricingKind: 'legacy' | 'eip1559'; pri
   };
 };
 
-export const buildGasSettingWithLevel = (params: {
-  pricingKind: 'legacy' | 'eip1559';
-  level: 'customize' | Level;
-  primaryFee: string;
-  priorityFee?: string;
-}): GasSettingWithLevel => {
-  return {
-    ...buildGasSetting(params),
-    level: params.level,
-  };
-};
+export function getRequestedFees({ gasPrice, maxFeePerGas, maxPriorityFeePerGas }: RequestedFees, estimate: GasSetting): GasSetting | undefined {
+  if (!isEip1559GasSetting(estimate)) {
+    const price = gasPrice ?? maxFeePerGas;
+    return price === undefined ? undefined : { suggestedGasPrice: price };
+  }
+
+  if (gasPrice !== undefined) return { suggestedMaxFeePerGas: gasPrice, suggestedMaxPriorityFeePerGas: gasPrice };
+  if (maxFeePerGas === undefined && maxPriorityFeePerGas === undefined) return;
+
+  let maxFee = maxFeePerGas ?? estimate.suggestedMaxFeePerGas;
+  let priority = maxPriorityFeePerGas ?? estimate.suggestedMaxPriorityFeePerGas;
+  if (BigInt(priority) > BigInt(maxFee)) {
+    if (maxFeePerGas === undefined) maxFee = priority;
+    if (maxPriorityFeePerGas === undefined) priority = maxFee;
+  }
+  return { suggestedMaxFeePerGas: maxFee, suggestedMaxPriorityFeePerGas: priority };
+}

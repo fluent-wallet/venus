@@ -4,6 +4,7 @@ import { SignType } from '@core/database/models/Signature/type';
 import { AUTH_PASSWORD_REQUEST_CANCELED, CoreError } from '@core/errors';
 import { ApprovalService } from '@core/modules/approvals';
 import { DappRpcService } from '@core/modules/dappRpc/DappRpcService';
+import type { EthereumTransactionApproval } from '@core/modules/dappRpc/ethereum/approvals';
 import { type CoreEventMap, type EventBus, InMemoryEventBus } from '@core/modules/eventBus';
 import { NodeRpcError } from '@core/rpc/NodeRpcError';
 import type { Logger } from '@core/runtime/types';
@@ -446,9 +447,11 @@ describe('WalletConnectService', () => {
     f.accountService.getAccountById.mockImplementation(async (id?: string) => (id === secondAccount.id ? secondAccount : account));
     f.addressService.getAddressById.mockImplementation(async (id?: string) => (id === secondAddress.addressId ? secondAddress : address));
     await f.service.start();
+    // A 20-byte message also looks like an address. The second parameter is the signer.
+    const message = '0x000102030405060708090a0b0c0d0e0f10111213';
     f.client.__emit('session_request', {
       ...signRequest(1),
-      params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0xdeadbeef', secondAddress.address] } },
+      params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: [message, secondAddress.address] } },
     });
     await flushPromises();
     const signature = f.approvals.activeApproval!;
@@ -463,24 +466,26 @@ describe('WalletConnectService', () => {
     expect(f.signingService.signPersonalMessage).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: secondAccount.id, addressId: secondAddress.addressId }),
     );
-    expect(f.signingHistory.add).toHaveBeenCalledWith(
-      expect.objectContaining({ addressId: secondAddress.addressId, signType: SignType.STR, message: '0xdeadbeef' }),
-    );
-    const transaction = { from: secondAddress.address, to: from, value: '0x2', gas: '0x5208', gasPrice: '0x1' };
+    expect(f.signingHistory.add).toHaveBeenCalledWith(expect.objectContaining({ addressId: secondAddress.addressId, signType: SignType.STR, message }));
+
+    const transfer = { from: secondAddress.address, to: from, value: '0x2', gas: '0x5208' };
     f.client.__emit('session_request', {
       ...signRequest(2),
-      params: { chainId: 'eip155:1', request: { method: 'eth_sendTransaction', params: [transaction] } },
+      params: { chainId: 'eip155:1', request: { method: 'eth_sendTransaction', params: [{ ...transfer, gasPrice: '0x1' }] } },
     });
     await flushPromises();
+    const pending = f.approvals.activeApproval!;
+    const { gasPrice: _legacyPrice, ...transaction } = (pending.request as EthereumTransactionApproval).transaction;
+    const edits = { maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', type: '0x2', nonce: '0x0' } as const;
     await f.dappRpc.approveRequest({
       networkType: NetworkType.Ethereum,
-      approvalId: f.approvals.activeApproval!.approvalId,
-      data: { transaction: { gasPrice: undefined, maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', type: '0x2', nonce: '0x3' } },
+      approvalId: pending.approvalId,
+      data: { transaction: { ...transaction, ...edits } },
     });
     expect(f.transactionService.sendDappTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
         addressId: secondAddress.addressId,
-        request: expect.objectContaining({ ...transaction, gasPrice: undefined, maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', type: '0x2', nonce: '0x3' }),
+        request: { ...transfer, ...edits },
       }),
     );
     await flushPromises();

@@ -9,293 +9,125 @@ import Button from '@components/Button';
 import HourglassLoading from '@components/Loading/Hourglass';
 import Sheet, { SheetBody, SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
-import { ASSET_TYPE } from '@core/types';
-import { numberFormat, trimDecimalZeros } from '@core/utils/balance';
+import { numberFormat } from '@core/utils/balance';
 import { useTheme } from '@react-navigation/native';
-import { useCurrentAddress } from '@service/account';
-import { useAssetsOfAddress } from '@service/asset';
 import type { IAsset, INetwork } from '@service/core';
-import { useCurrentNetwork } from '@service/network';
-import { type Level, usePollingGasEstimateAndNonce } from '@service/transaction';
 import { calculateTokenPrice } from '@utils/calculateTokenPrice';
 import Decimal from 'decimal.js';
 import { Image } from 'expo-image';
-import { has, isEqual, keys } from 'lodash-es';
-/* eslint-disable @typescript-eslint/no-non-null-assertion */
+import * as Value from 'ox/Value';
 import type React from 'react';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
 import CustomizeAdvanceSetting from './CustomizeAdvanceSetting';
 import CustomizeGasSetting from './CustomizeGasSetting';
-import { buildGasSettingWithLevel, type GasSetting, type GasSettingLike, type GasSettingWithLevel, getGasSettingPrimaryFee } from './gasSetting';
+import { type GasSetting, type GasSettingWithLevel, getGasSettingPrimaryFee } from './gasSetting';
+import type { GasFeeSettings, GasSelection } from './useGasFeeSettings';
 
-export type { GasSetting, GasSettingLike, GasSettingWithLevel } from './gasSetting';
+export type { GasSetting } from './gasSetting';
+export type { AdvanceSetting } from './useGasFeeSettings';
 
 export type SpeedUpLevel = 'higher' | 'faster' | 'customize';
 
-export interface AdvanceSetting {
-  gasLimit: string;
-  storageLimit?: string;
-  nonce: number;
-}
-
 const MinUSDT = 0.01;
-const defaultLevel: Level = 'medium';
 
-export interface GasEstimate {
-  gasSetting: GasSettingWithLevel;
-  advanceSetting: AdvanceSetting;
-  estimateCurrentGasPrice: string;
-  estimateAdvanceSetting: AdvanceSetting;
-}
+type FeeAsset = Pick<IAsset, 'symbol' | 'decimals' | 'priceInUSDT'>;
 
 interface Props {
   show: boolean;
   onClose: () => void;
-  tx: Parameters<typeof usePollingGasEstimateAndNonce>[0];
-  onConfirm: (gasEstimate: GasEstimate) => void;
-  dappCustomizeGasSetting?: Partial<GasSetting>;
-  dappCustomizeAdvanceSetting?: Partial<AdvanceSetting>;
-  force155?: boolean;
-  addressId?: string;
+  settings: GasFeeSettings | null;
+  nativeAsset: FeeAsset | null;
   network?: INetwork;
 }
 
-export interface GasFeeSettingMethods {
-  resetCustomizeSetting: VoidFunction;
-}
+function GasFeeSetting({ show, onClose, settings, nativeAsset, network }: Props) {
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const [draft, setDraft] = useState<GasSelection>();
+  const [showCustomizeSetting, setShowCustomizeSetting] = useState(false);
+  const [showCustomizeAdvanceSetting, setShowCustomizeAdvanceSetting] = useState(false);
 
-const GasFeeSetting = forwardRef<GasFeeSettingMethods, Props>(
-  ({ show, tx, onClose, onConfirm, dappCustomizeGasSetting, dappCustomizeAdvanceSetting, force155, addressId, network: networkOverride }, ref) => {
-    const { t } = useTranslation();
-    const { colors } = useTheme();
+  const handleClose = () => {
+    setDraft(undefined);
+    onClose();
+  };
 
-    const { data: currentAddress } = useCurrentAddress();
-    const { data: homeNetwork } = useCurrentNetwork();
-    const network = networkOverride ?? homeNetwork ?? undefined;
-    const { data: assets } = useAssetsOfAddress(addressId ?? currentAddress?.id ?? '');
-    const nativeAsset = useMemo(() => assets?.find((a) => a.type === ASSET_TYPE.Native) ?? null, [assets]);
+  const handleConfirm = () => {
+    if (draft) settings?.setSelection(draft);
+    handleClose();
+  };
 
-    const estimateRes = usePollingGasEstimateAndNonce(tx, true, addressId);
-    const estimateGasSettings = estimateRes?.levels ?? null;
-    const is1559Estimate = estimateRes?.pricingKind === 'eip1559';
-    const estimateCurrentGasPrice = estimateRes?.gasPrice ?? null;
-    const estimateAdvanceSetting = useMemo(
-      () =>
-        estimateRes
-          ? {
-              gasLimit: estimateRes.gasLimit,
-              storageLimit: estimateRes.storageLimit,
-              nonce: estimateRes.nonce,
-            }
-          : null,
-      [estimateRes],
-    );
-    const isDappCustomizeGasSettomg = !estimateRes
-      ? false
-      : !!dappCustomizeGasSetting &&
-        (is1559Estimate ? true : !(keys(dappCustomizeGasSetting).length === 1 && has(dappCustomizeGasSetting, 'suggestedMaxPriorityFeePerGas')));
+  const renderOptions = () => {
+    if (!settings || !nativeAsset) return <HourglassLoading style={styles.loading} />;
 
-    const defaultCustomizeGasSetting = useMemo(() => {
-      if (!estimateRes || !estimateGasSettings) return null;
-
-      const base = estimateGasSettings[defaultLevel] as GasSettingLike;
-      const primaryFee = getGasSettingPrimaryFee(dappCustomizeGasSetting) ?? getGasSettingPrimaryFee(base);
-      if (!primaryFee) return null;
-
-      return buildGasSettingWithLevel({
-        pricingKind: is1559Estimate ? 'eip1559' : 'legacy',
-        level: 'customize',
-        primaryFee,
-        priorityFee: is1559Estimate ? (dappCustomizeGasSetting?.suggestedMaxPriorityFeePerGas ?? base.suggestedMaxPriorityFeePerGas) : undefined,
-      });
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [estimateRes, estimateGasSettings, is1559Estimate, dappCustomizeGasSetting]);
-
-    const [selectedGasSetting, setSelectedGasSetting] = useState<GasSettingWithLevel | null>(null);
-    const [tempSelectedOptionLevel, setTempSelectedOptionLevel] = useState<GasSettingWithLevel['level'] | null>(null);
-    const [customizeGasSetting, setCustomizeGasSetting] = useState<GasSetting | null>(null);
-    const [showCustomizeSetting, setShowCustomizeSetting] = useState(false);
-    const [showCustomizeAdvanceSetting, setShowCustomizeAdvanceSetting] = useState(false);
-    const [customizeAdvanceSetting, setCustomizeAdvanceSetting] = useState<AdvanceSetting | null>(
-      () => (dappCustomizeAdvanceSetting as AdvanceSetting) ?? null,
-    );
-
-    const currentGasLimit = useMemo(
-      () => customizeAdvanceSetting?.gasLimit ?? estimateAdvanceSetting?.gasLimit,
-      [customizeAdvanceSetting, estimateAdvanceSetting],
-    );
-
-    useEffect(() => {
-      if (!estimateRes || !estimateGasSettings || selectedGasSetting?.level === 'customize') return;
-      const level = selectedGasSetting?.level ?? defaultLevel;
-      const newGasSetting =
-        isDappCustomizeGasSettomg && selectedGasSetting === null
-          ? defaultCustomizeGasSetting!
-          : ({
-              ...estimateGasSettings[level],
-              level,
-            } as const);
-      if (!isEqual(selectedGasSetting, newGasSetting)) {
-        setSelectedGasSetting(newGasSetting);
-        onConfirm?.({
-          gasSetting: newGasSetting,
-          advanceSetting: {
-            ...estimateAdvanceSetting,
-            ...customizeAdvanceSetting,
-          } as AdvanceSetting,
-          estimateAdvanceSetting: estimateAdvanceSetting!,
-          estimateCurrentGasPrice: estimateCurrentGasPrice!,
-        });
-        if (selectedGasSetting === null) {
-          if (!isDappCustomizeGasSettomg) {
-            setTempSelectedOptionLevel(defaultLevel);
-          } else {
-            setTempSelectedOptionLevel('customize');
-          }
-        }
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [estimateRes]);
-
-    useEffect(() => {
-      if (show && selectedGasSetting) {
-        setTempSelectedOptionLevel(selectedGasSetting.level);
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [show]);
-
-    const handleConfirm = useCallback(
-      (isReset?: true) => {
-        if ((!isReset && tempSelectedOptionLevel === null) || !estimateRes || !estimateGasSettings) return;
-        const level = isReset ? 'medium' : tempSelectedOptionLevel!;
-        const newGasSetting = {
-          ...(level === 'customize' ? (customizeGasSetting ?? defaultCustomizeGasSetting!) : estimateGasSettings?.[level]),
-          level,
-        } as const;
-        setSelectedGasSetting(newGasSetting);
-        onConfirm?.({
-          gasSetting: newGasSetting,
-          advanceSetting: {
-            ...estimateAdvanceSetting,
-            ...(isReset ? null : customizeAdvanceSetting),
-          } as AdvanceSetting,
-          estimateAdvanceSetting: estimateAdvanceSetting!,
-          estimateCurrentGasPrice: estimateCurrentGasPrice!,
-        });
-        if (isReset) {
-          setCustomizeGasSetting(estimateGasSettings[defaultLevel]);
-        }
-        onClose();
-      },
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [estimateRes, customizeGasSetting, tempSelectedOptionLevel, customizeAdvanceSetting, onClose],
-    );
-
-    const resetCustomizeSetting = useCallback(() => {
-      setCustomizeAdvanceSetting(null);
-      handleConfirm(true);
-    }, [handleConfirm]);
-
-    const showLongTime = useMemo(
-      () =>
-        tempSelectedOptionLevel === 'customize' && estimateCurrentGasPrice && customizeGasSetting
-          ? new Decimal(getGasSettingPrimaryFee(customizeGasSetting) ?? '0').lessThan(estimateCurrentGasPrice)
-          : false,
-      [tempSelectedOptionLevel, estimateCurrentGasPrice, customizeGasSetting],
-    );
-
-    useImperativeHandle(
-      ref,
-      () => ({
-        resetCustomizeSetting,
-      }),
-      [resetCustomizeSetting],
-    );
+    const { estimate } = settings;
+    const editing = draft ?? settings.selection;
+    const customFee = editing.customFee ?? settings.customFee;
+    const gasLimit = editing.advance.gasLimit ?? estimate.gasLimit;
+    const showLongTime = editing.level === 'customize' && !!editing.customFee && BigInt(getGasSettingPrimaryFee(editing.customFee)) < BigInt(estimate.gasPrice);
 
     return (
-      <Sheet isPresented={show} height={{ height: 700 }} containerColor={colors.bgFourth} onDismiss={onClose}>
-        <SheetHeader title={t('tx.gasFee.title')} />
-        <SheetScrollView>
-          <SheetBody>
-            {(!estimateRes || !nativeAsset) && <HourglassLoading style={styles.loading} />}
-            {estimateRes && estimateGasSettings && nativeAsset && (
-              <>
-                <GasOption
-                  level="low"
-                  nativeAsset={nativeAsset}
-                  gasSetting={estimateGasSettings.low}
-                  gasLimit={currentGasLimit!}
-                  selected={tempSelectedOptionLevel === 'low'}
-                  onPress={() => setTempSelectedOptionLevel('low')}
-                />
-                <GasOption
-                  level="medium"
-                  nativeAsset={nativeAsset}
-                  gasSetting={estimateGasSettings.medium}
-                  gasLimit={currentGasLimit!}
-                  selected={tempSelectedOptionLevel === 'medium'}
-                  onPress={() => setTempSelectedOptionLevel('medium')}
-                />
-                <GasOption
-                  level="high"
-                  nativeAsset={nativeAsset}
-                  gasSetting={estimateGasSettings.high}
-                  gasLimit={currentGasLimit!}
-                  selected={tempSelectedOptionLevel === 'high'}
-                  onPress={() => setTempSelectedOptionLevel('high')}
-                />
-                <GasOption
-                  level="customize"
-                  showLongTime={showLongTime}
-                  nativeAsset={nativeAsset}
-                  gasSetting={customizeGasSetting ?? defaultCustomizeGasSetting!}
-                  gasLimit={currentGasLimit!}
-                  selected={tempSelectedOptionLevel === 'customize'}
-                  onPress={() => setShowCustomizeSetting(true)}
-                />
-                <Pressable style={styles.advanceWrapper} onPress={() => setShowCustomizeAdvanceSetting(true)}>
-                  <Text style={[styles.advance, { color: colors.textPrimary }]}>{t('tx.gasFee.advance')}</Text>
-                  <ArrowRight color={colors.iconPrimary} />
-                </Pressable>
-              </>
-            )}
-            {estimateRes && (
-              <CustomizeGasSetting
-                network={network}
-                isOpen={showCustomizeSetting}
-                force155={force155}
-                customizeGasSetting={customizeGasSetting ?? defaultCustomizeGasSetting!}
-                onConfirm={(customGasSetting) => {
-                  setTempSelectedOptionLevel('customize');
-                  setCustomizeGasSetting(customGasSetting);
-                }}
-                onClose={() => setShowCustomizeSetting(false)}
-                estimateCurrentGasPrice={estimateCurrentGasPrice!}
-              />
-            )}
-            {estimateRes && (
-              <CustomizeAdvanceSetting
-                isOpen={showCustomizeAdvanceSetting}
-                customizeAdvanceSetting={customizeAdvanceSetting}
-                estimateNonce={estimateRes.nonce}
-                estimateGasLimit={estimateRes.gasLimit}
-                onConfirm={setCustomizeAdvanceSetting}
-                onClose={() => setShowCustomizeAdvanceSetting(false)}
-              />
-            )}
-          </SheetBody>
-        </SheetScrollView>
-        <SheetFooter>
-          <Button testID="confirm" size="small" disabled={!tempSelectedOptionLevel} onPress={() => handleConfirm()} loading={!estimateRes}>
-            {t('common.confirm')}
-          </Button>
-        </SheetFooter>
-      </Sheet>
+      <>
+        {(['low', 'medium', 'high'] as const).map((level) => (
+          <GasOption
+            key={level}
+            level={level}
+            nativeAsset={nativeAsset}
+            gasSetting={estimate.levels[level]}
+            gasLimit={gasLimit}
+            selected={editing.level === level}
+            onPress={() => setDraft({ ...editing, level })}
+          />
+        ))}
+        <GasOption
+          level="customize"
+          showLongTime={showLongTime}
+          nativeAsset={nativeAsset}
+          gasSetting={customFee}
+          gasLimit={gasLimit}
+          selected={editing.level === 'customize'}
+          onPress={() => setShowCustomizeSetting(true)}
+        />
+        <Pressable style={styles.advanceWrapper} onPress={() => setShowCustomizeAdvanceSetting(true)}>
+          <Text style={[styles.advance, { color: colors.textSecondary }]}>{t('tx.gasFee.advance')}</Text>
+          <ArrowRight color={colors.iconPrimary} />
+        </Pressable>
+        <CustomizeGasSetting
+          network={network}
+          isOpen={showCustomizeSetting}
+          customizeGasSetting={customFee}
+          onConfirm={(customFee) => setDraft({ ...editing, level: 'customize', customFee })}
+          onClose={() => setShowCustomizeSetting(false)}
+          estimateCurrentGasPrice={estimate.gasPrice}
+        />
+        <CustomizeAdvanceSetting
+          isOpen={showCustomizeAdvanceSetting}
+          customizeAdvanceSetting={editing.advance}
+          estimateNonce={estimate.nonce}
+          estimateGasLimit={estimate.gasLimit}
+          onConfirm={(advance) => setDraft({ ...editing, advance })}
+          onClose={() => setShowCustomizeAdvanceSetting(false)}
+        />
+      </>
     );
-  },
-);
+  };
+
+  return (
+    <Sheet isPresented={show} height={{ height: 700 }} containerColor={colors.bgFourth} onDismiss={handleClose}>
+      <SheetHeader title={t('tx.gasFee.title')} />
+      <SheetScrollView>
+        <SheetBody>{renderOptions()}</SheetBody>
+      </SheetScrollView>
+      <SheetFooter>
+        <Button testID="confirm" size="small" disabled={!settings} onPress={handleConfirm} loading={!settings}>
+          {t('common.confirm')}
+        </Button>
+      </SheetFooter>
+    </Sheet>
+  );
+}
 
 export const OptionLevel: React.FC<{
   level: GasSettingWithLevel['level'] | SpeedUpLevel;
@@ -336,7 +168,7 @@ export const OptionLevel: React.FC<{
         gasCircleSrc: GasHigh,
       },
     }),
-    [colors, mode],
+    [colors, mode, t],
   );
 
   return (
@@ -351,7 +183,7 @@ export const GasOption: React.FC<{
   level: GasSettingWithLevel['level'] | SpeedUpLevel;
   selected: boolean;
   onPress: VoidFunction;
-  nativeAsset: Pick<IAsset, 'symbol' | 'decimals' | 'priceInUSDT'>;
+  nativeAsset: FeeAsset;
   gasSetting: GasSetting;
   gasLimit: string;
   showLongTime?: boolean;
@@ -359,14 +191,15 @@ export const GasOption: React.FC<{
   const { t } = useTranslation();
   const { colors } = useTheme();
 
-  const priceGwei = useMemo(() => trimDecimalZeros(new Decimal(getGasSettingPrimaryFee(gasSetting) ?? '0').div(1e9).toString()), [gasSetting]);
+  const feePerGas = getGasSettingPrimaryFee(gasSetting);
+  const priceGwei = Value.formatGwei(BigInt(feePerGas));
   const gasCost = useMemo(
     () =>
-      new Decimal(getGasSettingPrimaryFee(gasSetting) ?? '0')
+      new Decimal(feePerGas)
         .mul(gasLimit)
-        .div(Decimal.pow(10, nativeAsset?.decimals ?? 18))
+        .div(Decimal.pow(10, nativeAsset.decimals ?? 18))
         .toString(),
-    [nativeAsset?.decimals, gasLimit, gasSetting],
+    [nativeAsset.decimals, gasLimit, feePerGas],
   );
   const costPriceInUSDT = useMemo(() => {
     const res =

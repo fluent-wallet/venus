@@ -4,22 +4,21 @@ import Button from '@components/Button';
 import { SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import { buildTransactionPayload } from '@core/chains/utils/transactionBuilder';
-import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { AssetType, NetworkType } from '@core/types';
 import useFormatBalance from '@hooks/useFormatBalance';
-import useInAsync from '@hooks/useInAsync';
 import { AccountItemView } from '@modules/AccountsList';
 import { getDetailSymbol } from '@modules/AssetsList/NFTsList/NFTItemsGrid';
-import GasFeeSetting, { type GasEstimate } from '@modules/GasFee/GasFeeSetting';
+import GasFeeSetting from '@modules/GasFee/GasFeeSetting';
 import EstimateFee from '@modules/GasFee/GasFeeSetting/EstimateFee';
-import { getGasSettingPrimaryFee, isEip1559GasSetting } from '@modules/GasFee/GasFeeSetting/gasSetting';
+import { useGasFeeSettings } from '@modules/GasFee/GasFeeSetting/useGasFeeSettings';
 import { useNavigation, useTheme } from '@react-navigation/native';
 import type { SendTransactionStep4StackName, StackNavigation, StackScreenProps } from '@router/configs';
 import { useCurrentAccount, useCurrentAddress } from '@service/account';
+import { isSigningCanceledError } from '@service/approval';
 import { useAssetsOfCurrentAddress } from '@service/asset';
 import { getAssetsSyncService } from '@service/core';
 import { useCurrentNetwork } from '@service/network';
-import { useSendERC20, useSendNative } from '@service/transaction';
+import { useSendTransaction } from '@service/transaction';
 import backToHome from '@utils/backToHome';
 import { calculateTokenPrice } from '@utils/calculateTokenPrice';
 import { isSmallDevice } from '@utils/deviceInfo';
@@ -27,7 +26,7 @@ import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavaila
 import matchRPCErrorMessage from '@utils/matchRPCErrorMssage';
 import Decimal from 'decimal.js';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { showMessage } from 'react-native-flash-message';
@@ -35,17 +34,6 @@ import HardwareSignVerify from '../HardwareSignVerify';
 import { NFT } from '../Step3Amount';
 import SendAsset from './SendAsset';
 import { useHardwareSigningUiState } from './useHardwareSigningUiState';
-
-const isUserCanceledError = (error: unknown): boolean => {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === AUTH_PASSWORD_REQUEST_CANCELED) return true;
-  if (code === 'CANCEL') return true;
-
-  const name = (error as { name?: unknown } | null)?.name;
-  if (name === 'AbortError') return true;
-
-  return false;
-};
 
 const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransactionStep4StackName>> = ({ navigation, route }) => {
   useEffect(() => Keyboard.dismiss(), []);
@@ -63,7 +51,6 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
   } = route;
 
   const [showGasFeeSetting, setShowGasFeeSetting] = useState(false);
-  const [gasEstimate, setGasEstimate] = useState<GasEstimate | null>(null);
   const [gasCost, setGasCost] = useState<string | null>(null);
 
   const amount = useMemo(() => {
@@ -72,7 +59,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
     }
     if (!gasCost) return _amount;
     return new Decimal(_amount).sub(gasCost).toString();
-  }, [_amount, gasCost, inMaxMode]);
+  }, [_amount, asset.type, gasCost, inMaxMode]);
 
   const formattedAmount = useFormatBalance(amount);
 
@@ -84,45 +71,42 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
     return getDetailSymbol(nftItemDetail);
   }, [asset.symbol, nftItemDetail]);
 
-  const txHalf = useMemo(() => {
-    if (!currentNetwork || !currentAddress?.value) return null;
-
-    const contractAddress = asset.type !== AssetType.Native && asset.contractAddress ? asset.contractAddress : undefined;
-    const nftTokenId = nftItemDetail?.tokenId;
-
-    const payload = buildTransactionPayload({
-      from: currentAddress.value,
+  const transfer = useMemo(
+    () => ({
       to: recipientAddress,
       amount: amount || '0',
-      assetType: asset.type as unknown as AssetType,
+      assetType: asset.type as AssetType,
       assetDecimals: asset.decimals || 0,
-      chainId: currentNetwork.chainId,
-      contractAddress,
-      nftTokenId,
-    });
+      contractAddress: asset.type !== AssetType.Native && asset.contractAddress ? asset.contractAddress : undefined,
+      nftTokenId: nftItemDetail?.tokenId,
+    }),
+    [asset, amount, recipientAddress, nftItemDetail?.tokenId],
+  );
 
-    return {
-      from: payload.from,
-      to: payload.to,
-      value: payload.value,
-      data: payload.data,
-    };
-  }, [asset, amount, currentAddress?.value, currentNetwork?.chainId, recipientAddress, nftItemDetail?.tokenId]);
+  const transaction = useMemo(() => {
+    if (!currentNetwork?.chainId || !currentAddress?.value) return null;
+    const { from, to, value, data } = buildTransactionPayload({ ...transfer, from: currentAddress.value, chainId: currentNetwork.chainId });
+    return { from, to, value, data };
+  }, [transfer, currentAddress?.value, currentNetwork?.chainId]);
 
   const [error, setError] = useState<{ type?: string; message: string } | null>(null);
-
-  const sendNative = useSendNative();
-  const sendERC20 = useSendERC20();
-
-  const abortRef = useRef<AbortController | null>(null);
-
+  const { mutateAsync: sendTransaction, isPending: isSending } = useSendTransaction();
+  const submitting = useRef(false);
   const addressId = currentAddress?.id ?? '';
-  const { state: hardwareSignState, clear: clearHardwareSignState } = useHardwareSigningUiState(addressId || undefined);
-
   const currentAddressValue = currentAddress?.value ?? '';
+  const gasSettings = useGasFeeSettings(transaction, addressId);
 
-  const _handleSend = useCallback(async () => {
-    if (!currentNetwork || !currentAccount || !currentAddress) return;
+  const { state: hardwareSignState, clear: clearHardwareSignState } = useHardwareSigningUiState(addressId || undefined);
+  const hardwareSign = useRef<AbortController | null>(null);
+  useEffect(() => () => hardwareSign.current?.abort(), []);
+
+  function closeHardwareSign() {
+    hardwareSign.current?.abort();
+    clearHardwareSignState();
+  }
+
+  async function handleSend() {
+    if (submitting.current || !currentNetwork || !currentAccount || !currentAddress || !gasSettings) return;
 
     if (currentAccount.isHardwareWallet && currentNetwork.networkType === NetworkType.Conflux) {
       showMessage({
@@ -132,59 +116,23 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
       return;
     }
 
-    setError(null);
-
-    abortRef.current?.abort();
     const controller = currentAccount.isHardwareWallet ? new AbortController() : null;
-    abortRef.current = controller;
+    hardwareSign.current = controller;
+    submitting.current = true;
+    setError(null);
     clearHardwareSignState();
 
     try {
-      const gasLimit = gasEstimate?.advanceSetting?.gasLimit;
-      const storageLimit = gasEstimate?.advanceSetting?.storageLimit;
-      const nonce = gasEstimate?.advanceSetting?.nonce;
-
-      const maxFeePerGas = gasEstimate?.gasSetting && isEip1559GasSetting(gasEstimate.gasSetting) ? gasEstimate.gasSetting.suggestedMaxFeePerGas : undefined;
-      const maxPriorityFeePerGas =
-        gasEstimate?.gasSetting && isEip1559GasSetting(gasEstimate.gasSetting) ? gasEstimate.gasSetting.suggestedMaxPriorityFeePerGas : undefined;
-      const gasPrice = gasEstimate?.gasSetting && !isEip1559GasSetting(gasEstimate.gasSetting) ? getGasSettingPrimaryFee(gasEstimate.gasSetting) : undefined;
-
-      const signal = controller?.signal;
-
-      if (asset.type === AssetType.ERC20 && asset.contractAddress) {
-        await sendERC20({
-          addressId: currentAddress.id,
-          contractAddress: asset.contractAddress,
-          to: recipientAddress,
-          amount: amount || '0',
-          assetDecimals: asset.decimals || 0,
-          gasLimit,
-          storageLimit,
-          nonce: typeof nonce === 'number' ? nonce : undefined,
-          gasPrice,
-          maxFeePerGas,
-          maxPriorityFeePerGas,
-          signal,
-        });
-      } else {
-        const contractAddress = asset.type !== AssetType.Native && asset.contractAddress ? asset.contractAddress : undefined;
-        await sendNative({
-          addressId: currentAddress.id,
-          to: recipientAddress,
-          amount: amount || '0',
-          assetType: asset.type as unknown as AssetType,
-          assetDecimals: asset.decimals || 0,
-          contractAddress,
-          nftTokenId: nftItemDetail?.tokenId,
-          gasLimit,
-          storageLimit,
-          nonce: typeof nonce === 'number' ? nonce : undefined,
-          gasPrice,
-          maxFeePerGas,
-          maxPriorityFeePerGas,
-          signal,
-        });
-      }
+      const { gasSetting, advanceSetting } = gasSettings;
+      await sendTransaction({
+        ...transfer,
+        addressId: currentAddress.id,
+        ...advanceSetting,
+        gasPrice: gasSetting.suggestedGasPrice,
+        maxFeePerGas: gasSetting.suggestedMaxFeePerGas,
+        maxPriorityFeePerGas: gasSetting.suggestedMaxPriorityFeePerGas,
+        signal: controller?.signal,
+      });
 
       showMessage({
         type: 'success',
@@ -202,31 +150,17 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
       } catch {
         //
       }
-    } catch (_err: unknown) {
-      console.log(_err);
-      if (controller?.signal.aborted) {
+    } catch (error: unknown) {
+      if (controller?.signal.aborted || isSigningCanceledError(error)) {
         clearHardwareSignState();
         return;
       }
 
-      if (
-        handleBSIMHardwareUnavailable(_err, rootNavigation, {
-          beforeNavigate: () => {
-            clearHardwareSignState();
-            abortRef.current?.abort();
-          },
-        })
-      ) {
-        return;
-      }
+      if (handleBSIMHardwareUnavailable(error, rootNavigation, { beforeNavigate: closeHardwareSign })) return;
 
-      if (isUserCanceledError(_err)) {
-        clearHardwareSignState();
-        return;
-      }
-
-      const errString = String((_err as any)?.data || (_err as any)?.message || _err);
-      const msg = matchRPCErrorMessage(_err as any);
+      const rpcError = error as Parameters<typeof matchRPCErrorMessage>[0];
+      const errString = String(rpcError?.data || rpcError?.message || error);
+      const msg = matchRPCErrorMessage(rpcError);
       setError({
         message: errString,
         ...(errString.includes('out of balance') ? { type: 'out of balance' } : errString.includes('timed out') ? { type: 'network error' } : null),
@@ -239,35 +173,12 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
         });
       }
     } finally {
-      abortRef.current = null;
+      submitting.current = false;
+      hardwareSign.current = null;
     }
-  }, [
-    amount,
-    asset,
-    clearHardwareSignState,
-    currentAccount,
-    currentAddress,
-    currentNetwork,
-    gasEstimate,
-    hardwareSignState?.phase,
-    navigation,
-    nftItemDetail?.tokenId,
-    recipientAddress,
-    rootNavigation,
-    sendERC20,
-    sendNative,
-    t,
-  ]);
-
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const { inAsync: inSending, execAsync: handleSend } = useInAsync(_handleSend);
+  }
 
   const nativeAsset = useMemo(() => assets?.find((a) => a.type === AssetType.Native) ?? null, [assets]);
-  const showHardwareSignVerify =
-    Boolean(currentAccount?.isHardwareWallet) && Boolean(hardwareSignState) && (hardwareSignState?.phase === 'start' || hardwareSignState?.phase === 'error');
 
   return (
     <View collapsable={false} style={styles.container}>
@@ -286,16 +197,15 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
           icon={asset.type === AssetType.Native || asset.type === AssetType.ERC20 ? asset.icon : undefined}
           recipientAddress={recipientAddress}
         />
-        <HardwareSignVerify
-          state={showHardwareSignVerify ? hardwareSignState : null}
-          onClose={() => {
-            abortRef.current?.abort();
-            clearHardwareSignState();
-          }}
-          onRetry={handleSend}
-        />
+        <HardwareSignVerify state={currentAccount?.isHardwareWallet ? hardwareSignState : null} onClose={closeHardwareSign} onRetry={handleSend} />
 
-        <GasFeeSetting show={showGasFeeSetting} tx={txHalf} onClose={() => setShowGasFeeSetting(false)} onConfirm={setGasEstimate} />
+        <GasFeeSetting
+          show={showGasFeeSetting}
+          onClose={() => setShowGasFeeSetting(false)}
+          settings={gasSettings}
+          network={currentNetwork ?? undefined}
+          nativeAsset={nativeAsset}
+        />
       </SheetScrollView>
       <SheetFooter style={styles.footer}>
         <View style={[styles.divider, styles.dividerSpacing, { backgroundColor: colors.borderFourth }]} />
@@ -309,8 +219,8 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
 
         <Text style={[styles.estimateFee, { color: colors.textSecondary }]}>{t('tx.confirm.estimatedFee')}</Text>
         <EstimateFee
-          gasSetting={gasEstimate?.gasSetting}
-          advanceSetting={gasEstimate?.advanceSetting ?? gasEstimate?.estimateAdvanceSetting}
+          gasSetting={gasSettings?.gasSetting}
+          advanceSetting={gasSettings?.advanceSetting}
           onPressSettingIcon={() => setShowGasFeeSetting(true)}
           onGasCostChange={(newGasCost) => setGasCost(newGasCost)}
         />
@@ -339,10 +249,10 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
         )}
 
         <View style={[styles.btnArea, { marginTop: error ? 16 : 40 }]}>
-          <Button testID="cancel" style={styles.btn} size="small" onPress={() => backToHome(navigation)} disabled={inSending}>
+          <Button testID="cancel" style={styles.btn} size="small" onPress={() => backToHome(navigation)} disabled={isSending}>
             {t('common.cancel')}
           </Button>
-          <Button testID="send" style={styles.btn} size="small" disabled={!gasEstimate} onPress={handleSend} loading={inSending}>
+          <Button testID="send" style={styles.btn} size="small" disabled={!gasSettings} onPress={handleSend} loading={isSending}>
             {error ? t('common.retry') : t('common.send')}
           </Button>
         </View>

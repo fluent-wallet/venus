@@ -2,20 +2,18 @@ import ArrowLeft from '@assets/icons/arrow-left2.svg';
 import Button from '@components/Button';
 import Checkbox from '@components/Checkbox';
 import Sheet, { SheetBody, SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
-import { isApproveMethod } from '@core/utils/txData';
 import { useTheme } from '@react-navigation/native';
-import { isNumeric } from '@utils/isNumberic';
-import Decimal from 'decimal.js';
-import { formatUnits } from 'ethers';
-import { useCallback, useState } from 'react';
+import { MaxUint256 } from 'ethers';
+import * as Value from 'ox/Value';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputChangeEvent, View } from 'react-native';
-import type { TxDataWithTokenInfo } from '.';
+import { parseAllowance, type TokenApproval } from './approval';
 
 interface IProps {
-  parseData?: TxDataWithTokenInfo;
-  savedValue?: string;
-  onSave: (value: string) => void;
+  approval: TokenApproval;
+  savedValue?: bigint;
+  onSave: (value: bigint | undefined) => void;
   onClose: () => void;
   isOpen: boolean;
 }
@@ -30,63 +28,45 @@ export default function EditAllowance({ isOpen, ...props }: IProps) {
   );
 }
 
-function EditAllowanceContent({ parseData, savedValue, onSave, onClose }: Omit<IProps, 'isOpen'>) {
+function EditAllowanceContent({ approval, savedValue, onSave, onClose }: Omit<IProps, 'isOpen'>) {
   const { colors } = useTheme();
   const { t } = useTranslation();
 
-  const [isDappSuggestValue, setIsDappSuggestValue] = useState(!savedValue);
-  const [customValue, setCustomValue] = useState(savedValue || '');
+  const { amount, decimals, balance, symbol } = approval;
+  const [isDappSuggestValue, setIsDappSuggestValue] = useState(savedValue === undefined);
+  const [customValue, setCustomValue] = useState(() => (savedValue === undefined ? '' : Value.format(savedValue, decimals)));
   const [percent, setPercent] = useState<null | number>(null);
   const [invalidNumber, setInvalidNumber] = useState(false);
 
   const handleChange = (event: TextInputChangeEvent) => {
     if (isDappSuggestValue) return;
     const newValue = event.nativeEvent.text;
+    setInvalidNumber(false);
     setCustomValue(newValue);
     if (newValue !== customValue && percent !== null) {
       setPercent(null);
     }
   };
 
-  const handleSave = useCallback(() => {
-    setInvalidNumber(false);
-    if (isDappSuggestValue) {
-      onSave('');
-      onClose();
-    } else {
-      if (isNumeric(customValue)) {
-        onSave(customValue);
-        onClose();
-      } else {
-        setInvalidNumber(true);
-      }
+  const handleSave = () => {
+    const allowance = isDappSuggestValue ? undefined : parseAllowance(customValue, decimals);
+    if (!isDappSuggestValue && allowance === undefined) {
+      setInvalidNumber(true);
+      return;
     }
-  }, [onSave, isDappSuggestValue, customValue, onClose]);
+    onSave(allowance);
+    onClose();
+  };
 
-  const getFormatValue = useCallback(
-    (value: bigint) => {
-      if (parseData?.decimals) {
-        return formatUnits(value, parseData.decimals);
-      }
-      return value.toString();
-    },
-    [parseData],
-  );
-
-  const handlePercent = useCallback(
-    (value: number | null) => {
-      if (parseData?.balance) {
-        if (value) {
-          const balance = new Decimal(parseData.balance);
-          const percentValue = balance.mul(value / 100);
-          const showValue = parseData.decimals ? percentValue.div(new Decimal(10).pow(parseData.decimals)) : percentValue;
-          setCustomValue(showValue.toString());
-        }
-        setPercent(value);
-      }
-    },
-    [parseData?.balance, parseData?.decimals],
-  );
+  const handlePercent = (value: number | null) => {
+    if (balance == null) return;
+    if (value !== null) {
+      const units = (BigInt(balance) * BigInt(value)) / 100n;
+      setCustomValue(Value.format(units, decimals));
+      setInvalidNumber(false);
+    }
+    setPercent(value);
+  };
 
   return (
     <>
@@ -104,9 +84,9 @@ function EditAllowanceContent({ parseData, savedValue, onSave, onClose }: Omit<I
                 {t('common.use')}
                 <Text style={[styles.editSuggest, { color: colors.textNotice, fontWeight: isDappSuggestValue ? '600' : '400' }]}>
                   {' '}
-                  {parseData && isApproveMethod(parseData) ? (parseData.isUnlimited ? t('wc.dapp.tx.unlimited') : getFormatValue(parseData.value)) : ''}{' '}
+                  {amount === MaxUint256 ? t('wc.dapp.tx.unlimited') : Value.format(amount, decimals)}{' '}
                 </Text>
-                {parseData?.symbol}
+                {symbol}
               </Text>
             </View>
           </View>
@@ -128,7 +108,7 @@ function EditAllowanceContent({ parseData, savedValue, onSave, onClose }: Omit<I
                   onChange={handleChange}
                 />
               </View>
-              {parseData?.balance && (
+              {balance != null && (
                 <View style={[styles.flexRow, { justifyContent: 'space-between' }]}>
                   <Text style={{ color: colors.textSecondary }}>{t('wc.dapp.tx.shareOfBalance')}</Text>
                   <View style={[styles.flexRow, styles.balanceChoose]}>

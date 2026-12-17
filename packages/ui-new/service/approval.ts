@@ -1,21 +1,18 @@
 import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { BSIM_ERROR_CANCEL } from '@core/hardware/bsim/constants';
-import type { EthereumApprovalInput } from '@core/modules/dappRpc/ethereum/approvals';
+import type { EthereumTransactionApprovalInput } from '@core/modules/dappRpc/ethereum/approvals';
 import type { WalletConnectProposalApprovalInput } from '@core/modules/walletConnect';
 import type { NetworkType } from '@core/utils/consts';
-import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { getApprovalService, getDappRpcService } from './core';
-
-export type { EthereumApprovalInput };
 
 export const getCurrentApprovalKey = () => ['approvals', 'current'] as const;
 
 export function isSigningCanceledError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
+  const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown };
   if (code === AUTH_PASSWORD_REQUEST_CANCELED || code === BSIM_ERROR_CANCEL) return true;
-
-  return (error as { name?: unknown } | null)?.name === 'AbortError';
+  return name === 'AbortError';
 }
 
 export function useDismissApprovalOnUnmount(approvalId?: string) {
@@ -52,6 +49,23 @@ export function useNetworkSwitchApproval(approvalId: string) {
 
 export function useRpcApproval(approvalId: string, networkType: NetworkType) {
   const { processing, reject } = useApproval(approvalId);
-  const service = getDappRpcService();
-  return { processing, reject, approve: (data?: EthereumApprovalInput) => service.approveRequest({ approvalId, networkType, data }) };
+  const submitting = useRef(false);
+  const { isPending, mutateAsync } = useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: (data?: EthereumTransactionApprovalInput) => getDappRpcService().approveRequest({ approvalId, networkType, data }),
+  });
+
+  async function approve(data?: EthereumTransactionApprovalInput) {
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      await mutateAsync(data);
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  // The approval stays pending in Core until authentication succeeds.
+  return { processing: isPending || processing, approve, reject };
 }

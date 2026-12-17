@@ -5,7 +5,6 @@ import { PlaintextMessage } from '@components/PlaintextMessage';
 import { SheetFooter, SheetHeader, SheetScrollView } from '@components/Sheet';
 import Text from '@components/Text';
 import type { EvmSignableMessage } from '@core/services/transaction';
-import useInAsync from '@hooks/useInAsync';
 import { AccountItemView } from '@modules/AccountsList';
 import HardwareSignVerify from '@pages/SendTransaction/HardwareSignVerify';
 import { styles as transactionConfirmStyle } from '@pages/SendTransaction/Step4Confirm/index';
@@ -52,8 +51,7 @@ function DappSignMessage({ navigation, route }: StackScreenProps<typeof DappSign
     });
   }
 
-  const { inAsync: rejectLoading, execAsync: handleReject } = useInAsync(approval.reject);
-  const { inAsync: approveLoading, execAsync: handleApprove } = useInAsync(async () => {
+  async function handleApprove() {
     clearHardwareSignState();
     try {
       await approval.approve();
@@ -64,7 +62,7 @@ function DappSignMessage({ navigation, route }: StackScreenProps<typeof DappSign
       }
       clearHardwareSignState();
     }
-  });
+  }
 
   return (
     <View style={styles.container} collapsable={false}>
@@ -98,10 +96,10 @@ function DappSignMessage({ navigation, route }: StackScreenProps<typeof DappSign
         </AccountItemView>
 
         <View style={styles.btnArea}>
-          <Button style={styles.btn} testID="reject" onPress={handleReject} loading={rejectLoading}>
+          <Button style={styles.btn} testID="reject" onPress={approval.reject} disabled={approval.processing}>
             {t('common.cancel')}
           </Button>
-          <Button style={styles.btn} testID="approve" onPress={handleApprove} loading={approveLoading || approval.processing}>
+          <Button style={styles.btn} testID="approve" onPress={handleApprove} loading={approval.processing}>
             {t('common.confirm')}
           </Button>
         </View>

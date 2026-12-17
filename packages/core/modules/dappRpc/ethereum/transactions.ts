@@ -1,11 +1,10 @@
 import { AUTH_REASON } from '@core/modules/auth/reasons';
 import type { AddressValidationService, TransactionService } from '@core/services';
-import { parseEvmRpcTransactionRequest } from '@core/services/transaction';
-import { z } from 'zod';
 import { getDappInfo } from '../dapp';
 import { invalidParamsError, RpcRequestError } from '../errors';
 import type { RequestApproval, RpcAccount, RpcMethod, RpcRequestInfo } from '../types';
-import type { ApprovedEthereumOperation, EthereumTransactionApproval } from './approvals';
+import type { ApprovedEthereumTransaction, EthereumTransactionApproval } from './approvals';
+import { parseTransactionParams } from './transactionParams';
 
 type Dependencies<Info extends RpcRequestInfo> = {
   getAuthorizedAccount: (info: Info, requestedAddress: string) => Promise<RpcAccount>;
@@ -13,7 +12,7 @@ type Dependencies<Info extends RpcRequestInfo> = {
   addressValidation: Pick<AddressValidationService, 'isContractAddress'>;
 };
 
-const quantity = z.string().regex(/^0x[0-9a-fA-F]+$/);
+const invalidTransactionParams = (message: string) => new RpcRequestError({ code: invalidParamsError.code, message });
 
 export function createTransactionMethods<Info extends RpcRequestInfo>({
   getAuthorizedAccount,
@@ -21,13 +20,18 @@ export function createTransactionMethods<Info extends RpcRequestInfo>({
   addressValidation,
 }: Dependencies<Info>): readonly RpcMethod<Info>[] {
   async function sendTransaction(params: unknown, info: Info, requestApproval: RequestApproval): Promise<string> {
-    const requestParams = params == null ? params : JSON.parse(JSON.stringify(params));
-    const transaction = parseEvmRpcTransactionRequest(requestParams);
+    if (!Array.isArray(params)) throw invalidTransactionParams('Invalid parameters: expected an array');
+    const { transaction, chainId } = parseTransactionParams(params[0]);
+
     const connection = await getAuthorizedAccount(info, transaction.from);
     const { address, network } = connection;
-    const chainId = Array.isArray(requestParams) ? requestParams[0]?.chainId : undefined;
-    if (chainId !== undefined && (!quantity.safeParse(chainId).success || BigInt(chainId) !== BigInt(network.chainId))) {
-      throw new RpcRequestError(invalidParamsError);
+    if (chainId !== undefined) {
+      const expected = BigInt(network.chainId);
+      if (BigInt(chainId) !== expected) {
+        throw invalidTransactionParams(
+          `Invalid transaction params: chainId must match the network client, got: ${chainId}, expected: 0x${expected.toString(16)}`,
+        );
+      }
     }
 
     const [pendingLimitReached, isContract] = await Promise.all([
@@ -43,23 +47,21 @@ export function createTransactionMethods<Info extends RpcRequestInfo>({
       type: 'transaction',
       method: 'eth_sendTransaction',
       authReason: AUTH_REASON.SIGN_TX,
-      params: requestParams,
+      transaction,
       pendingLimitReached,
       isContract,
     };
 
     return requestApproval({
       request,
-      onApprove: async ({ signer, transaction: edits, signal }: ApprovedEthereumOperation) => {
-        const approvedTransaction = parseEvmRpcTransactionRequest([{ ...transaction, ...edits }]);
-        return transactions.sendDappTransaction({
+      onApprove: ({ signer, transaction: confirmed, signal }: ApprovedEthereumTransaction) =>
+        transactions.sendDappTransaction({
           addressId: address.addressId,
-          request: approvedTransaction,
+          request: confirmed,
           dapp: getDappInfo(request),
           signer,
           signal,
-        });
-      },
+        }),
     });
   }
 

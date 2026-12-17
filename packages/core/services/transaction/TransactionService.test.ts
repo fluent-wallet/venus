@@ -651,13 +651,13 @@ describe('TransactionService', () => {
     expect(estimate.nonce).toBe(0);
   });
 
-  it('uses the node gas and storage estimates with legacy pricing for a Conflux native transfer', async () => {
+  it('keeps Core Space gas and storage estimates compatible with the legacy signer even when blocks have a base fee', async () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux Testnet' });
     const { address } = await createTestAccount(database, { network, assetRule });
 
     const request: IChainRpc['request'] = async <T = unknown>(method: string): Promise<T> => {
       if (method === 'cfx_gasPrice') return '0x1' as T;
-      if (method === 'cfx_getBlockByEpochNumber') return {} as T;
+      if (method === 'cfx_getBlockByEpochNumber') return { baseFeePerGas: '0x1' } as T;
       if (method === 'cfx_estimateGasAndCollateral') return { gasLimit: '0x6000', storageCollateralized: '0x40' } as T;
       throw new Error(`unexpected method: ${method}`);
     };
