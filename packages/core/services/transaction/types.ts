@@ -121,7 +121,7 @@ export type TransactionExtraSnapshot = {
 export type TransactionDisplaySnapshot = {
   from: Address | null;
   to: Address | null;
-  value: string | null;
+  amount: { value: string; decimals: number } | null;
   tokenId: string;
   isTransfer: boolean;
 };
@@ -181,6 +181,7 @@ export interface ITransactionDetail {
 
 export interface SendTransactionInput {
   addressId: string;
+  assetId?: string | null;
   to: Address;
   amount: string;
   assetType: AssetType;
@@ -198,21 +199,8 @@ export interface SendTransactionInput {
   signal?: AbortSignal;
 }
 
-export interface SendERC20Input {
-  addressId: string;
+export interface SendERC20Input extends Omit<SendTransactionInput, 'assetType' | 'data' | 'nftTokenId'> {
   contractAddress: Address;
-  to: Address;
-  amount: string;
-  assetDecimals: number;
-
-  gasLimit?: string;
-  gasPrice?: string;
-  maxFeePerGas?: string;
-  maxPriorityFeePerGas?: string;
-  nonce?: number;
-  storageLimit?: string;
-
-  signal?: AbortSignal;
 }
 
 export interface EstimateDappTransactionInput {

@@ -112,7 +112,7 @@ type TransactionContext = {
   network: Network;
   chainProvider: IChainProvider;
 } & (
-  | { action: 'Transfer'; assetType: AssetType; contractAddress?: string }
+  | { action: 'Transfer'; assetType: AssetType; assetId?: string | null }
   | { action: 'DappRequest'; dapp: DappInfo | null }
   | { action: SpeedUpAction; originTx: Tx; originExtra: TxExtra }
 );
@@ -344,7 +344,7 @@ export class TransactionService {
       network,
       chainProvider,
       assetType: input.assetType,
-      contractAddress: input.contractAddress,
+      assetId: input.assetId,
     };
 
     const params = this.buildTransactionParams(input, address.address, network);
@@ -358,23 +358,8 @@ export class TransactionService {
     });
   }
 
-  // send erc20 token
   async sendERC20(input: SendERC20Input): Promise<string> {
-    return this.sendNative({
-      addressId: input.addressId,
-      to: input.to,
-      amount: input.amount,
-      assetType: AssetType.ERC20,
-      assetDecimals: input.assetDecimals,
-      contractAddress: input.contractAddress,
-      gasLimit: input.gasLimit,
-      gasPrice: input.gasPrice,
-      maxFeePerGas: input.maxFeePerGas,
-      maxPriorityFeePerGas: input.maxPriorityFeePerGas,
-      nonce: input.nonce,
-      storageLimit: input.storageLimit,
-      signal: input.signal,
-    });
+    return this.sendNative({ ...input, assetType: AssetType.ERC20 });
   }
 
   async estimateDappTransaction(input: { addressId: string; request: EvmRpcTransactionRequest; signal?: AbortSignal }): Promise<FeeEstimate> {
@@ -838,7 +823,7 @@ export class TransactionService {
     const existing = originTx ? null : await this.findTxByRawAndPayload(address.id, signedTx.rawTransaction, payload);
     if (existing && existing.status !== DbTxStatus.SEND_FAILED) return existing;
 
-    const { source, dapp, method, asset, assetType } = await this.getHistoryMetadata(input);
+    const { source, dapp, method, assetId, assetType } = await this.getHistoryMetadata(input);
     const setBroadcastResult = (record: Tx) => {
       record.raw = signedTx.rawTransaction;
       record.hash = txHash;
@@ -866,7 +851,7 @@ export class TransactionService {
       record.address.set(address);
       record.txPayload.set(txPayload);
       record.txExtra.set(txExtra);
-      if (asset) record.asset.set(asset);
+      if (assetId) record.asset.id = assetId;
     });
 
     await this.database.write(async () => {
@@ -889,27 +874,29 @@ export class TransactionService {
   }
 
   private async getHistoryMetadata(input: TransactionSubmission) {
-    const { network, payload } = input;
+    const { payload, network, address } = input;
     if (input.action === 'DappRequest') {
-      return { source: TxSource.DAPP, dapp: input.dapp, method: resolveTransactionMethod({ payload }), asset: null, assetType: null };
+      return { source: TxSource.DAPP, dapp: input.dapp, method: resolveTransactionMethod({ payload }), assetId: null, assetType: null };
     }
 
     if (input.action === SPEED_UP_ACTION.SpeedUp) {
-      const { source, dapp, method } = input.originTx;
-      const asset = await input.originTx.getAsset().catch(() => null);
-      return { source, dapp, method, asset, assetType: asset?.type ?? null };
+      const { source, dapp, method, asset } = input.originTx;
+      return { source, dapp, method, assetId: asset.id, assetType: null };
     }
 
     // A cancellation is a native self-transfer, regardless of the original asset.
     const assetType = input.action === 'Transfer' ? input.assetType : AssetType.Native;
     const method = resolveTransactionMethod({ payload, assetType });
-    let asset: Asset | undefined;
-    if (assetType === AssetType.Native) {
-      [asset] = await network.nativeAssetQuery.fetch();
-    } else if (input.action === 'Transfer' && input.contractAddress) {
-      asset = await network.queryAssetByAddress(input.contractAddress);
+    let assetId = input.action === 'Transfer' ? input.assetId : undefined;
+    if (assetType === AssetType.Native && assetId === undefined) {
+      assetId = (await this.getNativeAsset(network, address.assetRule.id))?.id;
     }
-    return { source: TxSource.SELF, dapp: null, method, asset, assetType };
+    return { source: TxSource.SELF, dapp: null, method, assetId, assetType };
+  }
+
+  private async getNativeAsset(network: Network, assetRuleId: string): Promise<Asset | null> {
+    const [asset] = await network.nativeAssetQuery.extend(Q.where('asset_rule_id', assetRuleId), Q.take(1)).fetch();
+    return asset ?? null;
   }
 
   private prepareTxPayload(payload: HistoryPayload): TxPayload {
@@ -935,7 +922,7 @@ export class TransactionService {
     const { payload } = input;
     return this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
       record.sendAction = 'originTx' in input ? input.action : null;
-      if (input.action === SPEED_UP_ACTION.SpeedUp && assetType === null) {
+      if (input.action === SPEED_UP_ACTION.SpeedUp) {
         const { originExtra } = input;
         record.ok = originExtra.ok;
         record.simple = originExtra.simple;
@@ -984,7 +971,8 @@ export class TransactionService {
     if (!page.length) return [];
 
     const address = await this.findAddress(addressId);
-    const [network, assetsByTxId] = await Promise.all([this.getNetwork(address), this.loadHistoryAssets(addressId, page)]);
+    const network = await this.getNetwork(address);
+    const assetsByTxId = await this.loadHistoryAssets(network, address.assetRule.id, page);
     return page.map((record) => this.toActivityInterface(record, address, network, assetsByTxId.get(record.tx.id) ?? null));
   }
 
@@ -1020,7 +1008,8 @@ export class TransactionService {
 
     const ownerComparisonKey = chain.getAddressComparisonKey(ownerAddressValue);
     const [localAddressLookup, txs] = await Promise.all([this.buildLocalAddressLookup(chain), this.createTxQuery(addressId, 'all').fetch()]);
-    const [payloadMap, assetTypeMap] = await Promise.all([this.buildTxPayloadMap(txs), this.buildTxAssetTypeMap(txs)]);
+    const transferAssetIds = txs.filter((tx) => tx.method === 'transfer').map((tx) => tx.asset.id);
+    const [payloadMap, assetsById] = await Promise.all([this.buildTxPayloadMap(txs), this.loadByIds<Asset>(TableName.Asset, transferAssetIds)]);
 
     const peers = new Map<string, RecentlyAddress>();
     for (const tx of txs) {
@@ -1029,15 +1018,7 @@ export class TransactionService {
         continue;
       }
 
-      const peer = this.resolvePeerAddress(
-        tx,
-        payload,
-        assetTypeMap.get(tx.asset.id) ?? null,
-        ownerAddressValue,
-        ownerComparisonKey,
-        localAddressLookup,
-        chain,
-      );
+      const peer = this.resolvePeerAddress(tx, payload, assetsById.get(tx.asset.id) ?? null, ownerAddressValue, ownerComparisonKey, localAddressLookup, chain);
       if (!peer) {
         continue;
       }
@@ -1120,27 +1101,17 @@ export class TransactionService {
     return this.loadByIds<TxPayload>(TableName.TxPayload, payloadIds);
   }
 
-  private async buildTxAssetTypeMap(txs: Tx[]): Promise<Map<string, AssetTypeValue>> {
-    const assetIds = txs.filter((tx) => tx.method === 'transfer').map((tx) => tx.asset.id);
-    const assets = await this.loadByIds<Asset>(TableName.Asset, assetIds);
-    return new Map(Array.from(assets.values(), (asset) => [asset.id, asset.type]));
-  }
-
   // get peer address by tx
   private resolvePeerAddress(
     tx: Tx,
     payload: TxPayload,
-    assetType: AssetTypeValue | null,
+    asset: Asset | null,
     ownerAddressValue: string,
     ownerComparisonKey: string,
     localAddressLookup: Map<string, string>,
     chain: IChainProvider,
   ): { addressValue: string; comparisonKey: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
-    const display = this.deriveDisplay({
-      method: tx.method,
-      payload,
-      assetType,
-    });
+    const display = this.deriveDisplay(tx, payload, asset);
 
     if (!display.isTransfer) {
       return null;
@@ -1548,7 +1519,7 @@ export class TransactionService {
     return records;
   }
 
-  private async loadHistoryAssets(addressId: string, records: HistoryRecord[]) {
+  private async loadHistoryAssets(network: Network, assetRuleId: string, records: HistoryRecord[]) {
     const assetIds = records.map(({ tx }) => tx.asset.id);
     const assetsById = await this.loadByIds<Asset>(TableName.Asset, assetIds);
     const assetsByTxId = new Map<string, TransactionAssetSnapshot>();
@@ -1565,7 +1536,7 @@ export class TransactionService {
     if (!unlinkedApprovals.length) return assetsByTxId;
 
     const contracts = unlinkedApprovals.map(({ contract }) => contract);
-    const assetsByContract = await this.assetService.getLocalContractAssets(addressId, contracts);
+    const assetsByContract = await this.assetService.getLocalContractAssets(network, assetRuleId, contracts);
     for (const { txId, contract } of unlinkedApprovals) {
       const asset = assetsByContract.get(contract);
       if (asset) assetsByTxId.set(txId, asset);
@@ -1690,73 +1661,67 @@ export class TransactionService {
     };
   }
 
-  private deriveDisplay(params: {
-    method: string;
-    payload: TxPayload;
-    assetType: AssetTypeValue | null;
-    decimals?: number | null;
-  }): TransactionDisplaySnapshot {
-    const { method, payload, assetType, decimals } = params;
+  private deriveDisplay(tx: Tx, payload: TxPayload, asset: Pick<TransactionAssetSnapshot, 'type' | 'decimals'> | null): TransactionDisplaySnapshot {
+    const { method } = tx;
+    const { data } = payload;
+    const isSend = tx.source === TxSource.SELF;
+    const decimals = asset?.decimals;
 
-    let from = payload.from ?? null;
-    let to = payload.to ?? null;
-    let value = method === 'approve' ? null : (payload.value ?? null);
-    let tokenId = '';
-    let isTransfer = false;
-
-    const data = payload.data ?? null;
+    const fallback: TransactionDisplaySnapshot = {
+      from: payload.from ?? null,
+      to: payload.to ?? null,
+      amount: null,
+      tokenId: '',
+      isTransfer: false,
+    };
 
     try {
-      if (method === 'transferFrom' && data) {
-        const params = iface721.decodeFunctionData('transferFrom', data);
-        from = (params[0] as string) ?? from;
-        to = (params[1] as string) ?? to;
-        tokenId = params[2]?.toString?.() ?? '';
-        value = '1';
-        isTransfer = true;
-      } else if (method === 'safeTransferFrom' && data) {
-        const params = iface1155.decodeFunctionData('safeTransferFrom', data);
-        from = (params[0] as string) ?? from;
-        to = (params[1] as string) ?? to;
-        tokenId = params[2]?.toString?.() ?? '';
-        value = params[3]?.toString?.() ?? value;
-        isTransfer = true;
-      } else if (method === 'transfer') {
-        // Native transfers (or unknown asset type with empty calldata) should still be treated as transfers.
-        if (assetType === AssetType.Native || !data || data === '0x') {
-          isTransfer = true;
-        } else {
-          const params = iface777.decodeFunctionData('transfer', data);
-          to = (params[0] as string) ?? to;
-          value = params[1]?.toString?.() ?? value;
-          isTransfer = true;
-        }
-      } else if (method === 'approve' && assetType && data && data !== '0x') {
+      if (method === 'transfer') {
+        const { to, value } = this.decodeTransfer(payload, asset?.type);
+        const amount = isSend && value != null && decimals != null ? { value, decimals } : null;
+        return { ...fallback, to, amount, isTransfer: true };
+      }
+
+      if (!data || data === '0x') return fallback;
+
+      if (method === 'transferFrom' || method === 'safeTransferFrom') {
+        const { from, to, tokenId, value } = this.decodeNftTransfer(method, data);
+        const amount = isSend ? { value, decimals: 0 } : null;
+        return { from, to, amount, tokenId: isSend ? tokenId : '', isTransfer: true };
+      }
+
+      if (method === 'approve' && !isSend && asset) {
         // ERC-20 and ERC-721 share approve(address,uint256).
-        const amountOrId = iface777.decodeFunctionData('approve', data)[1].toString();
-        if (assetType === AssetType.ERC721) {
-          tokenId = amountOrId;
-        } else if (assetType === AssetType.ERC20 && decimals != null && Number.isInteger(decimals) && decimals >= 0 && decimals <= 255) {
-          value = amountOrId;
+        const amountOrId = iface777.decodeFunctionData(method, data)[1].toString();
+        if (asset.type === AssetType.ERC721) return { ...fallback, tokenId: amountOrId };
+        if (asset.type === AssetType.ERC20 && decimals != null) {
+          return { ...fallback, amount: { value: amountOrId, decimals } };
         }
       }
     } catch {
-      // Keep the original transfer fields or leave an unknown approval amount hidden.
+      // Unknown calldata still has a transaction history entry.
     }
 
-    return { from, to, value, tokenId, isTransfer };
+    return fallback;
   }
 
-  private async loadNativeAssetForAddressOrNull(params: { address: Address; network: Network }): Promise<Asset | null> {
-    const { address, network } = params;
-    const assetRule = await address.assetRule.fetch();
+  private decodeTransfer(payload: TxPayload, assetType?: AssetTypeValue) {
+    const { to, value, data } = payload;
+    if (assetType === AssetType.Native) return { to, value };
+    if (!data || data === '0x') return { to, value: null };
 
-    const res = await this.database
-      .get<Asset>(TableName.Asset)
-      .query(Q.where('asset_rule_id', assetRule.id), Q.where('network_id', network.id), Q.where('type', AssetType.Native as any))
-      .fetch();
+    const [recipient, quantity] = iface777.decodeFunctionData('transfer', data);
+    return { to: recipient, value: quantity.toString() };
+  }
 
-    return res[0] ?? null;
+  private decodeNftTransfer(method: 'transferFrom' | 'safeTransferFrom', data: string) {
+    if (method === 'transferFrom') {
+      const { from, to, tokenId } = iface721.decodeFunctionData(method, data);
+      return { from, to, tokenId: tokenId.toString(), value: '1' };
+    }
+
+    const { from, to, id, value } = iface1155.decodeFunctionData(method, data);
+    return { from, to, tokenId: id.toString(), value: value.toString() };
   }
 
   private toHistorySnapshot({ tx, payload }: HistoryRecord, address: Address, asset: TransactionAssetSnapshot | null) {
@@ -1773,7 +1738,7 @@ export class TransactionService {
       sendAtMs: tx.sendAt?.getTime() ?? createdAtMs,
       payload: this.toPayloadSnapshot(payload, payload.from ?? address.address),
       asset,
-      display: this.deriveDisplay({ method: tx.method, payload, assetType: asset?.type ?? null, decimals: asset?.decimals }),
+      display: this.deriveDisplay(tx, payload, asset),
     };
   }
 
@@ -1795,8 +1760,8 @@ export class TransactionService {
     const address = await tx.address.fetch();
     const network = await this.getNetwork(address);
     const [assetsByTxId, nativeAsset] = await Promise.all([
-      this.loadHistoryAssets(address.id, [record]),
-      this.loadNativeAssetForAddressOrNull({ address, network }),
+      this.loadHistoryAssets(network, address.assetRule.id, [record]),
+      this.getNativeAsset(network, address.assetRule.id),
     ]);
 
     return {

@@ -9,6 +9,7 @@ export function toAssetInfo(asset: IAsset): AssetInfo {
   const baseUnits = balance.mul(Decimal.pow(10, decimals)).toFixed(0);
 
   return {
+    assetId: asset.id,
     type: asset.type,
     contractAddress: asset.contractAddress ?? '',
     name: asset.name ?? '',

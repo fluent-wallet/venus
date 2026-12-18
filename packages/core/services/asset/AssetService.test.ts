@@ -263,13 +263,13 @@ describe('AssetService', () => {
     const firstObserved = firstAssets.find((asset) => asset.contractAddress?.toLowerCase() === observedContract.toLowerCase());
 
     expect(firstObserved).toBeDefined();
-    expect(firstObserved?.id.startsWith('discovered:')).toBe(false);
     expect(firstObserved?.source).toBeNull();
 
     const assetsAfterFirstRead = await assetRule.assets.fetch();
     const storedAfterFirstRead = assetsAfterFirstRead.filter((asset) => asset.contractAddress?.toLowerCase() === observedContract.toLowerCase());
 
     expect(storedAfterFirstRead).toHaveLength(1);
+    expect(firstObserved?.id).toBe(storedAfterFirstRead[0].id);
     expect(storedAfterFirstRead[0].name).toBe('Observed Token');
     expect(storedAfterFirstRead[0].symbol).toBe('OBS');
     expect(storedAfterFirstRead[0].source).toBeNull();
@@ -320,8 +320,7 @@ describe('AssetService', () => {
     const storedAssets = await assetRule.assets.fetch();
     const stored = storedAssets.filter((asset) => asset.contractAddress?.toLowerCase() === observedContract.toLowerCase());
 
-    expect(observed).toBeDefined();
-    expect(observed?.id.startsWith('discovered:')).toBe(true);
+    expect(observed?.id).toBeNull();
     expect(stored).toHaveLength(0);
   });
 });

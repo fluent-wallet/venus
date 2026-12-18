@@ -1,7 +1,8 @@
 import type { AssetSource, AssetTypeValue } from '@core/types';
 
 export interface IAsset {
-  id: string;
+  /** Discovered assets have no ID until saved locally. */
+  id: string | null;
   name: string | null;
   symbol: string | null;
   type: AssetTypeValue;

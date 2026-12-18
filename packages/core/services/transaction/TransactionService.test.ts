@@ -27,9 +27,17 @@ import { NetworkService } from '@core/services/network/NetworkService';
 import { SigningService } from '@core/services/signing';
 import { HardwareSigner } from '@core/signers';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
-import { createMockHardwareWallet, createSilentLogger, DEFAULT_PRIVATE_KEY, mockDatabase } from '@core/testUtils/mocks';
+import {
+  createMockHardwareWallet,
+  createSilentLogger,
+  DEFAULT_PRIVATE_KEY,
+  DEFAULT_TEST_NET_20_TOKEN_CONTRACT,
+  DEFAULT_TEST_NET_1155_CONTRACT,
+  DEFAULT_TEST_NFT_721_CONTRACT,
+  mockDatabase,
+} from '@core/testUtils/mocks';
 import { createMockConfluxRpc, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
-import { AssetType, type EvmRpcTransactionRequest, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
+import { AssetType, type EvmRpcTransactionRequest, type Hex, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
 import { MAX_EPOCH_NUMBER_OFFSET_IN_CORE } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import type { Address as Base32Address } from 'cive';
@@ -39,7 +47,7 @@ import { Container } from 'inversify';
 import { ChainStatusService } from '../chain/ChainStatusService';
 import { SigningHistoryService } from '../signing/SigningHistoryService';
 import { TransactionService } from './TransactionService';
-import type { SendERC20Input, SendTransactionInput } from './types';
+import type { SendTransactionInput } from './types';
 
 async function createDbTx(params: {
   database: Database;
@@ -453,10 +461,13 @@ describe('TransactionService', () => {
       .spyOn(provider.rpc, 'batch')
       .mockImplementation(async (requests) => requests.map(({ method }) => (method === 'eth_getTransactionCount' ? '0x1' : null)));
 
-    // Poll after broadcast but before the cancellation is visible in history.
-    jest.spyOn(network.nativeAssetQuery, 'fetch').mockImplementationOnce(async () => {
-      await refresh();
-      throw new Error('Cannot load the asset for cancellation history');
+    jest.spyOn(provider, 'broadcastTransaction').mockImplementationOnce(async ({ hash }) => {
+      // Poll after broadcast but before the cancellation is visible in history.
+      jest.spyOn(database, 'write').mockImplementationOnce(async () => {
+        await refresh();
+        throw new Error('Cannot save the cancellation');
+      });
+      return hash;
     });
     await service.speedUpTx({ txId: origin.id, action: 'Cancel', nonce: 1, feeOverrides: { gasPrice: '0x2' } });
     await refresh();
@@ -626,112 +637,41 @@ describe('TransactionService', () => {
     expect(aborted[0].requestId).toBe(started[0].requestId);
   });
 
-  it('sends ERC20 transaction via sendERC20 and marks token20 in TxExtra', async () => {
-    const { account, address, network } = await createTestAccount(database);
+  it('links a Core Space transfer to the selected token with a Base32 contract address', async () => {
+    const { address, network } = await createTestAccount(database);
+    chainRegistry.register(new StubChainProvider(network));
+    const contractAddress = DEFAULT_TEST_NET_20_TOKEN_CONTRACT;
+    const token = await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress, decimals: 6 });
 
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
-
-    const contractAddress = '0x00000000000000000000000000000000000000ff';
-
-    const input: SendERC20Input = {
+    await service.sendERC20({
       addressId: address.id,
+      assetId: token.id,
       contractAddress,
-      to: '0x0000000000000000000000000000000000000002',
-      amount: '5.0',
-      assetDecimals: 18,
-    };
+      to: address.address,
+      amount: '5',
+      assetDecimals: 6,
+    });
 
-    const hash = await service.sendERC20(input);
-
-    const txs = await database.get<Tx>(TableName.Tx).query().fetch();
-    expect(txs).toHaveLength(1);
-    const tx = txs[0];
-    expect(tx).toMatchObject({ hash, status: DbTxStatus.PENDING, method: 'transfer' });
-
-    const txExtra = await tx.txExtra.fetch();
-    expect(txExtra.token20).toBe(true);
-    expect(txExtra.simple).toBe(false);
-    expect(txExtra.method).toBe('transfer');
-
-    const txPayload = await tx.txPayload.fetch();
-
-    expect(txPayload.to).toBe(contractAddress);
-
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
+    const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
+    expect(tx.asset.id).toBe(token.id);
+    expect((await tx.txPayload.fetch()).to).toBe(contractAddress);
   });
 
-  it('persists self-transfer method for native and nft sends', async () => {
-    const { address, network, assetRule } = await createTestAccount(database);
-
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
+  it('decodes NFT quantities and token ID zero even without a local collection', async () => {
+    const { network, assetRule } = await seedNetwork(database);
+    const provider = createChainProvider(network);
     chainRegistry.register(provider);
+    jest.spyOn(provider.rpc, 'request').mockImplementation(createMockConfluxRpc().request);
+    const { address } = await createTestAccount(database, { network, assetRule, address: provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY) });
+    const transfer = { addressId: address.id, to: address.address, assetDecimals: 0, nftTokenId: '0' };
 
-    await database.write(async () => {
-      await database.batch(
-        database.get<DbAsset>(TableName.Asset).prepareCreate((record) => {
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.type = DbAssetType.ERC721;
-          record.contractAddress = '0x00000000000000000000000000000000000007e1';
-          record.name = 'NFT 721';
-          record.symbol = 'NFT721';
-          record.decimals = 0;
-          record.icon = null;
-          record.priceInUSDT = null;
-          record.source = AssetSource.Official;
-        }),
-        database.get<DbAsset>(TableName.Asset).prepareCreate((record) => {
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.type = DbAssetType.ERC1155;
-          record.contractAddress = '0x0000000000000000000000000000000000001155';
-          record.name = 'NFT 1155';
-          record.symbol = 'NFT1155';
-          record.decimals = 0;
-          record.icon = null;
-          record.priceInUSDT = null;
-          record.source = AssetSource.Official;
-        }),
-      );
-    });
+    await service.sendNative({ ...transfer, assetType: AssetType.ERC721, contractAddress: DEFAULT_TEST_NFT_721_CONTRACT, amount: '1' });
+    await service.sendNative({ ...transfer, assetType: AssetType.ERC1155, contractAddress: DEFAULT_TEST_NET_1155_CONTRACT, amount: '2' });
 
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000002',
-      amount: '1',
-      assetType: AssetType.Native,
-      assetDecimals: 18,
-    });
-
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000003',
-      amount: '1',
-      assetType: AssetType.ERC721,
-      assetDecimals: 0,
-      contractAddress: '0x00000000000000000000000000000000000007e1',
-      nftTokenId: '7',
-    });
-
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000004',
-      amount: '2',
-      assetType: AssetType.ERC1155,
-      assetDecimals: 0,
-      contractAddress: '0x0000000000000000000000000000000000001155',
-      nftTokenId: '11',
-    });
-
-    const txs = await database.get<Tx>(TableName.Tx).query(Q.sortBy('created_at', Q.asc)).fetch();
-    expect(txs.map((tx) => tx.method)).toEqual(['transfer', 'transferFrom', 'safeTransferFrom']);
+    expect(await service.listActivityTransactions({ addressId: address.id })).toMatchObject([
+      { method: 'safeTransferFrom', display: { tokenId: '0', amount: { value: '2', decimals: 0 } } },
+      { method: 'transferFrom', display: { tokenId: '0', amount: { value: '1', decimals: 0 } } },
+    ]);
   });
 
   it('persists SEND_FAILED tx and emits tx/created when broadcastTransaction throws', async () => {
@@ -1015,12 +955,7 @@ describe('TransactionService', () => {
     const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
     const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
 
-    const provider = new StubChainProvider({
-      chainId: evmNetwork.chainId,
-      networkType: evmNetwork.networkType,
-    });
-    chainRegistry.register(provider);
-
+    chainRegistry.register(new StubChainProvider(evmNetwork));
     const contract = '0x00000000000000000000000000000000000000aa';
     const approveData = iface777.encodeFunctionData('approve', ['0x0000000000000000000000000000000000000009', 42n]);
     await service.sendDappTransaction({
@@ -1028,21 +963,21 @@ describe('TransactionService', () => {
       request: {
         from: address.address,
         to: contract,
-        data: approveData,
+        data: approveData as Hex,
         value: '0x0',
         gas: '0x5208',
         gasPrice: '0x1',
         nonce: '0x1',
         type: '0x0',
-      } as any,
+      },
     });
 
     const [before] = await service.listActivityTransactions({ addressId: address.id });
-    expect(before).toMatchObject({ method: 'approve', display: { value: null } });
+    expect(before).toMatchObject({ method: 'approve', display: { amount: null } });
 
     await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress: contract, decimals: 6 });
     const [after] = await service.listActivityTransactions({ addressId: address.id });
-    expect(after).toMatchObject({ id: before.id, asset: { decimals: 6 }, display: { value: '42' } });
+    expect(after).toMatchObject({ id: before.id, display: { amount: { value: '42', decimals: 6 } } });
   });
 
   it('keeps explicit 1559 dapp requests in 1559 fee mode when estimate returns both fee models', async () => {

@@ -1,11 +1,9 @@
 import type { INftCollection, INftItem } from '@service/core';
 import type { AssetInfo } from '@utils/assetInfo';
 
-export function toNftAssetInfo(params: {
-  collection: Pick<INftCollection, 'contractAddress' | 'type' | 'name' | 'symbol' | 'icon'>;
-  item: INftItem;
-}): AssetInfo {
+export function toNftAssetInfo(params: { collection: INftCollection; item: INftItem }): AssetInfo {
   return {
+    assetId: params.collection.id,
     type: params.collection.type,
     contractAddress: params.collection.contractAddress,
     name: params.collection.name ?? '',

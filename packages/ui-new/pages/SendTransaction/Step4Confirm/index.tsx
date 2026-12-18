@@ -127,6 +127,7 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
       await sendTransaction({
         ...transfer,
         addressId: currentAddress.id,
+        assetId: asset.assetId,
         ...advanceSetting,
         gasPrice: gasSetting.suggestedGasPrice,
         maxFeePerGas: gasSetting.suggestedMaxFeePerGas,

@@ -92,9 +92,8 @@ export class AssetService {
     return [...this.orderFungibleAssets(fungibleAssets), ...nonFungibleAssets];
   }
 
-  async getLocalContractAssets(addressId: string, contractAddresses: Iterable<string>) {
-    const address = await this.findAddress(addressId);
-    const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
+  async getLocalContractAssets(network: Network, assetRuleId: string, contractAddresses: Iterable<string>) {
+    const chain = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
     const matches = new Map<string, AssetMetadata>();
     if (!chain) return matches;
 
@@ -106,8 +105,7 @@ export class AssetService {
       }
     };
 
-    const rule = await address.assetRule.fetch();
-    const assets = await rule.assets.extend(Q.where('network_id', rule.network.id), Q.where('type', Q.notEq(DbAssetType.Native))).fetch();
+    const assets = await network.assets.extend(Q.where('asset_rule_id', assetRuleId), Q.where('type', Q.notEq(DbAssetType.Native))).fetch();
     const assetsByContract = new Map<string, Asset>();
     for (const asset of assets) {
       const key = asset.contractAddress && contractKey(asset.contractAddress);
@@ -611,7 +609,7 @@ export class AssetService {
     const symbol = snapshot.symbol ?? metadata?.symbol ?? null;
 
     return {
-      id: trackedAsset?.id ?? this.makeDiscoveredAssetId(networkId, snapshot.type, snapshot.contractAddress),
+      id: trackedAsset?.id ?? null,
       name: this.getAssetDisplayName(type, name, symbol),
       symbol,
       type,
@@ -702,10 +700,6 @@ export class AssetService {
 
   private makeAssetLookupKey(type: AssetTypeValue, contractAddress: string | null): string {
     return type === ASSET_TYPE.Native ? NATIVE_ASSET_KEY : String(contractAddress ?? '').toLowerCase();
-  }
-
-  private makeDiscoveredAssetId(networkId: string, type: AssetTypeValue, contractAddress: string | null): string {
-    return `discovered:${networkId}:${type}:${contractAddress ?? NATIVE_ASSET_KEY}`;
   }
 
   private toStoredContractAddress(contractAddress: string | null | undefined): string | null {
