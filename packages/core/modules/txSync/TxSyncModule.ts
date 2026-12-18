@@ -9,9 +9,9 @@ import type { RuntimeContext, RuntimeModule, TxSyncRuntimeConfig } from '@core/r
 import { AccountService } from '@core/services/account';
 import { AddressService } from '@core/services/address';
 import { NetworkService } from '@core/services/network';
+import { TransactionService } from '@core/services/transaction';
 import type { CoreEventMap, EventBus } from '../eventBus';
 import { EVENT_BUS_MODULE_ID, SERVICES_MODULE_ID, TX_SYNC_MODULE_ID } from '../ids';
-import { TxSyncEngine } from './TxSyncEngine';
 import { TxSyncScheduler } from './TxSyncScheduler';
 import { TxSyncService } from './TxSyncService';
 
@@ -43,8 +43,7 @@ export const TxSyncModule: RuntimeModule = {
     const accountService = container.get(AccountService);
     const networkService = container.get(NetworkService);
 
-    const engine = new TxSyncEngine();
-    const service = new TxSyncService({ db, engine, now: context.now, eventBus });
+    const service = new TxSyncService({ db, now: context.now, eventBus, transactionService: container.get(TransactionService) });
 
     const chainRegistry = container.get(ChainRegistry);
 

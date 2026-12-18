@@ -138,10 +138,10 @@ export function useSpeedUpTx() {
 
   return useCallback(
     async (input: SpeedUpTxInput) => {
-      const tx = await service.speedUpTx(input);
+      const hash = await service.speedUpTx(input);
       await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      return tx;
+      return hash;
     },
     [service, queryClient],
   );
@@ -264,7 +264,7 @@ export function useSendTransaction() {
       }
       return service.sendNative(input);
     },
-    onSuccess: async (_transaction, input) => {
+    onSuccess: async (_hash, input) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }),
         queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) }),

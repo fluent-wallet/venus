@@ -554,7 +554,7 @@ export class TxSyncScheduler {
 
     try {
       const provider = await this.getProvider(key);
-      refreshResult = await this.txSyncService.refreshKey({ ...key, provider, maxResendCount: Number.POSITIVE_INFINITY });
+      refreshResult = await this.txSyncService.refreshKey({ ...key, provider });
     } catch (error) {
       this.logger?.warn('TxSyncScheduler:run-failed', { key, kind, error });
     } finally {

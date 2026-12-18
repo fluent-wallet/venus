@@ -41,15 +41,18 @@ import {
   AssetType,
   type AssetTypeValue,
   type ChainType,
+  type ConfluxUnsignedTransactionPayload,
   type DappInfo,
   type EvmChainProviderLike,
   type EvmRpcTransactionRequest,
   type EvmUnsignedTransaction,
+  type EvmUnsignedTransactionPayload,
   type FeeEstimate,
   type HardwareOperationError,
   type Hex,
   type IChainProvider,
   NetworkType,
+  type SignedTransaction,
   SPEED_UP_ACTION,
   type SpeedUpAction,
   type TransactionParams,
@@ -59,7 +62,6 @@ import {
   type UnsignedTransaction,
 } from '@core/types';
 import { Networks } from '@core/utils/consts';
-import { ProcessErrorType } from '@core/utils/eth';
 import { applyGasBuffer } from '@core/utils/gas';
 import { type ParseTxDataReturnType, parseTxData } from '@core/utils/txData';
 import { type Model, Q } from '@nozbe/watermelondb';
@@ -100,6 +102,25 @@ const GAS_LEVELS = ['low', 'medium', 'high'] as const;
 type GasLevel = (typeof GAS_LEVELS)[number];
 
 type HistoryRecord = { tx: Tx; payload: TxPayload; extra: TxExtra };
+type HistoryPayload = Partial<EvmUnsignedTransactionPayload & ConfluxUnsignedTransactionPayload> & { gas?: string };
+
+type TransactionSubmission = {
+  address: Address;
+  network: Network;
+  chainProvider: IChainProvider;
+  signedTx: SignedTransaction;
+  payload: HistoryPayload;
+} & (
+  | { action: 'Transfer'; assetType: AssetType; contractAddress?: string }
+  | { action: 'DappRequest'; dapp: DappInfo | null }
+  | { action: SpeedUpAction; originTx: Tx; originExtra: TxExtra }
+);
+
+type BroadcastResult = {
+  txHash: string;
+  sendAt: Date;
+  errorMessage: string | null;
+};
 
 @injectable()
 export class TransactionService {
@@ -127,6 +148,13 @@ export class TransactionService {
   @inject(CORE_IDENTIFIERS.EVENT_BUS)
   @optional()
   private readonly eventBus?: EventBus<CoreEventMap>;
+
+  // Block the original between node acceptance and the local history write.
+  private readonly blockedResends = new Set<string>();
+
+  isResendBlocked(txId: string): boolean {
+    return this.blockedResends.has(txId);
+  }
 
   private emitTxCreated(params: { addressId: string; networkId: string; txId: string }): void {
     this.eventBus?.emit('tx/created', {
@@ -293,7 +321,7 @@ export class TransactionService {
   }
 
   // send native token
-  async sendNative(input: SendTransactionInput): Promise<ITransaction> {
+  async sendNative(input: SendTransactionInput): Promise<string> {
     // load address and network
     const address = await this.findAddress(input.addressId);
     const network = await this.getNetwork(address);
@@ -312,7 +340,7 @@ export class TransactionService {
 
     // sign
     const requestId = this.createRequestId();
-    let signedTx: Awaited<ReturnType<IChainProvider['signTransaction']>>;
+    let signedTx: SignedTransaction;
 
     if (signer.type === 'hardware') {
       this.eventBus?.emit('hardware-sign/started', {
@@ -355,68 +383,21 @@ export class TransactionService {
     } else {
       signedTx = await chainProvider.signTransaction(unsignedTx, signer);
     }
-    let signatureId: string | null = null;
-    try {
-      signatureId = await this.signingHistory.add({
-        addressId: address.id,
-        signType: SignType.TX,
-      });
-    } catch (error) {
-      this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
-    }
 
-    const sendAt = new Date();
-
-    let tx: Tx;
-
-    try {
-      // broadcast
-      const txHash = await chainProvider.broadcastTransaction(signedTx);
-
-      // save success tx
-      tx = await this.saveTx({
-        address,
-        unsignedTx,
-        txHash,
-        txRaw: signedTx.rawTransaction,
-        assetType: input.assetType,
-        contractAddress: input.contractAddress,
-        sendAt,
-      });
-
-      if (signatureId) {
-        await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-
-      // save failed tx
-      tx = await this.saveTx({
-        address,
-        unsignedTx,
-        txHash: '',
-        txRaw: signedTx.rawTransaction,
-        assetType: input.assetType,
-        contractAddress: input.contractAddress,
-        sendAt,
-        isFailed: true,
-        err: message,
-        errorType: null,
-      });
-
-      if (signatureId) {
-        await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
-      }
-
-      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
-      throw error;
-    }
-    this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
-    return this.toInterface(tx);
+    return this.broadcastTransaction({
+      action: 'Transfer',
+      address,
+      network,
+      chainProvider,
+      signedTx,
+      payload: unsignedTx.payload,
+      assetType: input.assetType,
+      contractAddress: input.contractAddress,
+    });
   }
 
   // send erc20 token
-  async sendERC20(input: SendERC20Input): Promise<ITransaction> {
+  async sendERC20(input: SendERC20Input): Promise<string> {
     return this.sendNative({
       addressId: input.addressId,
       to: input.to,
@@ -433,6 +414,7 @@ export class TransactionService {
       signal: input.signal,
     });
   }
+
   async estimateDappTransaction(input: { addressId: string; request: EvmRpcTransactionRequest; signal?: AbortSignal }): Promise<FeeEstimate> {
     const address = await this.findAddress(input.addressId);
     const network = await this.getNetwork(address);
@@ -511,7 +493,7 @@ export class TransactionService {
     const signer = input.signer ?? (await this.signingService.getSigner(account.id, address.id));
 
     const requestId = this.createRequestId();
-    let signedTx: Awaited<ReturnType<IChainProvider['signTransaction']>>;
+    let signedTx: SignedTransaction;
 
     try {
       if (signer.type === 'hardware') {
@@ -565,65 +547,16 @@ export class TransactionService {
         context: { signerType: signer.type, chainId: network.chainId },
       });
     }
-    let signatureId: string | null = null;
-    try {
-      signatureId = await this.signingHistory.add({
-        addressId: address.id,
-        signType: SignType.TX,
-        dapp: input.dapp ?? null,
-      });
-    } catch (error) {
-      this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
-    }
 
-    const sendAt = new Date();
-
-    let txHash: string;
-    try {
-      txHash = await chainProvider.broadcastTransaction(signedTx);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-
-      try {
-        const tx = await this.saveDappTx({
-          address,
-          unsignedTx,
-          txHash: '',
-          txRaw: signedTx.rawTransaction,
-          sendAt,
-          isFailed: true,
-          err: message,
-          errorType: null,
-          dapp: input.dapp ?? null,
-        });
-
-        if (signatureId) {
-          await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
-        }
-
-        this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
-      } catch (saveError) {
-        this.logger?.warn('TransactionService:failed-broadcast-record-failed', { error: saveError });
-      }
-
-      if (error instanceof CoreError) throw error;
-      throw new CoreError({
-        code: TX_BROADCAST_FAILED,
-        message: 'Failed to broadcast dApp transaction.',
-        cause: error,
-        context: { chainId: network.chainId },
-      });
-    }
-
-    // A local history failure must not turn a successful broadcast into a failed send.
-    try {
-      const tx = await this.saveDappTx({ address, unsignedTx, txHash, txRaw: signedTx.rawTransaction, sendAt, dapp: input.dapp ?? null });
-      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: tx.id });
-      if (signatureId) await this.signingHistory.linkTransaction({ signatureId, txId: tx.id });
-    } catch (error) {
-      this.logger?.warn('TransactionService:broadcast-history-failed', { txHash, error });
-    }
-    return txHash;
+    return this.broadcastTransaction({
+      action: 'DappRequest',
+      address,
+      network,
+      chainProvider,
+      signedTx,
+      payload: unsignedTx.payload,
+      dapp: input.dapp ?? null,
+    });
   }
 
   async getSpeedUpTxContext(txId: string): Promise<SpeedUpTxContext | null> {
@@ -674,7 +607,7 @@ export class TransactionService {
     };
   }
 
-  async speedUpTx(input: SpeedUpTxInput): Promise<ITransaction> {
+  async speedUpTx(input: SpeedUpTxInput): Promise<string> {
     const originTx = await this.findTxOrThrow(input.txId);
 
     const [address, payload, extra] = await Promise.all([originTx.address.fetch(), originTx.txPayload.fetch(), originTx.txExtra.fetch()]);
@@ -739,7 +672,7 @@ export class TransactionService {
     const signer = await this.signingService.getSigner(account.id, address.id);
 
     const requestId = this.createRequestId();
-    let signedTx: Awaited<ReturnType<IChainProvider['signTransaction']>>;
+    let signedTx: SignedTransaction;
 
     try {
       if (signer.type === 'hardware') {
@@ -785,65 +718,79 @@ export class TransactionService {
       throw error;
     }
 
+    return this.broadcastTransaction({
+      action: effectiveAction,
+      address,
+      network,
+      chainProvider,
+      signedTx,
+      payload: replacementTxPayload.payload,
+      originTx,
+      originExtra: extra,
+    });
+  }
+
+  private async broadcastTransaction(input: TransactionSubmission): Promise<string> {
+    const { address, network, chainProvider, signedTx } = input;
     let signatureId: string | null = null;
     try {
       signatureId = await this.signingHistory.add({
         addressId: address.id,
         signType: SignType.TX,
+        dapp: input.action === 'DappRequest' ? input.dapp : null,
       });
     } catch (error) {
       this.logger?.warn('TransactionService:signing-history-failed', { addressId: address.id, error });
     }
 
     const sendAt = new Date();
-
+    let txHash: string;
     try {
-      const txHash = await chainProvider.broadcastTransaction(signedTx);
-
-      const newTx = await this.saveReplacementTx({
-        originTx,
-        address,
-        unsignedTx: replacementTxPayload,
-        txHash,
-        txRaw: signedTx.rawTransaction,
-        sendAt,
-        sendAction: effectiveAction,
-        hideOriginAsTempReplaced: true,
-        isFailed: false,
-        err: null,
-        errorType: null,
-      });
-
-      if (signatureId) {
-        await this.signingHistory.linkTransaction({ signatureId, txId: newTx.id });
-      }
-
-      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: newTx.id });
-      return this.toInterface(newTx);
+      txHash = await chainProvider.broadcastTransaction(signedTx);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      await this.recordBroadcast(input, { txHash: '', sendAt, errorMessage }, signatureId);
 
-      const failed = await this.saveReplacementTx({
-        originTx,
-        address,
-        unsignedTx: replacementTxPayload,
-        txHash: '',
-        txRaw: signedTx.rawTransaction,
-        sendAt,
-        sendAction: effectiveAction,
-        hideOriginAsTempReplaced: false,
-        isFailed: true,
-        err: message,
-        errorType: null,
+      if (input.action !== 'DappRequest' || error instanceof CoreError) throw error;
+      throw new CoreError({
+        code: TX_BROADCAST_FAILED,
+        message: 'Failed to broadcast dApp transaction.',
+        cause: error,
+        context: { chainId: network.chainId },
       });
-
-      if (signatureId) {
-        await this.signingHistory.linkTransaction({ signatureId, txId: failed.id });
-      }
-
-      this.emitTxCreated({ addressId: address.id, networkId: network.id, txId: failed.id });
-      throw error;
     }
+
+    await this.recordBroadcast(input, { txHash, sendAt, errorMessage: null }, signatureId);
+    return txHash;
+  }
+
+  private async recordBroadcast(input: TransactionSubmission, result: BroadcastResult, signatureId: string | null): Promise<void> {
+    const replacedTx = 'originTx' in input && result.errorMessage === null ? input.originTx : null;
+    if (replacedTx) this.blockedResends.add(replacedTx.id);
+
+    // Local history errors must not change the node's broadcast result.
+    let savedTx: Tx | undefined;
+    try {
+      savedTx = await this.saveTx(input, result);
+      this.emitTxCreated({ addressId: input.address.id, networkId: input.network.id, txId: savedTx.id });
+      if (signatureId) await this.signingHistory.linkTransaction({ signatureId, txId: savedTx.id });
+    } catch (error) {
+      this.logger?.warn('TransactionService:broadcast-history-failed', { txHash: result.txHash, error });
+    }
+
+    if (!replacedTx) return;
+    if (!savedTx) {
+      // Without a saved replacement, clear only the signed bytes so sync can still track the original hash.
+      try {
+        await replacedTx.updateSelf((record) => {
+          record.raw = null;
+        });
+      } catch (error) {
+        this.logger?.warn('TransactionService:clear-original-raw-failed', { txId: replacedTx.id, error });
+        return;
+      }
+    }
+    this.blockedResends.delete(replacedTx.id);
   }
 
   private async findAddress(addressId: string): Promise<Address> {
@@ -976,49 +923,89 @@ export class TransactionService {
     };
   }
 
-  private async saveTx(params: {
-    address: Address;
-    unsignedTx: UnsignedTransaction;
-    txHash: string;
-    txRaw: string;
-    assetType: AssetType;
-    contractAddress?: string;
-    sendAt: Date;
-    isFailed?: boolean;
-    err?: string;
-    errorType?: ProcessErrorType | null;
-  }): Promise<Tx> {
-    const { address, unsignedTx, txHash, txRaw, assetType, contractAddress, sendAt, isFailed = false, err, errorType } = params;
+  private async saveTx(input: TransactionSubmission, result: BroadcastResult): Promise<Tx> {
+    const { address, payload, signedTx } = input;
+    const { txHash, sendAt, errorMessage } = result;
+    const originTx = 'originTx' in input ? input.originTx : null;
+    const existing = originTx ? null : await this.findTxByRawAndPayload(address.id, signedTx.rawTransaction, payload);
+    if (existing && existing.status !== DbTxStatus.SEND_FAILED) return existing;
 
-    const payload: any = unsignedTx.payload ?? {};
-    const txMethod = resolveTransactionMethod({ payload, assetType });
+    const { source, dapp, method, asset, assetType } = await this.getHistoryMetadata(input);
+    const setBroadcastResult = (record: Tx) => {
+      record.raw = signedTx.rawTransaction;
+      record.hash = txHash;
+      record.status = errorMessage === null ? DbTxStatus.PENDING : DbTxStatus.SEND_FAILED;
+      record.executedStatus = null;
+      record.receipt = null;
+      record.executedAt = null;
+      record.errorType = null;
+      record.err = errorMessage;
+      record.sendAt = sendAt;
+      record.resendAt = null;
+      record.resendCount = null;
+      record.isTempReplacedByInner = null;
+      record.source = source;
+      record.dapp = dapp;
+      record.method = method;
+    };
 
-    const network = await this.getNetwork(address);
-    const status = await this.resolveInitialTxStatus({
-      address,
-      network,
-      from: payload.from ?? null,
-      nonce: typeof payload.nonce === 'number' ? payload.nonce : null,
-      isFailed,
+    if (existing) return existing.updateSelf(setBroadcastResult);
+
+    const txPayload = this.prepareTxPayload(payload);
+    const txExtra = this.prepareTxExtra(input, assetType);
+    const tx = this.database.get<Tx>(TableName.Tx).prepareCreate((record) => {
+      setBroadcastResult(record);
+      record.address.set(address);
+      record.txPayload.set(txPayload);
+      record.txExtra.set(txExtra);
+      if (asset) record.asset.set(asset);
     });
-    const updated = await this.reuseTxByRaw({
-      address,
-      txRaw,
-      pendingPayload: payload,
-      txHash,
-      status,
-      sendAt,
-      err: err ?? null,
-      errorType: errorType ?? null,
-      source: TxSource.SELF,
-      dapp: null,
-      method: txMethod,
+
+    await this.database.write(async () => {
+      await this.database.batch(txPayload, txExtra, tx);
+
+      // Keep the original visible until the replacement is stored.
+      if (!originTx || errorMessage !== null || !PENDING_TX_STATUSES.includes(originTx.status)) return;
+      try {
+        await originTx.update((record) => {
+          record.status = DbTxStatus.TEMP_REPLACED;
+          record.isTempReplacedByInner = true;
+          record.raw = null;
+        });
+      } catch (error) {
+        this.logger?.warn('TransactionService:hide-original-failed', { txId: originTx.id, error });
+      }
     });
-    if (updated) {
-      return updated;
+
+    return tx;
+  }
+
+  private async getHistoryMetadata(input: TransactionSubmission) {
+    const { network, payload } = input;
+    if (input.action === 'DappRequest') {
+      return { source: TxSource.DAPP, dapp: input.dapp, method: resolveTransactionMethod({ payload }), asset: null, assetType: null };
     }
 
-    const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
+    if (input.action === SPEED_UP_ACTION.SpeedUp) {
+      const { source, dapp, method } = input.originTx;
+      const asset = await input.originTx.getAsset().catch(() => null);
+      return { source, dapp, method, asset, assetType: asset?.type ?? null };
+    }
+
+    // A cancellation is a native self-transfer, regardless of the original asset.
+    const assetType = input.action === 'Transfer' ? input.assetType : AssetType.Native;
+    const method = resolveTransactionMethod({ payload, assetType });
+    let asset: Asset | undefined;
+    if (assetType === AssetType.Native) {
+      [asset] = await network.nativeAssetQuery.fetch();
+    } else if (input.action === 'Transfer' && input.contractAddress) {
+      asset = await network.queryAssetByAddress(input.contractAddress);
+    }
+    return { source: TxSource.SELF, dapp: null, method, asset, assetType };
+  }
+
+  private prepareTxPayload(payload: HistoryPayload): TxPayload {
+    return this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
       record.type = payload.type != null ? String(payload.type) : null;
       record.accessList = payload.accessList ?? null;
       record.maxFeePerGas = payload.maxFeePerGas ?? null;
@@ -1026,7 +1013,7 @@ export class TransactionService {
       record.from = payload.from ?? null;
       record.to = payload.to ?? null;
       record.gasPrice = payload.gasPrice ?? null;
-      record.gasLimit = payload.gasLimit ?? (payload.gas as string | undefined) ?? null;
+      record.gasLimit = payload.gasLimit ?? payload.gas ?? null;
       record.storageLimit = payload.storageLimit ?? null;
       record.data = payload.data ?? null;
       record.value = payload.value ?? null;
@@ -1034,151 +1021,34 @@ export class TransactionService {
       record.chainId = payload.chainId ?? null;
       record.epochHeight = payload.epochHeight != null ? String(payload.epochHeight) : null;
     });
+  }
 
-    const txExtra = this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
+  private prepareTxExtra(input: TransactionSubmission, assetType: AssetTypeValue | null): TxExtra {
+    const { payload } = input;
+    return this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
+      record.sendAction = 'originTx' in input ? input.action : null;
+      if (input.action === SPEED_UP_ACTION.SpeedUp && assetType === null) {
+        const { originExtra } = input;
+        record.ok = originExtra.ok;
+        record.simple = originExtra.simple;
+        record.contractInteraction = originExtra.contractInteraction;
+        record.token20 = originExtra.token20;
+        record.tokenNft = originExtra.tokenNft;
+        record.address = originExtra.address;
+        record.method = originExtra.method;
+        record.contractCreation = originExtra.contractCreation;
+        return;
+      }
+
       record.ok = true;
       record.simple = assetType === AssetType.Native;
       record.contractInteraction = assetType !== AssetType.Native;
       record.token20 = assetType === AssetType.ERC20;
       record.tokenNft = assetType === AssetType.ERC721 || assetType === AssetType.ERC1155;
-      record.sendAction = null;
       record.address = payload.to ?? null;
       record.method = assetType === AssetType.ERC20 ? 'transfer' : null;
       record.contractCreation = !payload.to && !!payload.data;
     });
-
-    let asset: Asset | undefined;
-    const assets = await network.assets.fetch();
-    if (assetType === AssetType.Native) {
-      asset = assets.find((item) => item.type === AssetType.Native);
-    } else if (contractAddress) {
-      asset = await network.queryAssetByAddress(contractAddress);
-    }
-
-    const tx = this.database.get<Tx>(TableName.Tx).prepareCreate((record) => {
-      record.raw = txRaw;
-      record.hash = txHash;
-      record.status = status;
-      record.executedStatus = null;
-      record.receipt = null;
-      record.executedAt = null;
-      record.errorType = errorType ?? null;
-      record.err = err ?? null;
-      record.sendAt = sendAt;
-      record.resendAt = null;
-      record.resendCount = null;
-      record.isTempReplacedByInner = null;
-      record.source = TxSource.SELF;
-      record.dapp = null;
-      record.method = txMethod;
-      record.address.set(address);
-      record.txPayload.set(txPayload);
-      record.txExtra.set(txExtra);
-      if (asset) {
-        record.asset.set(asset);
-      }
-    });
-
-    await this.database.write(async () => {
-      await this.database.batch(txPayload, txExtra, tx);
-    });
-
-    return tx;
-  }
-
-  private async saveDappTx(params: {
-    address: Address;
-    unsignedTx: EvmUnsignedTransaction;
-    txHash: string;
-    txRaw: string;
-    sendAt: Date;
-    isFailed?: boolean;
-    err?: string;
-    errorType?: ProcessErrorType | null;
-    dapp?: DappInfo | null;
-  }): Promise<Tx> {
-    const { address, unsignedTx, txHash, txRaw, sendAt, isFailed = false, err, errorType, dapp = null } = params;
-
-    const payload = unsignedTx.payload ?? {};
-    const txMethod = resolveTransactionMethod({ payload });
-    const network = await this.getNetwork(address);
-    const status = await this.resolveInitialTxStatus({
-      address,
-      network,
-      from: payload.from ?? null,
-      nonce: typeof payload.nonce === 'number' ? payload.nonce : null,
-      isFailed,
-    });
-    const updated = await this.reuseTxByRaw({
-      address,
-      txRaw,
-      pendingPayload: payload,
-      txHash,
-      status,
-      sendAt,
-      err: err ?? null,
-      errorType: errorType ?? null,
-      source: TxSource.DAPP,
-      method: txMethod,
-      dapp,
-    });
-    if (updated) {
-      return updated;
-    }
-
-    const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
-      record.type = payload.type != null ? String(payload.type) : null;
-      record.accessList = payload.accessList ?? null;
-      record.maxFeePerGas = payload.maxFeePerGas ?? null;
-      record.maxPriorityFeePerGas = payload.maxPriorityFeePerGas ?? null;
-      record.from = payload.from ?? null;
-      record.to = payload.to ?? null;
-      record.gasPrice = payload.gasPrice ?? null;
-      record.gasLimit = payload.gasLimit ?? null;
-      record.data = payload.data ?? null;
-      record.value = payload.value ?? null;
-      record.nonce = typeof payload.nonce === 'number' ? payload.nonce : null;
-      record.chainId = payload.chainId ?? null;
-    });
-
-    const txExtra = this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
-      record.ok = true;
-      record.simple = false;
-      record.contractInteraction = true;
-      record.token20 = false;
-      record.tokenNft = false;
-      record.sendAction = null;
-      record.address = payload.to ?? null;
-      record.method = null;
-      record.contractCreation = !payload.to && !!payload.data;
-    });
-
-    const tx = this.database.get<Tx>(TableName.Tx).prepareCreate((record) => {
-      record.raw = txRaw;
-      record.hash = txHash;
-      record.status = status;
-      record.executedStatus = null;
-      record.receipt = null;
-      record.executedAt = null;
-      record.errorType = errorType ?? null;
-      record.err = err ?? null;
-      record.sendAt = sendAt;
-      record.resendAt = null;
-      record.resendCount = null;
-      record.isTempReplacedByInner = null;
-      record.source = TxSource.DAPP;
-      record.method = txMethod;
-      record.address.set(address);
-      record.txPayload.set(txPayload);
-      record.txExtra.set(txExtra);
-      record.dapp = dapp;
-    });
-
-    await this.database.write(async () => {
-      await this.database.batch(txPayload, txExtra, tx);
-    });
-
-    return tx;
   }
 
   // get transactions list by filters
@@ -1724,79 +1594,7 @@ export class TransactionService {
     throw new Error(`buildReplacementPayload: unsupported networkType: ${String(network.networkType)}`);
   }
 
-  private async isWaitingLike(chainProvider: IChainProvider, from: string, txNonce: number): Promise<boolean> {
-    const nextNonce = await chainProvider.getNonce(from);
-    return nextNonce < txNonce;
-  }
-
-  private async resolveInitialTxStatus(params: {
-    address: Address;
-    network: Network;
-    from: string | null;
-    nonce: number | null;
-    isFailed: boolean;
-  }): Promise<DbTxStatus> {
-    const { address, network, from, nonce, isFailed } = params;
-    if (isFailed) {
-      return DbTxStatus.SEND_FAILED;
-    }
-
-    if (typeof nonce !== 'number') {
-      return DbTxStatus.PENDING;
-    }
-
-    const chainProvider = this.getChainProvider(network);
-    const fromValue = from ?? address.address;
-    const waiting = await this.isWaitingLike(chainProvider, fromValue, nonce);
-    return waiting ? DbTxStatus.WAITTING : DbTxStatus.PENDING;
-  }
-
-  private async reuseTxByRaw(params: {
-    address: Address;
-    txRaw: string;
-    pendingPayload: any;
-    txHash: string;
-    status: DbTxStatus;
-    sendAt: Date;
-    err: string | null;
-    errorType: ProcessErrorType | null;
-    source: TxSource;
-    method: string;
-    dapp: DappInfo | null;
-  }): Promise<Tx | null> {
-    const existingTx = await this.findTxByRawAndPayload(params.address.id, params.txRaw, params.pendingPayload);
-    if (!existingTx) {
-      return null;
-    }
-
-    if (existingTx.status !== DbTxStatus.SEND_FAILED) {
-      return existingTx;
-    }
-
-    await this.database.write(async () => {
-      await existingTx.update((record) => {
-        record.raw = params.txRaw;
-        record.hash = params.txHash;
-        record.status = params.status;
-        record.executedStatus = null;
-        record.receipt = null;
-        record.executedAt = null;
-        record.errorType = params.errorType;
-        record.err = params.err;
-        record.sendAt = params.sendAt;
-        record.resendAt = null;
-        record.resendCount = null;
-        record.isTempReplacedByInner = null;
-        record.source = params.source;
-        record.method = params.method;
-        record.dapp = params.dapp;
-      });
-    });
-
-    return existingTx;
-  }
-
-  private async findTxByRawAndPayload(addressId: string, txRaw: string, pendingPayload: any): Promise<Tx | null> {
+  private async findTxByRawAndPayload(addressId: string, txRaw: string, pendingPayload: HistoryPayload): Promise<Tx | null> {
     if (!txRaw) {
       return null;
     }
@@ -1820,7 +1618,7 @@ export class TransactionService {
     return matchedRows.find((tx) => tx.status !== DbTxStatus.SEND_FAILED) ?? matchedRows[0];
   }
 
-  private hasEquivalentStoredPayload(storedPayload: TxPayload, pendingPayload: any): boolean {
+  private hasEquivalentStoredPayload(storedPayload: TxPayload, pendingPayload: HistoryPayload): boolean {
     const payloadIdentityText = (value: unknown) => (value == null ? null : String(value));
     const payloadIdentityNonce = (value: unknown) => (typeof value === 'number' ? value : null);
 
@@ -1832,130 +1630,6 @@ export class TransactionService {
       payloadIdentityNonce(storedPayload.nonce) === payloadIdentityNonce(pendingPayload.nonce) &&
       payloadIdentityText(storedPayload.chainId) === payloadIdentityText(pendingPayload.chainId)
     );
-  }
-
-  private async saveReplacementTx(params: {
-    originTx: Tx;
-    address: Address;
-    unsignedTx: UnsignedTransaction;
-    txHash: string;
-    txRaw: string;
-    sendAt: Date;
-    sendAction: SpeedUpAction;
-    hideOriginAsTempReplaced: boolean;
-    isFailed: boolean;
-    err: string | null;
-    errorType: ProcessErrorType | null;
-  }): Promise<Tx> {
-    const { originTx, address, unsignedTx, txHash, txRaw, sendAt, sendAction, hideOriginAsTempReplaced, isFailed, err, errorType } = params;
-
-    const originExtra = await originTx.txExtra.fetch();
-    const originAsset = await originTx.asset.fetch().catch(() => null);
-    const network = await this.getNetwork(address);
-
-    const payload: any = unsignedTx.payload ?? {};
-    const assets = await network.assets.fetch();
-    const nativeAsset = assets.find((item) => item.type === AssetType.Native);
-
-    const txPayload = this.database.get<TxPayload>(TableName.TxPayload).prepareCreate((record) => {
-      record.type = payload.type != null ? String(payload.type) : null;
-      record.accessList = payload.accessList ?? null;
-      record.maxFeePerGas = payload.maxFeePerGas ?? null;
-      record.maxPriorityFeePerGas = payload.maxPriorityFeePerGas ?? null;
-      record.from = payload.from ?? null;
-      record.to = payload.to ?? null;
-      record.gasPrice = payload.gasPrice ?? null;
-      record.gasLimit = payload.gasLimit ?? (payload.gas as string | undefined) ?? null;
-      record.storageLimit = payload.storageLimit ?? null;
-      record.data = payload.data ?? null;
-      record.value = payload.value ?? null;
-      record.nonce = typeof payload.nonce === 'number' ? payload.nonce : null;
-      record.chainId = payload.chainId ?? null;
-      record.epochHeight = payload.epochHeight != null ? String(payload.epochHeight) : null;
-    });
-
-    const txExtra = this.database.get<TxExtra>(TableName.TxExtra).prepareCreate((record) => {
-      const assetType = sendAction === SPEED_UP_ACTION.Cancel ? AssetType.Native : ((originAsset?.type as unknown as AssetType | undefined) ?? null);
-
-      // When origin asset is missing (e.g. legacy records / dApp tx), preserve existing extra flags.
-      if (sendAction !== SPEED_UP_ACTION.Cancel && assetType === null) {
-        record.ok = originExtra.ok;
-        record.simple = originExtra.simple;
-        record.contractInteraction = originExtra.contractInteraction;
-        record.token20 = originExtra.token20;
-        record.tokenNft = originExtra.tokenNft;
-        record.address = originExtra.address;
-        record.method = originExtra.method;
-        record.contractCreation = originExtra.contractCreation;
-      } else {
-        record.ok = true;
-        record.simple = assetType === AssetType.Native;
-        record.contractInteraction = assetType !== AssetType.Native;
-        record.token20 = assetType === AssetType.ERC20;
-        record.tokenNft = assetType === AssetType.ERC721 || assetType === AssetType.ERC1155;
-        record.address = payload.to ?? null;
-        record.method = assetType === AssetType.ERC20 ? 'transfer' : null;
-        record.contractCreation = !payload.to && !!payload.data;
-      }
-
-      record.sendAction = sendAction;
-    });
-
-    const chainProvider = this.getChainProvider(network);
-    const waiting = typeof payload.nonce === 'number' ? await this.isWaitingLike(chainProvider, payload.from ?? address.address, payload.nonce) : false;
-
-    const tx = this.database.get<Tx>(TableName.Tx).prepareCreate((record) => {
-      record.raw = txRaw;
-      record.hash = txHash;
-      record.status = isFailed ? DbTxStatus.SEND_FAILED : waiting ? DbTxStatus.WAITTING : DbTxStatus.PENDING;
-      record.executedStatus = null;
-      record.receipt = null;
-      record.executedAt = null;
-      record.errorType = errorType ?? null;
-      record.err = err ?? null;
-      record.sendAt = sendAt;
-      record.resendAt = null;
-      record.resendCount = null;
-      record.isTempReplacedByInner = null;
-      record.address.set(address);
-      record.txPayload.set(txPayload);
-      record.txExtra.set(txExtra);
-
-      if (sendAction === SPEED_UP_ACTION.Cancel) {
-        record.source = TxSource.SELF;
-        record.dapp = null;
-        record.method = 'transfer';
-        if (nativeAsset) record.asset.set(nativeAsset);
-      } else {
-        record.source = originTx.source;
-        record.method = originTx.method;
-        record.dapp = originTx.dapp;
-        if (originAsset) record.asset.set(originAsset);
-      }
-    });
-
-    await this.database.write(async () => {
-      const ops: any[] = [txPayload, txExtra, tx];
-
-      if (hideOriginAsTempReplaced) {
-        ops.push(
-          originTx.prepareUpdate((record) => {
-            record.status = DbTxStatus.TEMP_REPLACED;
-            record.isTempReplacedByInner = true;
-            record.raw = null;
-            record.executedStatus = null;
-            record.receipt = null;
-            record.executedAt = null;
-            record.err = null;
-            record.errorType = ProcessErrorType.replacedByAnotherTx;
-          }),
-        );
-      }
-
-      await this.database.batch(...ops);
-    });
-
-    return tx;
   }
 
   private async loadHistoryRecords(txs: Tx[], payloads: ReadonlyMap<string, TxPayload>): Promise<HistoryRecord[]> {

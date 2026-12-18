@@ -1,13 +1,15 @@
 import type { Address } from '@core/database/models/Address';
 import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Tx } from '@core/database/models/Tx';
-import { NOT_FINALIZED_TX_STATUSES, TxStatus } from '@core/database/models/Tx/type';
+import { FINALIZED_TX_STATUSES, NOT_FINALIZED_TX_STATUSES, TxStatus } from '@core/database/models/Tx/type';
 import TableName from '@core/database/TableName';
+import type { TransactionService } from '@core/services/transaction';
 import type { IChainProvider } from '@core/types';
 import type { Database } from '@nozbe/watermelondb';
 import { Q } from '@nozbe/watermelondb';
 import type { CoreEventMap, EventBus } from '../eventBus';
-import type { TxSyncEngine, TxSyncTxPatch, TxSyncTxSnapshot } from './TxSyncEngine';
+import { createTxSyncDriver, type TxSyncDriver } from './TxSyncDriver';
+import { type NonceGroup, syncNonceGroup, type TxSyncUpdate } from './TxSyncEngine';
 
 const HIGH_PRIORITY_TX_STATUSES = new Set<TxStatus>([TxStatus.WAITTING, TxStatus.DISCARDED, TxStatus.PENDING]);
 const BACKGROUND_TX_STATUSES = new Set<TxStatus>([TxStatus.EXECUTED, TxStatus.CONFIRMED, TxStatus.TEMP_REPLACED]);
@@ -27,28 +29,22 @@ export type TxSyncActiveKey = {
   nextPollKind: Exclude<TxSyncPollKind, 'idle'>;
 };
 
-type TxSyncFamilyPlan = {
-  nonce: number;
-  lane: Exclude<TxSyncPollKind, 'idle'>;
-  snapshots: TxSyncTxSnapshot[];
-};
-
 export type TxSyncServiceOptions = {
   db: Database;
-  engine: TxSyncEngine;
+  transactionService: Pick<TransactionService, 'isResendBlocked'>;
   now: () => number;
   eventBus?: EventBus<CoreEventMap>;
 };
 
 export class TxSyncService {
   private readonly db: Database;
-  private readonly engine: TxSyncEngine;
+  private readonly transactionService: TxSyncServiceOptions['transactionService'];
   private readonly now: () => number;
   private readonly eventBus?: EventBus<CoreEventMap>;
 
   constructor(options: TxSyncServiceOptions) {
     this.db = options.db;
-    this.engine = options.engine;
+    this.transactionService = options.transactionService;
     this.now = options.now;
     this.eventBus = options.eventBus;
   }
@@ -72,171 +68,144 @@ export class TxSyncService {
     return { nextPollKind, hasHighPriorityWork, hasBackgroundWork };
   }
 
-  private classifyFamilyLane(statuses: Iterable<TxStatus>): Exclude<TxSyncPollKind, 'idle'> {
-    return this.summarizeWorkStatuses(statuses).hasHighPriorityWork ? 'high' : 'background';
-  }
-
-  async refreshKey(params: {
-    addressId: string;
-    networkId: string;
-    provider: IChainProvider;
-    maxResendCount?: number; // default Infinity
-  }): Promise<TxSyncRefreshResult> {
-    const { addressId, provider } = params;
-
+  async refreshKey(params: { addressId: string; networkId: string; provider: IChainProvider }): Promise<TxSyncRefreshResult> {
+    const { addressId, networkId, provider } = params;
     const address = await this.db.get<Address>(TableName.Address).find(addressId);
+    const txs = await this.queryTxsByAddress(addressId);
+    const groups = await this.selectNonceGroups(txs);
+    const driver = createTxSyncDriver(provider);
+    const byId = new Map(txs.map((tx) => [tx.id, tx]));
 
-    const txModels = await this.queryTxsByAddress(addressId);
+    let processedFamilyCount = 0;
+    let updatedTxIds: string[] = [];
+    for (const group of groups) {
+      processedFamilyCount++;
+      const updates = await syncNonceGroup(driver, address.address, group);
+      // A future nonce must not block finality checks for an earlier transaction.
+      if (!updates.length) continue;
 
-    const familyPlans = await this.buildFamilyPlans(txModels);
-    if (familyPlans.length === 0) {
-      const summary = this.summarizeWorkStatuses(txModels.map((tx) => tx.status));
-      return {
-        ...summary,
-        processedFamilyCount: 0,
-        updatedTxIds: [],
-      };
+      const [latest] = updates;
+      if (latest.status === TxStatus.DISCARDED) {
+        const tx = byId.get(latest.txId);
+        if (tx && (await this.resendIfCurrent(driver, tx, group.nonce))) {
+          latest.status = TxStatus.PENDING;
+          latest.resentAt = new Date(this.now());
+        }
+      }
+
+      updatedTxIds = await this.applyUpdates(updates, byId, group.hiddenTxIds);
+      break;
     }
 
-    // Process a single family per pass so background finality work cannot block active pending lanes on the same key.
-    const nextFamily = familyPlans[0];
-    const result = await this.engine.run({
-      txs: nextFamily.snapshots,
-      provider,
-      addressValue: address.address,
-      now: this.now,
-      maxResendCount: params.maxResendCount ?? Number.POSITIVE_INFINITY,
-    });
-
-    const patchById = new Map<string, TxSyncTxPatch['set']>();
-    for (const patch of result.patches) {
-      const previous = patchById.get(patch.txId) ?? {};
-      patchById.set(patch.txId, { ...previous, ...patch.set });
-    }
-
-    const patches = Array.from(patchById.entries()).map(([txId, set]) => ({ txId, set }));
-
-    if (patches.length === 0) {
-      const summary = this.summarizeWorkStatuses(txModels.map((tx) => tx.status));
-      return {
-        ...summary,
-        processedFamilyCount: 1,
-        updatedTxIds: [],
-      };
-    }
-
-    const byId = new Map(txModels.map((t) => [t.id, t]));
-    const updatedTxIds: string[] = [];
-
-    await this.db.write(async () => {
-      const ops: Tx[] = [];
-
-      patches.forEach((patch) => {
-        const tx = byId.get(patch.txId);
-        if (!tx) return;
-
-        updatedTxIds.push(patch.txId);
-        ops.push(
-          tx.prepareUpdate((record) => {
-            const set = patch.set;
-
-            if (set.status !== undefined) record.status = set.status;
-            if (set.raw !== undefined) record.raw = set.raw;
-
-            if (set.executedStatus !== undefined) record.executedStatus = set.executedStatus;
-            if (set.receipt !== undefined) record.receipt = set.receipt;
-            if (set.executedAt !== undefined) record.executedAt = set.executedAt;
-
-            if (set.err !== undefined) record.err = set.err;
-            if (set.errorType !== undefined) record.errorType = set.errorType;
-
-            if (set.resendAt !== undefined) record.resendAt = set.resendAt;
-            if (set.resendCount !== undefined) record.resendCount = set.resendCount;
-
-            if (set.isTempReplacedByInner !== undefined) record.isTempReplacedByInner = set.isTempReplacedByInner;
-          }),
-        );
-      });
-
-      if (ops.length > 0) await this.db.batch(...ops);
-    });
-
-    if (updatedTxIds.length > 0) {
+    if (updatedTxIds.length) {
       this.eventBus?.emit('tx/updated', {
-        key: { addressId: params.addressId, networkId: params.networkId },
+        key: { addressId, networkId },
         txIds: updatedTxIds,
         timestampMs: this.now(),
       });
     }
-
-    const effectiveStatuses = txModels.map((tx) => patchById.get(tx.id)?.status ?? tx.status);
-    const summary = this.summarizeWorkStatuses(effectiveStatuses);
-
-    return {
-      ...summary,
-      processedFamilyCount: 1,
-      updatedTxIds,
-    };
+    return { ...this.summarizeWorkStatuses(txs.map((tx) => tx.status)), processedFamilyCount, updatedTxIds };
   }
 
+  private async applyUpdates(updates: TxSyncUpdate[], byId: Map<string, Tx>, hiddenAtStart: Set<string>): Promise<string[]> {
+    const changed: Tx[] = [];
+    await this.db.write(async () => {
+      for (const update of updates) {
+        const tx = byId.get(update.txId);
+        if (!tx) continue;
+        // A replacement may have been saved while the node was responding.
+        if (tx.isTempReplacedByInner && !hiddenAtStart.has(tx.id) && !update.receipt) continue;
+        const hidden = update.hiddenByReplacement ?? !!tx.isTempReplacedByInner;
+        if (!update.resentAt && !update.receipt && tx.status === update.status && hidden === !!tx.isTempReplacedByInner) continue;
+
+        changed.push(
+          tx.prepareUpdate((record) => {
+            record.status = update.status;
+            record.isTempReplacedByInner = hidden || null;
+            record.executedStatus = update.executedStatus ?? null;
+            record.receipt = update.receipt ?? null;
+            record.executedAt = update.executedAt ?? null;
+            record.err = update.err ?? null;
+            record.errorType = update.errorType ?? null;
+            if (FINALIZED_TX_STATUSES.includes(update.status)) record.raw = null;
+            if (update.resentAt) {
+              record.resendAt = update.resentAt;
+              record.resendCount = (record.resendCount ?? 0) + 1;
+            }
+          }),
+        );
+      }
+      if (changed.length) await this.db.batch(...changed);
+    });
+
+    return changed.map((tx) => tx.id);
+  }
+
+  private async resendIfCurrent(driver: TxSyncDriver, tx: Tx, nonce: number): Promise<boolean> {
+    if (!tx.raw || this.transactionService.isResendBlocked(tx.id)) return false;
+    if (driver.canResend) {
+      const payload = await tx.txPayload;
+      if (!(await driver.canResend(payload.epochHeight))) return false;
+    }
+
+    const latestForNonce = this.db
+      .get<Tx>(TableName.Tx)
+      .query(
+        Q.where('address_id', tx.address.id),
+        Q.on(TableName.TxPayload, 'nonce', nonce),
+        Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)),
+        Q.where('is_temp_replaced', Q.notEq(true)),
+        Q.sortBy('send_at', Q.desc),
+        Q.sortBy('created_at', Q.desc),
+        Q.take(1),
+      );
+
+    // Order this lookup with replacement writes so a stale read cannot outlive the resend block.
+    const [latest] = await this.db.read(() => latestForNonce.fetch());
+    if (latest?.id !== tx.id || !latest.raw || this.transactionService.isResendBlocked(tx.id)) return false;
+    await driver.sendRawTransaction(latest.raw);
+    return true;
+  }
+
+  // A replacement hides the original in Activity, but either hash can still be mined.
   private async queryTxsByAddress(addressId: string): Promise<Tx[]> {
     return await this.db
       .get<Tx>(TableName.Tx)
-      .query(Q.where('address_id', addressId), Q.where('is_temp_replaced', Q.notEq(true)), Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)))
+      .query(
+        Q.where('address_id', addressId),
+        Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)),
+        Q.sortBy('send_at', Q.desc),
+        Q.sortBy('created_at', Q.desc),
+      )
       .fetch();
   }
 
-  private async buildFamilyPlans(txs: Tx[]): Promise<TxSyncFamilyPlan[]> {
-    if (txs.length === 0) return [];
-
+  private async selectNonceGroups(txs: Tx[]): Promise<NonceGroup[]> {
     const payloads = await Promise.all(txs.map((tx) => tx.txPayload));
-    const families = new Map<number, TxSyncTxSnapshot[]>();
+    const groups = new Map<number, NonceGroup>();
+    const pending = new Set<number>();
 
-    for (let i = 0; i < txs.length; i += 1) {
-      const tx = txs[i];
-      const payload = payloads[i];
-      if (typeof payload?.nonce !== 'number') continue;
+    for (const [index, tx] of txs.entries()) {
+      const nonce = payloads[index]?.nonce;
+      if (typeof nonce !== 'number' || !tx.hash) continue;
 
-      const snapshot: TxSyncTxSnapshot = {
-        txId: tx.id,
-        status: tx.status,
-        nonce: payload.nonce,
-        hash: tx.hash ?? null,
-        raw: tx.raw,
-        epochHeight: payload.epochHeight ?? null,
-        resendCount: tx.resendCount ?? 0,
-        createdAtMs: tx.createdAt.getTime(),
-      };
-
-      const family = families.get(payload.nonce) ?? [];
-      family.push(snapshot);
-      families.set(payload.nonce, family);
+      const group: NonceGroup = groups.get(nonce) ?? { nonce, transactions: [], hiddenTxIds: new Set() };
+      group.transactions.push({ txId: tx.id, hash: tx.hash });
+      if (tx.isTempReplacedByInner) group.hiddenTxIds.add(tx.id);
+      groups.set(nonce, group);
+      if (HIGH_PRIORITY_TX_STATUSES.has(tx.status)) pending.add(nonce);
     }
 
-    const highPriorityFamilies: TxSyncFamilyPlan[] = [];
-    const backgroundFamilies: TxSyncFamilyPlan[] = [];
-
-    for (const [nonce, snapshots] of families.entries()) {
-      const lane = this.classifyFamilyLane(snapshots.map((snapshot) => snapshot.status));
-      const plan = { nonce, lane, snapshots };
-
-      if (lane === 'high') {
-        highPriorityFamilies.push(plan);
-      } else {
-        backgroundFamilies.push(plan);
-      }
-    }
-
-    highPriorityFamilies.sort((a, b) => a.nonce - b.nonce);
-    backgroundFamilies.sort((a, b) => a.nonce - b.nonce);
-
-    return [...highPriorityFamilies, ...backgroundFamilies];
+    const ordered = Array.from(groups.values()).sort((a, b) => a.nonce - b.nonce);
+    const firstPending = ordered.find((group) => pending.has(group.nonce));
+    const firstBackground = ordered.find((group) => !pending.has(group.nonce));
+    return [firstPending, firstBackground].filter((group): group is NonceGroup => group !== undefined);
   }
 
   async scanActiveKeys(): Promise<TxSyncActiveKey[]> {
     const rows = await this.db
       .get<Tx>(TableName.Tx)
-      .query(Q.where('is_temp_replaced', Q.notEq(true)), Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)))
+      .query(Q.where('status', Q.oneOf(NOT_FINALIZED_TX_STATUSES)))
       .fetch();
 
     const statusesByAddress = new Map<string, TxStatus[]>();

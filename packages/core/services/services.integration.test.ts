@@ -28,7 +28,7 @@ import {
 import { seedNetwork } from '@core/testUtils/fixtures';
 import { createMockHardwareWallet, createStrictTestCryptoTool, MOCK_HARDWARE_PUBLIC_KEY } from '@core/testUtils/mocks';
 import { DEFAULT_HEX_ADDRESS, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
-import { AssetType, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
+import { AssetType } from '@core/types';
 import type { CryptoTool } from '@core/types/crypto';
 import { toAccountAddress } from '@core/utils/account';
 import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
@@ -215,24 +215,15 @@ describe('Service integration', () => {
       assetDecimals: 18,
     };
 
-    const result = await txService.sendNative(input);
+    const hash = await txService.sendNative(input);
+    expect(hash).toBe('0xhash');
 
-    // 5. Validate returned ITransaction view
-    expect(result.networkId).toBe(network.id);
-    expect(result.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Pending,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-    expect(result.hash).toBe('0xhash'); // from StubChainProvider
-    expect(result.from).toBe(await dbAddress.getValue());
-    expect(result.to).toBe(input.to);
-
-    // 6. Validate Tx record in database
+    // 5. Validate the persisted transaction
     const txs = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(txs).toHaveLength(1);
     const tx = txs[0];
 
-    expect(tx.hash).toBe('0xhash');
+    expect(tx.hash).toBe(hash);
 
     const txPayload = await tx.txPayload.fetch();
     expect(txPayload.from).toBe(await dbAddress.getValue());
@@ -293,9 +284,9 @@ describe('Service integration', () => {
       assetDecimals: 18,
     };
 
-    const result = await txService.sendNative(input);
+    const hash = await txService.sendNative(input);
 
-    expect(result.hash).toBe('0xhash');
+    expect(hash).toBe('0xhash');
     expect(mockAdapter.sign).toHaveBeenCalledWith(expect.objectContaining({ derivationPath: "m/44'/60'/0'/0/7" }));
     expect(mockAdapter.deriveAccount).not.toHaveBeenCalled();
   });

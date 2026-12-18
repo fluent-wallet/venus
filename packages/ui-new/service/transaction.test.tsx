@@ -44,8 +44,8 @@ describe('transaction service hooks', () => {
     service = {
       listTransactions: jest.fn().mockResolvedValue([mockTransaction]),
       getRecentlyAddresses: jest.fn().mockResolvedValue([mockRecentlyAddress]),
-      sendNative: jest.fn().mockResolvedValue(mockTransaction),
-      sendERC20: jest.fn().mockResolvedValue(mockTransaction),
+      sendNative: jest.fn().mockResolvedValue(mockTransaction.hash),
+      sendERC20: jest.fn().mockResolvedValue(mockTransaction.hash),
     };
     (getTransactionService as jest.Mock).mockReturnValue(service);
     (useCurrentAddress as jest.Mock).mockReturnValue({ data: { id: 'addr_current' }, isSuccess: true });
