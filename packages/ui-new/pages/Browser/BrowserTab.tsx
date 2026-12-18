@@ -82,7 +82,6 @@ export function BrowserTab({
     goBack: goBackInPage,
     refreshPage,
     documentStartScript,
-    injectedJavaScript,
     webViewHandlers,
     handleScroll,
   } = useBrowserPage({
@@ -198,7 +197,6 @@ export function BrowserTab({
       ref={webViewRef}
       source={page.navigationSource}
       injectedJavaScriptBeforeContentLoaded={documentStartScript}
-      injectedJavaScript={injectedJavaScript}
       webviewDebuggingEnabled={__DEV__}
       onOpenWindow={({ nativeEvent }) => {
         if (isWebUrl(nativeEvent.targetUrl)) onNewWindow(nativeEvent.targetUrl);

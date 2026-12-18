@@ -4,7 +4,7 @@ import { createEthereumProvider } from '../src/ethereum';
 import { installProviders } from '../src/installProviders';
 import type { EIP6963ProviderDetail, InstalledProviders } from '../src/types';
 
-function createWindow(): Window & InstalledProviders & { fluent: InstalledProviders['conflux'] } {
+function createWindow(): Window & Pick<InstalledProviders, 'ethereum'> {
   return Object.assign(new EventTarget(), { crypto }) as ReturnType<typeof createWindow>;
 }
 
@@ -15,17 +15,16 @@ function createProviders(): InstalledProviders {
   };
 }
 
-it('installs both protocols and announces Ethereum before and after a discovery request', () => {
+it('exposes only Ethereum and announces it before and after a discovery request', () => {
   const target = createWindow();
   const announcements: EIP6963ProviderDetail[] = [];
   target.addEventListener('eip6963:announceProvider', (event) => announcements.push((event as CustomEvent<EIP6963ProviderDetail>).detail));
 
   const providers = installProviders(createProviders, target);
   expect(target.ethereum).toBe(providers.ethereum);
-  expect(target.conflux).toBe(providers.conflux);
-  expect(target.fluent).toBe(target.conflux);
+  expect(target).not.toHaveProperty('conflux');
+  expect(target).not.toHaveProperty('fluent');
   expect(target.ethereum.chainId).toBe('0x1');
-  expect(target.conflux.chainId).toBe('0x405');
   expect(announcements).toHaveLength(1);
   const [detail] = announcements;
   expect(detail.provider).toBe(target.ethereum);
@@ -55,7 +54,6 @@ it('preserves providers, listeners, and UUID on repeat installation while isolat
   expect(installProviders(createForDocument, target)).toBe(installation);
   expect(createForDocument).toHaveBeenCalledOnce();
   expect(target.ethereum).toBe(installation.ethereum);
-  expect(target.conflux).toBe(installation.conflux);
   expect(announce).not.toHaveBeenCalled();
   target.ethereum.emit('accountsChanged', ['0xtest']);
   expect(listener).toHaveBeenCalledWith(['0xtest']);

@@ -1,25 +1,18 @@
 import { isWebUrl } from './browserAddress';
 
-export type PageIconMessage = { iconUrl: string | null };
-
 export const pageIconScript = `(() => {
-    let iconUrl = null;
-    try {
-      const icon = document.querySelector('head link[rel~="icon"]');
-      const url = icon ? new URL(icon.href) : null;
-      if (url && (url.protocol === 'https:' || url.protocol === 'http:')) iconUrl = url.href;
-    } catch {
-      iconUrl = null;
-    }
-    const message = {
-      type: 'browser-page-icon',
-      iconUrl
-    };
-    window.ReactNativeWebView.postMessage(JSON.stringify(message));
-  })(); true;`;
+  const href = document.querySelector('head link[rel~="icon"]')?.href;
+  window.ReactNativeWebView.postMessage(JSON.stringify({
+    type: 'browser-page-icon',
+    pageUrl: window.location.href,
+    iconUrl: href?.startsWith('https://') || href?.startsWith('http://') ? href : null
+  }));
+})(); true;`;
 
-export function readPageIconMessage(message: unknown): PageIconMessage | null {
+export function readPageIconMessage(message: unknown) {
   if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'browser-page-icon') return null;
-  const iconUrl = 'iconUrl' in message && typeof message.iconUrl === 'string' && isWebUrl(message.iconUrl) ? message.iconUrl : null;
-  return { iconUrl };
+  if (!('pageUrl' in message) || typeof message.pageUrl !== 'string') return null;
+
+  const iconUrl = 'iconUrl' in message && typeof message.iconUrl === 'string' && isWebUrl(message.iconUrl) ? message.iconUrl : undefined;
+  return { pageUrl: message.pageUrl, iconUrl };
 }

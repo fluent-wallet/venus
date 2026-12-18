@@ -19,7 +19,7 @@ async function loadScriptModule(): Promise<typeof import('../src/injected-script
   return import(/* @vite-ignore */ url);
 }
 
-it('runs the bundled script with initial state and routes replies to the original provider', async () => {
+it('routes Ethereum replies to the original document across reinjection and page restoration', async () => {
   const { createProviderMessageScript, createProviderScript } = await loadScriptModule();
   const location = new URL('http://dapp.test/');
   const requests: ProviderRequestMessage[] = [];
@@ -40,7 +40,7 @@ it('runs the bundled script with initial state and routes replies to the origina
         else documents.push(message);
       },
     },
-  }) as unknown as Window & InstalledProviders & { fluent: InstalledProviders['conflux'] };
+  }) as unknown as Window & Pick<InstalledProviders, 'ethereum'>;
   const context = createContext({ window, CustomEvent, setTimeout });
   const deliver = (data: ProviderMessage, origin = location.origin) => {
     runInContext(createProviderMessageScript(data, origin), context);
@@ -58,41 +58,36 @@ it('runs the bundled script with initial state and routes replies to the origina
   expect(requests).toHaveLength(0);
   expect(context.providers).toBeUndefined();
   expect(window.ethereum.chainId).toBe('0x1');
-  expect(window.conflux.chainId).toBe('0x405');
-  expect(window.fluent).toBe(window.conflux);
 
   const ethereum = window.ethereum;
   const ethereumResult = ethereum.request({ method: 'eth_chainId' });
   runInContext(script, context);
   expect(window.ethereum).toBe(ethereum);
-  expect(documents).toEqual([{ type: 'bim-wallet:document-opened', documentId: requests[0].documentId, origin: location.origin }]);
-  const confluxResult = window.conflux.request({ method: 'cfx_chainId' });
-  expect(requests.map(({ provider, origin, request }) => [provider, origin, request.id, request.method])).toEqual([
-    ['ethereum', location.origin, 1, 'eth_chainId'],
-    ['conflux', location.origin, 1, 'cfx_chainId'],
-  ]);
+  const [ethereumRequest] = requests;
+  expect(documents).toEqual([{ type: 'bim-wallet:document-opened', documentId: ethereumRequest.documentId, origin: location.origin }]);
+  expect(ethereumRequest).toMatchObject({ provider: 'ethereum', origin: location.origin, request: { method: 'eth_chainId' } });
 
-  const [ethereumRequest, confluxRequest] = requests;
   target.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
   target.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
   expect(documents).toHaveLength(1);
   reply({ ...ethereumRequest, documentId: 'previous-document' }, '0x2');
   reply(ethereumRequest, '0x2', 'http://other.test');
   expect(postMessage).not.toHaveBeenCalled();
-  reply(confluxRequest, '0x405');
+  // Another protocol can use the same request ID.
+  reply({ ...ethereumRequest, provider: 'conflux' }, '0x405');
   reply(ethereumRequest, '0x1');
-  await expect(Promise.all([ethereumResult, confluxResult])).resolves.toEqual(['0x1', '0x405']);
+  await expect(ethereumResult).resolves.toBe('0x1');
 
   const chainChanged = vi.fn();
-  window.conflux.on('chainChanged', chainChanged);
+  ethereum.on('chainChanged', chainChanged);
   deliver({
     type: 'bim-wallet:state',
-    documentId: confluxRequest.documentId,
-    provider: 'conflux',
-    state: { connected: true, chainId: '0x1', accounts: [] },
+    documentId: ethereumRequest.documentId,
+    provider: 'ethereum',
+    state: { connected: true, chainId: '0x406', accounts: [] },
   });
-  expect(chainChanged).toHaveBeenCalledExactlyOnceWith('0x1');
-  expect(window.fluent.chainId).toBe('0x1');
+  expect(chainChanged).toHaveBeenCalledExactlyOnceWith('0x406');
+  expect(ethereum.chainId).toBe('0x406');
 
   const pending = ethereum.request({ method: 'eth_blockNumber' });
   target.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
@@ -102,7 +97,7 @@ it('runs the bundled script with initial state and routes replies to the origina
   expect(documents).toEqual([documents[0], documents[0]]);
   expect(window.ethereum).toBe(ethereum);
   const restored = ethereum.request({ method: 'eth_blockNumber' });
-  reply(requests[2], '0x2');
-  reply(requests[3], '0x3');
+  reply(requests[1], '0x2');
+  reply(requests[2], '0x3');
   await expect(restored).resolves.toBe('0x3');
 });
