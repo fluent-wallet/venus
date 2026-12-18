@@ -21,7 +21,7 @@ export interface ITransactionGasEstimate {
   gasLimit: string;
   gasPrice: string;
   storageLimit?: string;
-  nonce: number;
+  nonce?: number;
   pricingKind: GasPricingEstimate['pricing']['kind'];
   levels: Record<Level, TransactionGasLevel>;
 }

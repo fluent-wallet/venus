@@ -34,27 +34,35 @@ it('rejects invalid V4 data before approval', async () => {
   expect(requestApproval).not.toHaveBeenCalled();
 });
 
-it('rejects conflicting transaction fees before approval', async () => {
+it('rejects conflicting fields and preserves contract calls sent with input and gasLimit', async () => {
   const requestApproval = jest.fn();
   const methods = new Map(
     createTransactionMethods({
-      getAuthorizedAccount: jest.fn(),
+      getAuthorizedAccount: jest.fn().mockResolvedValue({ address: { addressId: 'sender' }, network: { chainId: '0x406', networkType: 'Ethereum' } }),
       transactions: { sendDappTransaction: jest.fn(), isPendingTxsFull: jest.fn() },
-      addressValidation: { isContractAddress: jest.fn() },
+      addressValidation: { isContractAddress: jest.fn().mockResolvedValue(true) },
     }),
   );
   const send = methods.get('eth_sendTransaction');
   if (!send) throw new Error('Expected eth_sendTransaction to be available.');
 
   const from = '0x1111111111111111111111111111111111111111';
-  const invalidFees = [
+  const conflicts = [
     { gasPrice: '0x0', maxPriorityFeePerGas: '0x0' },
     { type: '0x0', maxFeePerGas: '0x2' },
     { type: '0x2', gasPrice: '0x1' },
     { maxFeePerGas: '0x0', maxPriorityFeePerGas: '0x1' },
+    { data: '0x', input: '0x12345678' },
   ];
-  for (const fees of invalidFees) {
-    await expect(send([{ from, to: from, ...fees }], { origin: 'https://dapp.example' }, requestApproval)).rejects.toMatchObject({ code: TX_INVALID_PARAMS });
+  for (const fields of conflicts) {
+    await expect(send([{ from, to: from, ...fields }], { origin: 'https://dapp.example' }, requestApproval)).rejects.toMatchObject({ code: TX_INVALID_PARAMS });
   }
   expect(requestApproval).not.toHaveBeenCalled();
+
+  const call = { from, to: from, input: '0x12345678', gasLimit: '0x186a0', value: '0x1' };
+  await send([call], { origin: 'https://dapp.example' }, requestApproval);
+  expect(requestApproval.mock.calls[0][0].request).toMatchObject({
+    isContract: true,
+    transaction: { data: call.input, gas: call.gasLimit, value: call.value },
+  });
 });

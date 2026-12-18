@@ -27,12 +27,14 @@ const transactionSchema = z.object({
   from: address,
   to: recipient,
   data: optionalField(calldata),
+  input: optionalField(calldata),
   nonce: optionalField(quantity.refine((value) => BigInt(value) <= BigInt(Number.MAX_SAFE_INTEGER))),
   accessList: optionalField(accessList),
   type: optionalField(quantity.refine((value) => transactionEnvelopeTypes.includes(value))),
   authorizationList: z.unknown().optional(),
   value: optionalQuantity,
   gas: optionalQuantity,
+  gasLimit: optionalQuantity,
   gasPrice: optionalQuantity,
   maxFeePerGas: optionalQuantity,
   maxPriorityFeePerGas: optionalQuantity,
@@ -57,6 +59,7 @@ function transactionFieldError(field: PropertyKey | undefined, input: unknown): 
       if (value.includes('.')) return `Invalid transaction value "${value}": number must be in wei.`;
       return `Invalid transaction value ${value}: number must be a valid number.`;
     case 'gas':
+    case 'gasLimit':
     case 'gasPrice':
     case 'maxFeePerGas':
     case 'maxPriorityFeePerGas':
@@ -95,7 +98,18 @@ export function parseTransactionParams(input: unknown): { transaction: EvmRpcTra
     throw new CoreError({ code: TX_INVALID_PARAMS, message: parsed.error.issues[0].message, cause: parsed.error });
   }
 
-  const { chainId, authorizationList, ...transaction } = parsed.data;
+  const { chainId, authorizationList, input: callData, gasLimit, ...transaction } = parsed.data;
+  if (callData !== undefined) {
+    if (transaction.data !== undefined && transaction.data.toLowerCase() !== callData.toLowerCase()) {
+      throw new CoreError({
+        code: TX_INVALID_PARAMS,
+        message: 'both "data" and "input" are set and not equal.',
+      });
+    }
+    transaction.data ??= callData;
+  }
+  if (gasLimit !== undefined) transaction.gas ??= gasLimit;
+
   if (!transaction.to && (!transaction.data || transaction.data === '0x')) {
     throw new CoreError({
       code: TX_INVALID_PARAMS,

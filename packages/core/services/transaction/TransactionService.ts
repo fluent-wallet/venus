@@ -1,4 +1,5 @@
 import { ChainRegistry } from '@core/chains';
+import { getConfluxEpochHeight } from '@core/chains/utils/confluxTransaction';
 import { iface721, iface777, iface1155 } from '@core/contracts';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
@@ -51,6 +52,7 @@ import {
   type HardwareOperationError,
   type Hex,
   type IChainProvider,
+  type ISigner,
   NetworkType,
   type SignedTransaction,
   SPEED_UP_ACTION,
@@ -70,6 +72,7 @@ import { inject, injectable, optional } from 'inversify';
 import * as OxHex from 'ox/Hex';
 import * as OxValue from 'ox/Value';
 import { resolveTransactionMethod } from './methodResolver';
+import { NonceManager, type NonceReservation } from './NonceManager';
 import type {
   GasEstimateTransaction,
   GasPricingEstimate,
@@ -104,17 +107,17 @@ type GasLevel = (typeof GAS_LEVELS)[number];
 type HistoryRecord = { tx: Tx; payload: TxPayload; extra: TxExtra };
 type HistoryPayload = Partial<EvmUnsignedTransactionPayload & ConfluxUnsignedTransactionPayload> & { gas?: string };
 
-type TransactionSubmission = {
+type TransactionContext = {
   address: Address;
   network: Network;
   chainProvider: IChainProvider;
-  signedTx: SignedTransaction;
-  payload: HistoryPayload;
 } & (
   | { action: 'Transfer'; assetType: AssetType; contractAddress?: string }
   | { action: 'DappRequest'; dapp: DappInfo | null }
   | { action: SpeedUpAction; originTx: Tx; originExtra: TxExtra }
 );
+
+type TransactionSubmission = TransactionContext & { signedTx: SignedTransaction; payload: HistoryPayload };
 
 type BroadcastResult = {
   txHash: string;
@@ -151,6 +154,7 @@ export class TransactionService {
 
   // Block the original between node acceptance and the local history write.
   private readonly blockedResends = new Set<string>();
+  private readonly nonceManager = new NonceManager(this.blockedResends);
 
   isResendBlocked(txId: string): boolean {
     return this.blockedResends.has(txId);
@@ -177,6 +181,12 @@ export class TransactionService {
     return count >= limit;
   }
 
+  private async getNonceContext(chainProvider: IChainProvider, from: string, requestedNonce?: number) {
+    const needsEpoch = chainProvider.networkType === NetworkType.Conflux && requestedNonce === undefined;
+    const currentEpoch = needsEpoch ? await getConfluxEpochHeight(chainProvider.rpc) : undefined;
+    return { database: this.database, chainProvider, from, currentEpoch };
+  }
+
   async estimateGasPricing(params: { addressId: string; tx: GasEstimateTransaction; withNonce?: boolean }): Promise<GasPricingEstimate> {
     const { addressId, tx, withNonce = true } = params;
 
@@ -190,9 +200,13 @@ export class TransactionService {
     const value = tx.value ?? '0x0';
 
     const gasBuffer = network.gasBuffer > 0 ? network.gasBuffer : 1;
-    const nonce = withNonce ? await chainProvider.getNonce(from) : 0;
-
     const minGasPriceWei = this.getMinGasPrice(network);
+
+    let nonce: number | undefined;
+    if (withNonce) {
+      const nonceContext = await this.getNonceContext(chainProvider, from);
+      nonce = await this.nonceManager.getNextNonce(nonceContext);
+    }
 
     if (network.networkType === NetworkType.Ethereum) {
       const [gasPrice, use1559] = await Promise.all([
@@ -320,79 +334,27 @@ export class TransactionService {
     return this.getMinGasPrice(params);
   }
 
-  // send native token
   async sendNative(input: SendTransactionInput): Promise<string> {
-    // load address and network
     const address = await this.findAddress(input.addressId);
     const network = await this.getNetwork(address);
     const chainProvider = this.getChainProvider(network);
-
-    const from = address.address;
-
-    // build tx params
-    const txParams = this.buildTransactionParams(input, from, network);
-    const txDraft = await chainProvider.buildTransaction(txParams);
-    const unsignedTx = await chainProvider.prepareUnsignedTransaction(txDraft);
-
-    // get signer
-    const account = await address.account.fetch();
-    const signer = await this.signingService.getSigner(account.id, address.id);
-
-    // sign
-    const requestId = this.createRequestId();
-    let signedTx: SignedTransaction;
-
-    if (signer.type === 'hardware') {
-      this.eventBus?.emit('hardware-sign/started', {
-        requestId,
-        accountId: account.id,
-        addressId: address.id,
-        networkId: network.id,
-      });
-
-      try {
-        signedTx = await chainProvider.signTransaction(unsignedTx, signer, { signal: input.signal });
-      } catch (error) {
-        if (input.signal?.aborted) {
-          this.eventBus?.emit('hardware-sign/aborted', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-          });
-        } else {
-          this.eventBus?.emit('hardware-sign/failed', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-            error: this.toHardwareOperationError(error),
-          });
-        }
-        throw error;
-      }
-
-      this.eventBus?.emit('hardware-sign/succeeded', {
-        requestId,
-        accountId: account.id,
-        addressId: address.id,
-        networkId: network.id,
-        txHash: signedTx.hash,
-        rawTransaction: signedTx.rawTransaction,
-      });
-    } else {
-      signedTx = await chainProvider.signTransaction(unsignedTx, signer);
-    }
-
-    return this.broadcastTransaction({
+    const context: TransactionContext = {
       action: 'Transfer',
       address,
       network,
       chainProvider,
-      signedTx,
-      payload: unsignedTx.payload,
       assetType: input.assetType,
       contractAddress: input.contractAddress,
+    };
+
+    const params = this.buildTransactionParams(input, address.address, network);
+    return this.sendTransaction(context, {
+      nonce: input.nonce,
+      signal: input.signal,
+      prepare: async (nonce, epochHeight) => {
+        const draft = await chainProvider.buildTransaction({ ...params, nonce, epochHeight });
+        return chainProvider.prepareUnsignedTransaction(draft);
+      },
     });
   }
 
@@ -475,12 +437,37 @@ export class TransactionService {
 
     const chainProvider = this.getChainProvider<EvmChainProviderLike>(network);
 
-    let unsignedTx: EvmUnsignedTransaction;
+    const draft = this.buildEvmUnsignedTransactionDraft({ chainId: network.chainId, request: input.request });
+    return this.sendTransaction(
+      { action: 'DappRequest', address, network, chainProvider, dapp: input.dapp ?? null },
+      {
+        nonce: draft.payload.nonce,
+        signer: input.signer,
+        signal: input.signal,
+        prepare: (nonce) => {
+          draft.payload.nonce = nonce;
+          return chainProvider.prepareUnsignedTransaction(draft);
+        },
+      },
+    );
+  }
+
+  private async sendTransaction(
+    context: TransactionContext,
+    input: { nonce?: number; signer?: ISigner; signal?: AbortSignal; prepare: (nonce: number, epochHeight?: number) => Promise<UnsignedTransaction> },
+  ): Promise<string> {
+    const { address, network, chainProvider } = context;
+    const signer = input.signer ?? (await this.signingService.getSigner(address.account.id, address.id));
+
+    let reservation: NonceReservation | undefined;
+    let unsignedTx: UnsignedTransaction;
     try {
-      const txDraft = this.buildEvmUnsignedTransactionDraft({ chainId: network.chainId, request: input.request });
-      unsignedTx = await chainProvider.prepareUnsignedTransaction(txDraft);
+      const nonceContext = await this.getNonceContext(chainProvider, address.address, input.nonce);
+      reservation = await this.nonceManager.reserveForSend(nonceContext, input.nonce);
+      unsignedTx = await input.prepare(reservation.nonce, nonceContext.currentEpoch);
     } catch (error) {
-      if (error instanceof CoreError) throw error;
+      reservation?.release();
+      if (context.action !== 'DappRequest' || error instanceof CoreError) throw error;
       throw new CoreError({
         code: TX_BUILD_FAILED,
         message: 'Failed to prepare dApp transaction.',
@@ -489,74 +476,14 @@ export class TransactionService {
       });
     }
 
-    const account = await address.account.fetch();
-    const signer = input.signer ?? (await this.signingService.getSigner(account.id, address.id));
-
-    const requestId = this.createRequestId();
-    let signedTx: SignedTransaction;
-
     try {
-      if (signer.type === 'hardware') {
-        this.eventBus?.emit('hardware-sign/started', {
-          requestId,
-          accountId: account.id,
-          addressId: address.id,
-          networkId: network.id,
-        });
-
-        signedTx = await chainProvider.signTransaction(unsignedTx, signer, { signal: input.signal });
-
-        this.eventBus?.emit('hardware-sign/succeeded', {
-          requestId,
-          accountId: account.id,
-          addressId: address.id,
-          networkId: network.id,
-          txHash: signedTx.hash,
-          rawTransaction: signedTx.rawTransaction,
-        });
-      } else {
-        signedTx = await chainProvider.signTransaction(unsignedTx, signer, { signal: input.signal });
-      }
-    } catch (error) {
-      if (signer.type === 'hardware') {
-        if (input.signal?.aborted) {
-          this.eventBus?.emit('hardware-sign/aborted', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-          });
-        } else {
-          this.eventBus?.emit('hardware-sign/failed', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-            error: this.toHardwareOperationError(error),
-          });
-        }
-
-        if (error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') throw error;
-      }
-
-      if (error instanceof CoreError) throw error;
-      throw new CoreError({
-        code: TX_SIGN_TRANSACTION_FAILED,
-        message: 'Failed to sign dApp transaction.',
-        cause: error,
-        context: { signerType: signer.type, chainId: network.chainId },
-      });
+      const signedTx = await this.signTransaction(context, unsignedTx, signer, input.signal);
+      // Allow the next signature while this nonce stays reserved through the history write.
+      reservation.finishSigning();
+      return await this.broadcastTransaction({ ...context, signedTx, payload: unsignedTx.payload });
+    } finally {
+      reservation.release();
     }
-
-    return this.broadcastTransaction({
-      action: 'DappRequest',
-      address,
-      network,
-      chainProvider,
-      signedTx,
-      payload: unsignedTx.payload,
-      dapp: input.dapp ?? null,
-    });
   }
 
   async getSpeedUpTxContext(txId: string): Promise<SpeedUpTxContext | null> {
@@ -667,67 +594,49 @@ export class TransactionService {
       chainProvider,
     });
 
-    // get signer
-    const account = await address.account.fetch();
-    const signer = await this.signingService.getSigner(account.id, address.id);
+    const context: TransactionContext = { action: effectiveAction, address, network, chainProvider, originTx, originExtra: extra };
+    const signer = await this.signingService.getSigner(address.account.id, address.id);
+    const signedTx = await this.signTransaction(context, replacementTxPayload, signer, input.signal);
+    return this.broadcastTransaction({ ...context, signedTx, payload: replacementTxPayload.payload });
+  }
 
-    const requestId = this.createRequestId();
-    let signedTx: SignedTransaction;
+  private async signTransaction(
+    context: TransactionContext,
+    unsignedTx: UnsignedTransaction,
+    signer: ISigner,
+    signal?: AbortSignal,
+  ): Promise<SignedTransaction> {
+    const { address, network, chainProvider } = context;
+    const hardware =
+      signer.type === 'hardware'
+        ? { requestId: this.createRequestId(), accountId: address.account.id, addressId: address.id, networkId: network.id }
+        : undefined;
 
+    if (hardware) this.eventBus?.emit('hardware-sign/started', hardware);
     try {
-      if (signer.type === 'hardware') {
-        this.eventBus?.emit('hardware-sign/started', {
-          requestId,
-          accountId: account.id,
-          addressId: address.id,
-          networkId: network.id,
-        });
+      const signedTx = await chainProvider.signTransaction(unsignedTx, signer, { signal });
+      if (hardware) {
+        this.eventBus?.emit('hardware-sign/succeeded', { ...hardware, txHash: signedTx.hash, rawTransaction: signedTx.rawTransaction });
       }
-
-      signedTx = await chainProvider.signTransaction(replacementTxPayload, signer, { signal: input.signal });
-
-      if (signer.type === 'hardware') {
-        this.eventBus?.emit('hardware-sign/succeeded', {
-          requestId,
-          accountId: account.id,
-          addressId: address.id,
-          networkId: network.id,
-          txHash: signedTx.hash,
-          rawTransaction: signedTx.rawTransaction,
-        });
-      }
+      return signedTx;
     } catch (error) {
-      if (signer.type === 'hardware') {
-        if (input.signal?.aborted) {
-          this.eventBus?.emit('hardware-sign/aborted', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-          });
+      if (hardware) {
+        if (signal?.aborted) {
+          this.eventBus?.emit('hardware-sign/aborted', hardware);
         } else {
-          this.eventBus?.emit('hardware-sign/failed', {
-            requestId,
-            accountId: account.id,
-            addressId: address.id,
-            networkId: network.id,
-            error: this.toHardwareOperationError(error),
-          });
+          this.eventBus?.emit('hardware-sign/failed', { ...hardware, error: this.toHardwareOperationError(error) });
         }
+        if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') throw error;
       }
-      throw error;
-    }
 
-    return this.broadcastTransaction({
-      action: effectiveAction,
-      address,
-      network,
-      chainProvider,
-      signedTx,
-      payload: replacementTxPayload.payload,
-      originTx,
-      originExtra: extra,
-    });
+      if (context.action !== 'DappRequest' || error instanceof CoreError) throw error;
+      throw new CoreError({
+        code: TX_SIGN_TRANSACTION_FAILED,
+        message: 'Failed to sign dApp transaction.',
+        cause: error,
+        context: { signerType: signer.type, chainId: network.chainId },
+      });
+    }
   }
 
   private async broadcastTransaction(input: TransactionSubmission): Promise<string> {
@@ -838,7 +747,6 @@ export class TransactionService {
       maxFeePerGas: input.maxFeePerGas,
       maxPriorityFeePerGas: input.maxPriorityFeePerGas,
       storageLimit: input.storageLimit,
-      nonce: input.nonce,
     };
   }
 
@@ -1565,15 +1473,6 @@ export class TransactionService {
         });
       }
 
-      // Use latest epochHeight for replacement to avoid stale epochHeight rejection.
-      // Conflux RPC returns hex quantity; coerce to a safe integer.
-      const epochNumberHex = await chainProvider.rpc.request<string>('cfx_epochNumber', ['latest_state']);
-      const epochBigInt = epochNumberHex.startsWith('0x') ? BigInt(epochNumberHex) : BigInt(epochNumberHex);
-      const epochHeight = Number(epochBigInt);
-      if (!Number.isFinite(epochHeight)) {
-        throw new Error('Invalid Conflux epochHeight.');
-      }
-
       return {
         chainType: NetworkType.Conflux,
         payload: {
@@ -1586,7 +1485,7 @@ export class TransactionService {
           storageLimit,
           nonce,
           gasPrice: feeOverrides.gasPrice,
-          epochHeight,
+          epochHeight: await getConfluxEpochHeight(chainProvider.rpc),
         },
       };
     }

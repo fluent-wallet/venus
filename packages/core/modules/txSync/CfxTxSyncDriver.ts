@@ -1,6 +1,6 @@
+import { getConfluxEpochHeight, isEpochHeightInRange } from '@core/chains/utils/confluxTransaction';
 import { ExecutedStatus } from '@core/database/models/Tx/type';
 import type { IChainRpc } from '@core/types';
-import { MAX_EPOCH_NUMBER_OFFSET_IN_CORE } from '@core/utils/consts';
 import { CFX_RPC, getConfirmationStatus, getExecutionTime } from './rpc';
 import type { ExecutedTransaction, PendingState, TrackedTransaction, TxSyncDriver } from './TxSyncDriver';
 
@@ -62,9 +62,7 @@ export class CfxTxSyncDriver implements TxSyncDriver {
 
   async canResend(epochHeight: string | null): Promise<boolean> {
     if (!epochHeight) return false;
-    const current = await this.rpc.request<string>(CFX_RPC.epochNumber, ['latest_state']);
-    const distance = BigInt(current) - BigInt(epochHeight);
-    return distance >= -MAX_EPOCH_NUMBER_OFFSET_IN_CORE && distance <= MAX_EPOCH_NUMBER_OFFSET_IN_CORE;
+    return isEpochHeightInRange(epochHeight, await getConfluxEpochHeight(this.rpc));
   }
 
   sendRawTransaction(raw: string): Promise<string> {

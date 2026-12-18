@@ -93,9 +93,10 @@ export const createMockEvmUnsignedTx = (overrides: Partial<EvmUnsignedTransactio
   },
 });
 
-const createThrowingRpc = (): IChainRpc => {
+const createStubRpc = (networkType: NetworkType): IChainRpc => {
   return {
-    request: async () => {
+    request: async <T>(method: string) => {
+      if (networkType === NetworkType.Conflux && method === 'cfx_epochNumber') return '0x0' as T;
       throw new Error('StubChainProvider.rpc.request not implemented');
     },
     batch: async () => {
@@ -127,7 +128,7 @@ export class StubChainProvider implements IChainProvider {
     this.chainId = opts.chainId;
     this.networkType = opts.networkType;
     this.networkId = opts.networkId ?? 'test-network';
-    this.rpc = opts.rpc ?? createThrowingRpc();
+    this.rpc = opts.rpc ?? createStubRpc(opts.networkType);
     this.accountChain = createChainProvider({
       id: this.networkId,
       chainId: opts.chainId,

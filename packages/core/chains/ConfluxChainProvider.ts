@@ -33,6 +33,7 @@ import {
 import { SigningKey } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import type { EndpointManager } from './EndpointManager';
+import { getConfluxEpochHeight } from './utils/confluxTransaction';
 import { buildTransactionPayload } from './utils/transactionBuilder';
 
 export interface ConfluxChainProviderOptions {
@@ -135,7 +136,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
       gasPrice: params.gasPrice,
       storageLimit: params.storageLimit,
       nonce: await this.resolveNonce(params.from, params.nonce),
-      epochHeight: await this.resolveEpochHeight(params.epochHeight),
+      epochHeight: params.epochHeight ?? (await getConfluxEpochHeight(this.rpc)),
     };
 
     return this.toUnsignedTransaction(payload);
@@ -351,12 +352,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     return this.getNonce(address);
   }
 
-  private async resolveEpochHeight(override?: number): Promise<number> {
-    if (typeof override === 'number') return override;
-    const epoch = await this.rpc.request<Hex>('cfx_epochNumber', ['latest_state']);
-    return Number(BigInt(epoch));
-  }
-
   private resolveErc20BalanceAddress(address: Address): string {
     return isAddress(address) ? base32AddressToHex({ address }) : address;
   }
@@ -364,7 +359,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
   private async finalizePreparedTransaction(tx: ConfluxUnsignedTransaction): Promise<ConfluxUnsignedTransaction> {
     const estimate = await this.estimateFee(tx);
     const nonce = await this.resolveNonce(tx.payload.from, tx.payload.nonce);
-    const epochHeight = await this.resolveEpochHeight(tx.payload.epochHeight);
+    const epochHeight = tx.payload.epochHeight ?? (await getConfluxEpochHeight(this.rpc));
 
     return {
       ...tx,

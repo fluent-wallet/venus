@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 
 import { ChainRegistry } from '@core/chains';
+import { createChainProvider } from '@core/chains/createChainProvider';
+import { EndpointManager } from '@core/chains/EndpointManager';
 import { iface777 } from '@core/contracts';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
@@ -26,11 +28,13 @@ import { SigningService } from '@core/services/signing';
 import { HardwareSigner } from '@core/signers';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { createMockHardwareWallet, createSilentLogger, DEFAULT_PRIVATE_KEY, mockDatabase } from '@core/testUtils/mocks';
-import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
+import { createMockConfluxRpc, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { AssetType, type EvmRpcTransactionRequest, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
+import { MAX_EPOCH_NUMBER_OFFSET_IN_CORE } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
 import type { Address as Base32Address } from 'cive';
 import { base32AddressToHex, hexAddressToBase32 } from 'cive/utils';
+import { Transaction } from 'ethers';
 import { Container } from 'inversify';
 import { ChainStatusService } from '../chain/ChainStatusService';
 import { SigningHistoryService } from '../signing/SigningHistoryService';
@@ -558,7 +562,7 @@ describe('TransactionService', () => {
     expect(estimate.gasLimit).toBe('0x5248');
     expect(estimate.pricing.kind).toBe('eip1559');
     expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
-    expect(estimate.nonce).toBe(0);
+    expect(estimate.nonce).toBeUndefined();
   });
 
   it('keeps Core Space gas and storage estimates compatible with the legacy signer even when blocks have a base fee', async () => {
@@ -590,7 +594,7 @@ describe('TransactionService', () => {
     expect(estimate.storageLimit).toBe('0x40');
     expect(estimate.pricing.kind).toBe('legacy');
     expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
-    expect(estimate.nonce).toBe(0);
+    expect(estimate.nonce).toBeUndefined();
   });
 
   it('dispatches hardware signing abort event when caller aborts via signal', async () => {
@@ -895,6 +899,54 @@ describe('TransactionService', () => {
     expect(outbound!.isLocalAccount).toBe(false);
 
     expect(peers[0].lastUsedAt).toBeGreaterThanOrEqual(peers[1].lastUsedAt);
+  });
+
+  it('shares EVM nonces across sends and fills the gap left by a rejected broadcast', async () => {
+    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
+    const endpoints = new EndpointManager();
+    endpoints.setEndpoint(network.id, 'https://rpc.example');
+    const provider = createChainProvider(network, endpoints);
+    chainRegistry.register(provider);
+    const from = provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY);
+    const { address } = await createTestAccount(database, { network, assetRule, address: from });
+    jest.spyOn(provider, 'getNonce').mockResolvedValue(7);
+    jest.spyOn(provider, 'estimateFee').mockResolvedValue({ chainType: network.networkType, gasLimit: '0x5208', gasPrice: '0x1', estimatedTotal: '0x5208' });
+    const firstBroadcast = Promise.withResolvers<never>();
+    const broadcast = jest
+      .spyOn(provider, 'broadcastTransaction')
+      .mockReturnValueOnce(firstBroadcast.promise)
+      .mockImplementation(async (tx) => tx.hash);
+
+    const to = '0x0000000000000000000000000000000000000001';
+    const addressId = address.id;
+    const send = () => service.sendNative({ addressId, to, amount: '1', assetType: AssetType.Native, assetDecimals: 18 });
+    const concurrent = [send(), service.sendDappTransaction({ addressId, request: { from, to } })];
+    await Promise.race(concurrent);
+    firstBroadcast.reject(new Error('rejected'));
+    await Promise.allSettled(concurrent);
+
+    await send();
+    await send();
+    expect(broadcast.mock.calls.map(([tx]) => Transaction.from(tx.rawTransaction).nonce)).toEqual([7, 8, 7, 9]);
+  });
+
+  it('releases a pending Core Space nonce only after its epoch expires', async () => {
+    const { network, address } = await createTestAccount(database);
+    const provider = new StubChainProvider(network);
+    chainRegistry.register(provider);
+    const rpc = createMockConfluxRpc();
+    jest.spyOn(provider.rpc, 'request').mockImplementation(rpc.request);
+
+    const addressId = address.id;
+    const to = address.address;
+    const quoteAt = (epoch: bigint) => {
+      rpc.responses.cfx_epochNumber = `0x${epoch.toString(16)}`;
+      return service.estimateGasPricing({ addressId, tx: { to } });
+    };
+
+    await service.sendNative({ addressId, to, amount: '1', assetType: AssetType.Native, assetDecimals: 18 });
+    await expect(quoteAt(MAX_EPOCH_NUMBER_OFFSET_IN_CORE)).resolves.toMatchObject({ nonce: 1 });
+    await expect(quoteAt(MAX_EPOCH_NUMBER_OFFSET_IN_CORE + 1n)).resolves.toMatchObject({ nonce: 0 });
   });
 
   it('records the submitted DApp transaction and its source even if the nonce RPC is unavailable', async () => {

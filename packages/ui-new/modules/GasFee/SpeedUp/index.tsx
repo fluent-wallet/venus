@@ -117,7 +117,7 @@ const SpeedUp: React.FC<StackScreenProps<typeof SpeedUpStackName>> = ({ navigati
 
   const [error, setError] = useState<{ type?: string; message: string } | null>(null);
 
-  const estimateRes = usePollingGasEstimateAndNonce(txHalf, true, addressId);
+  const estimateRes = usePollingGasEstimateAndNonce(txHalf, false, addressId);
   const estimateCurrentGasPrice = estimateRes?.gasPrice ?? null;
 
   const higherGasSetting = useMemo(
@@ -327,11 +327,11 @@ const SpeedUp: React.FC<StackScreenProps<typeof SpeedUpStackName>> = ({ navigati
             estimateCurrentGasPrice={estimateCurrentGasPrice}
           />
         )}
-        {estimateRes && (
+        {ctx && estimateRes && (
           <CustomizeAdvanceSetting
             isOpen={showCustomizeAdvanceSetting}
             customizeAdvanceSetting={customizeAdvanceSetting}
-            estimateNonce={ctx?.payload.nonce ?? 0}
+            estimateNonce={ctx.payload.nonce}
             estimateGasLimit={estimateRes.gasLimit}
             onConfirm={setCustomizeAdvanceSetting}
             onClose={() => setShowCustomizeAdvanceSetting(false)}

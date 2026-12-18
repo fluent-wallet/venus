@@ -16,7 +16,7 @@ interface Props {
   isOpen: boolean;
   customizeAdvanceSetting: Partial<AdvanceSetting> | null;
   estimateGasLimit: string;
-  estimateNonce: number;
+  estimateNonce?: number;
   onConfirm: (customizeAdvanceSetting: Partial<AdvanceSetting>) => void;
   onClose: () => void;
   nonceDisabled?: boolean;
@@ -58,7 +58,7 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
   } = useForm<FormData>({
     defaultValues: {
       gasLimit: new Decimal(customizeAdvanceSetting?.gasLimit ?? estimateGasLimit).toString(),
-      nonce: String(customizeAdvanceSetting?.nonce ?? estimateNonce),
+      nonce: String(customizeAdvanceSetting?.nonce ?? estimateNonce ?? ''),
     },
     mode: 'onChange',
   });
