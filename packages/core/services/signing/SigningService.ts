@@ -15,8 +15,8 @@ import { AUTH_REASON, type AuthReason } from '@core/modules/auth/reasons';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { EvmSignMessageParameters, EvmSignTypedDataParameters } from '@core/services/transaction/dappTypes';
 import { VaultService } from '@core/services/vault';
-import { HardwareSigner, SoftwareSigner } from '@core/signers';
-import type { HardwareOperationError, ISigner } from '@core/types';
+import { SoftwareSigner } from '@core/signers';
+import type { HardwareOperationError, IHardwareSigner, ISigner } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
 import { getBytes, hexlify, Signature, SigningKey, toUtf8Bytes, Wallet } from 'ethers';
 import { inject, injectable, optional } from 'inversify';
@@ -113,12 +113,10 @@ export class SigningService {
       });
 
       const result = await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: signer.getChainType(),
         payload: {
           payloadKind: 'message',
           messageKind: 'personal',
-          chainType: signer.getChainType(),
+          chainType: network.networkType,
           message: messageHex,
         },
       });
@@ -198,13 +196,11 @@ export class SigningService {
       });
 
       const result = await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: signer.getChainType(),
         payload: {
           ...params.request.typedData,
           payloadKind: 'message',
           messageKind: 'typedData',
-          chainType: signer.getChainType(),
+          chainType: network.networkType,
         },
       });
 
@@ -262,7 +258,7 @@ export class SigningService {
     }
   }
 
-  private async resolveHardwareSigner(address: Address, hardwareId: string | undefined): Promise<HardwareSigner> {
+  private async resolveHardwareSigner(address: Address, hardwareId: string | undefined): Promise<IHardwareSigner> {
     const adapter = this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM, hardwareId) ?? this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM);
     if (!adapter) {
       throw new Error('No BSIM hardware wallet adapter is registered.');
@@ -270,14 +266,10 @@ export class SigningService {
 
     const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
     if (!chain) throw new Error(`Chain ${address.caip2ChainId} is not registered.`);
-    const derivationPath = address.derivationPath;
-    if (!derivationPath) {
-      throw new Error('Hardware account derivation path is missing.');
-    }
 
     await adapter.connect({ deviceIdentifier: hardwareId });
-    const hardwareAddress = await adapter.deriveAddress(derivationPath, chain.networkType);
-    if (chain.getAddressComparisonKey(hardwareAddress) !== chain.getAddressComparisonKey(address.address)) {
+    const signer = await adapter.getSigner(address.address, chain.networkType);
+    if (!signer) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
         message: 'Hardware key does not control the selected address.',
@@ -285,11 +277,7 @@ export class SigningService {
       });
     }
 
-    return new HardwareSigner({
-      wallet: adapter,
-      derivationPath,
-      chainType: chain.networkType,
-    });
+    return signer;
   }
 
   private createRequestId(): string {

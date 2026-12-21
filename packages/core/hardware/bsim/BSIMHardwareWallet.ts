@@ -1,35 +1,27 @@
-import { hashTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
 import type {
-  EvmUnsignedTransactionPayload,
+  Address,
+  ChainType,
   HardwareAccount,
   HardwareConnectOptions,
   HardwareOperationOptions,
-  HardwareSignResult,
   HardwareWalletCapabilities,
+  Hex,
   IBSIMWallet,
-  SigningContext,
-  SigningPayload,
+  IHardwareSigner,
 } from '@core/types';
-import type { Address, ChainType, Hash } from '@core/types/chain';
 import { NetworkType } from '@core/utils/consts';
-import { getBytes, hashMessage, keccak256, Signature, Transaction } from 'ethers';
-import type { Hex } from 'ox/Hex';
 import { Platform } from 'react-native';
-import {
-  CoinTypes,
-  createAsyncQueue,
-  createWallet,
-  DEFAULT_SIGNATURE_ALGORITHM,
-  type DeriveKeyParams,
-  getDefaultSignatureAlgorithm,
-  type PubkeyRecord,
-  type Wallet,
-  type WalletOptions,
-} from 'react-native-bsim';
-import { BSIM_ACCOUNT_LIMIT, BSIM_ERROR_CANCEL, EVM_CHAIN_ERROR, EVM_COIN_TYPE } from './constants';
+import { createAsyncQueue, createWallet, type DeriveKeyParams, type PubkeyRecord, type Wallet, type WalletOptions } from 'react-native-bsim';
+import { BSIM_ACCOUNT_LIMIT, BSIM_ERROR_CANCEL, EVM_CHAIN_ERROR } from './constants';
 import { assertAbortable, BSIMHardwareError, createAbortError, normalizeError as normalizeErrorUtil } from './errors';
+import * as ethereum from './ethereum';
 import type { BSIMAdapterOptions, RetryOptions } from './types';
-import { convertBSIMRecordToAccount, filterAndSortBSIMRecords, parseDerivationPathIndex, parseHex, resolveRecoveryParam, trimDerivationPath } from './utils';
+import { type BSIMPublicKey, parsePublicKey } from './utils';
+
+function getChain(chainType: ChainType) {
+  if (chainType === NetworkType.Ethereum) return ethereum;
+  throw new BSIMHardwareError('CHAIN_UNSUPPORTED', EVM_CHAIN_ERROR, { chainType });
+}
 
 /**
  * Returns default retry timeout based on platform
@@ -117,157 +109,66 @@ export class BSIMHardwareWallet implements IBSIMWallet {
     return this.capabilities;
   }
 
-  async listAccounts(chainType: ChainType): Promise<HardwareAccount[]> {
-    this.guardChain(chainType);
-    await this.ensureHardwareReady();
-    return this.listAccountsUnsafe();
+  private async listPublicKeys(coinType: number): Promise<BSIMPublicKey[]> {
+    const records = await this.runSdkCall((wallet) => wallet.exportPubkeys());
+
+    // Slot zero is reserved. Other coins can occupy slots between accounts.
+    return records
+      .filter((record) => record.index > 0 && record.coinType === coinType)
+      .sort((a, b) => a.index - b.index)
+      .map(parsePublicKey);
   }
 
-  /**
-   * Lists accounts without hardware readiness check.
-   * INTERNAL USE ONLY: Caller must ensure hardware is ready before calling.
-   */
-  private async listAccountsUnsafe(signal?: AbortSignal): Promise<HardwareAccount[]> {
-    const records = await this.runSdkCall((wallet) => wallet.exportPubkeys(), signal);
-    return filterAndSortBSIMRecords(records).map(({ record, normalizedIndex }) => convertBSIMRecordToAccount(record, normalizedIndex));
+  async listAccounts(chainType: ChainType): Promise<HardwareAccount[]> {
+    const chain = getChain(chainType);
+    await this.ensureHardwareReady();
+    const keys = await this.listPublicKeys(chain.keyParams.coinType);
+    return keys.map(chain.toAccount);
   }
 
   async deriveAccount(targetIndex: number, chainType: ChainType): Promise<HardwareAccount> {
-    this.guardChain(chainType);
+    const chain = getChain(chainType);
     if (targetIndex >= BSIM_ACCOUNT_LIMIT) {
       throw new BSIMHardwareError('ACCOUNT_LIMIT', `BSIM only supports ${BSIM_ACCOUNT_LIMIT} accounts.`);
     }
+
     await this.ensureHardwareReady();
-    const accounts = await this.listAccountsUnsafe();
-    const existing = accounts.find((account) => account.index === targetIndex);
-    if (existing) {
-      return existing;
+    let keys = await this.listPublicKeys(chain.keyParams.coinType);
+    if (targetIndex >= keys.length) {
+      for (let index = keys.length; index <= targetIndex; index++) {
+        await this.runSdkCall((wallet) => wallet.deriveKey(chain.keyParams));
+      }
+      keys = await this.listPublicKeys(chain.keyParams.coinType);
     }
 
-    // Sequentially derive additional accounts until we reach target index
-    let currentMax = Math.max(-1, ...accounts.map((account) => account.index));
-    while (currentMax < targetIndex) {
-      await this.runSdkCall((wallet) => wallet.deriveKey(this.buildDeriveParams()));
-      currentMax += 1;
-    }
-
-    const updatedAccounts = await this.listAccountsUnsafe();
-    const targetAccount = updatedAccounts.find((account) => account.index === targetIndex);
-    if (!targetAccount) {
+    const key = keys[targetIndex];
+    if (!key) {
       throw new BSIMHardwareError('ACCOUNT_NOT_FOUND', `Unable to locate BSIM account at index ${targetIndex}.`);
     }
-    return targetAccount;
+    return chain.toAccount(key, targetIndex);
   }
 
-  async deriveAddress(path: string, chainType: ChainType): Promise<Address> {
-    const account = await this.resolveAccountForPath(path, chainType);
-    return account.address;
+  async getSigner(address: Address, chainType: ChainType): Promise<IHardwareSigner | null> {
+    const chain = getChain(chainType);
+    const wallet = this.requireWallet();
+    const keys = await this.listPublicKeys(chain.keyParams.coinType);
+
+    return chain.createSigner(address, keys, (key, digest, signal) => this.signDigest(wallet, key, digest, signal));
   }
 
-  async sign(context: SigningContext): Promise<HardwareSignResult> {
-    this.guardChain(context.chainType);
-    await this.ensureHardwareReady(context.signal);
-    await this.verifyBpinGracefully(context.signal);
-    const account = await this.resolveAccountForPath(context.derivationPath, context.chainType, context.signal);
-    const payload = context.payload;
-    const signal = context.signal;
+  private async signDigest(wallet: Wallet, { coinType, index }: BSIMPublicKey, digest: Hex, signal?: AbortSignal) {
+    // A card slot belongs to the device that exported the key.
+    if (wallet !== this.requireWallet()) throw createAbortError();
+    await this.verifyBpinGracefully(signal);
 
-    switch (payload.payloadKind) {
-      case 'transaction':
-        return this.signTransactionPayload(payload.unsignedTx, account, context, signal);
-      case 'message':
-        if (payload.messageKind === 'personal') {
-          return this.signPersonalMessage(payload.message, account, signal);
-        }
-        return this.signTypedData(payload, account, signal);
-      case 'raw':
-        return this.signRawMessage(payload.data, account, signal);
-      default:
-        throw new BSIMHardwareError('UNSUPPORTED_PAYLOAD', 'Unsupported signing payload.');
-    }
-  }
-
-  private async signTransactionPayload(
-    unsignedTx: EvmUnsignedTransactionPayload,
-    account: HardwareAccount,
-    context: SigningContext,
-    signal?: AbortSignal,
-  ): Promise<HardwareSignResult> {
-    const tx = Transaction.from({ ...unsignedTx, from: undefined });
-    const digest = tx.unsignedHash;
-    const signature = await this.requestSignature(digest, account, signal);
-
-    tx.signature = Signature.from(signature);
-    const rawTransaction = tx.serialized as Hex;
-    const hash = keccak256(rawTransaction) as Hash;
-
-    return {
-      resultType: 'rawTransaction',
-      chainType: context.chainType,
-      rawTransaction,
-      hash,
-    };
-  }
-
-  private async signPersonalMessage(message: string, account: HardwareAccount, signal?: AbortSignal): Promise<HardwareSignResult> {
-    const isHexBytes = message.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(message);
-    if (!isHexBytes) {
-      throw new BSIMHardwareError('INVALID_HEX_FORMAT', 'Personal sign message must be a 0x-prefixed hex string.');
-    }
-
-    const digest = hashMessage(getBytes(message)) as Hex;
-    const signature = await this.requestSignature(digest, account, signal);
-
-    return {
-      resultType: 'signature',
-      chainType: NetworkType.Ethereum,
-      r: signature.r,
-      s: signature.s,
-      v: signature.v,
-      digest,
-    };
-  }
-
-  private async signTypedData(
-    payload: Extract<SigningPayload, { payloadKind: 'message'; messageKind: 'typedData' }>,
-    account: HardwareAccount,
-    signal?: AbortSignal,
-  ): Promise<HardwareSignResult> {
-    const digest = hashTypedDataV4(payload);
-    const signature = await this.requestSignature(digest, account, signal);
-    const serialized = Signature.from(signature).serialized;
-    return {
-      resultType: 'typedSignature',
-      chainType: NetworkType.Ethereum,
-      signature: serialized,
-    };
-  }
-
-  private async signRawMessage(data: Hex, account: HardwareAccount, signal?: AbortSignal): Promise<HardwareSignResult> {
-    const digest = this.normalizeDigest(data);
-    const signature = await this.requestSignature(digest, account, signal);
-    return {
-      resultType: 'signature',
-      chainType: NetworkType.Ethereum,
-      r: signature.r,
-      s: signature.s,
-      v: signature.v,
-      digest,
-    };
-  }
-
-  private async resolveAccountForPath(path: string, chainType: ChainType, signal?: AbortSignal): Promise<HardwareAccount> {
-    this.guardChain(chainType);
-    const accounts = await this.listAccountsUnsafe(signal);
-    const normalizedTargetPath = trimDerivationPath(path);
-    const match = accounts.find((item) => (item.derivationPath ? trimDerivationPath(item.derivationPath) === normalizedTargetPath : false));
-    if (!match) {
-      throw new BSIMHardwareError('ACCOUNT_NOT_FOUND', `No BSIM account at derivation path ${path}`);
-    }
-    if (!match.publicKey) {
-      throw new BSIMHardwareError('MISSING_PUBKEY', 'BSIM account is missing public key information.');
-    }
-    return match;
+    return this.retryWithTimeout(
+      () =>
+        this.runSdkCall((current) => {
+          if (current !== wallet) throw createAbortError();
+          return current.signMessage({ hash: digest, coinType, index });
+        }, signal),
+      { signal },
+    );
   }
 
   private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -338,49 +239,10 @@ export class BSIMHardwareWallet implements IBSIMWallet {
     throw new BSIMHardwareError(code, `Operation timed out after ${timeoutMs}ms: ${originalMessage}`);
   }
 
-  /**
-   * Requests a signature from the BSIM card with automatic retry on failure.
-   * Retries every 1 second until timeout (Android: 30s, iOS: 60s).
-   */
-  private async requestSignature(digest: string, account: HardwareAccount, signal?: AbortSignal): Promise<{ r: Hex; s: Hex; v: number }> {
-    if (!account.publicKey) {
-      throw new BSIMHardwareError('MISSING_PUBKEY', 'BSIM account is missing public key information.');
-    }
-    const normalizedHash = this.normalizeDigest(digest);
-
-    const response = await this.retryWithTimeout(
-      () =>
-        this.runSdkCall(
-          (wallet) =>
-            wallet.signMessage({
-              hash: normalizedHash,
-              coinType: EVM_COIN_TYPE,
-              index: this.resolveHardwareIndex(account),
-            }),
-          signal,
-        ),
-      {
-        delayMs: 1000,
-        signal,
-      },
-    );
-
-    const { v, s } = resolveRecoveryParam(normalizedHash, response.r, response.s, account.publicKey, account.address);
-    return {
-      r: `0x${parseHex(response.r)}` as Hex,
-      s: `0x${s}` as Hex,
-      v,
-    };
-  }
-
-  private normalizeDigest(digest: string): Hex {
-    const normalized = digest.startsWith('0x') ? digest : `0x${digest}`;
-    return normalized as Hex;
-  }
-
   async verifyBpin(options?: HardwareOperationOptions): Promise<void> {
-    await this.ensureHardwareReady(options?.signal);
-    await this.runSdkCall((wallet) => wallet.verifyBpin(), options?.signal);
+    const wallet = await this.ensureHardwareReady(options?.signal);
+    if (wallet !== this.wallet) throw createAbortError();
+    await this.runSdkCall((current) => current.verifyBpin(), options?.signal);
   }
 
   async updateBpin(options?: HardwareOperationOptions): Promise<'ok'> {
@@ -425,19 +287,6 @@ export class BSIMHardwareWallet implements IBSIMWallet {
     await this.runSdkCall((wallet) => wallet.deriveKey(params), options?.signal);
   }
 
-  private guardChain(chainType: ChainType): asserts chainType is NetworkType.Ethereum {
-    if (chainType !== NetworkType.Ethereum) {
-      throw new BSIMHardwareError('CHAIN_UNSUPPORTED', EVM_CHAIN_ERROR, { chainType });
-    }
-  }
-
-  private buildDeriveParams(): DeriveKeyParams {
-    return {
-      coinType: EVM_COIN_TYPE,
-      algorithm: getDefaultSignatureAlgorithm(CoinTypes.ETHEREUM) ?? DEFAULT_SIGNATURE_ALGORITHM,
-    };
-  }
-
   private requireWallet(): Wallet {
     if (!this.connected || !this.wallet) {
       throw new BSIMHardwareError('NOT_CONNECTED', 'BSIM wallet has not been connected.');
@@ -455,15 +304,17 @@ export class BSIMHardwareWallet implements IBSIMWallet {
     }
   }
 
-  private async ensureHardwareReady(signal?: AbortSignal): Promise<void> {
-    this.requireWallet();
+  private async ensureHardwareReady(signal?: AbortSignal): Promise<Wallet> {
+    const wallet = this.requireWallet();
     assertAbortable(signal);
     try {
-      await this.runExclusive(() => this.wallet!.getVersion());
+      await this.runExclusive(() => wallet.getVersion());
+      return wallet;
     } catch (error) {
       this.handleOperationError(error);
     }
   }
+
   private resolveConnectTransport(options?: HardwareConnectOptions): 'apdu' | 'ble' {
     if (options?.transport === 'apdu' || options?.transport === 'ble') {
       return options.transport;
@@ -520,14 +371,6 @@ export class BSIMHardwareWallet implements IBSIMWallet {
         this.handleOperationError(error);
       }
     });
-  }
-
-  private resolveHardwareIndex(account: HardwareAccount): number {
-    const path = account.derivationPath;
-    if (!path) {
-      throw new BSIMHardwareError('MISSING_PATH', 'BSIM account derivation path is missing.');
-    }
-    return parseDerivationPathIndex(path);
   }
 
   private normalizeError(error: unknown): BSIMHardwareError {

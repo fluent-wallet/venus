@@ -67,7 +67,7 @@ export interface CreatePrivateKeyVaultInput {
  * - If `accounts` is omitted, VaultService lists existing BSIM accounts and imports only the first one. An empty card is not initialized here.
  */
 export interface CreateBSIMVaultInput {
-  accounts?: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>;
+  accounts?: Array<Pick<HardwareAccount, 'index' | 'publicKey'>>;
   hardwareDeviceId?: string;
   connectOptions?: HardwareConnectOptions;
   /**

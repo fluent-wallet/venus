@@ -73,7 +73,7 @@ describe('vault service hooks', () => {
   it.each([
     ['useCreateHDVault', useCreateHDVault, () => [{ password: 'p' }]],
     ['useCreatePrivateKeyVault', useCreatePrivateKeyVault, () => [{ privateKey: '0x1', password: 'p' }]],
-    ['useCreateBSIMVault', useCreateBSIMVault, () => [{ accounts: [{ index: 0, publicKey: '0xabc', derivationPath: "m/44'/60'/0'/0/0" }] }]],
+    ['useCreateBSIMVault', useCreateBSIMVault, () => [{ accounts: [{ index: 0, publicKey: '0xabc' }] }]],
     ['useCreatePublicAddressVault', useCreatePublicAddressVault, () => [{ caip2ChainId: 'eip155:1', address: '0xabc' }]],
     ['useDeleteVault', useDeleteVault, () => ['vault_1']],
   ])('%s invalidates vault + account + group caches', async (label, hookFactory, argsFactory) => {

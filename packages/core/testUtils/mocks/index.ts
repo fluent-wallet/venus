@@ -13,5 +13,5 @@ export {
   DEFAULT_TEST_NFT_721_CONTRACT,
 } from './chainProviders';
 export { createPassthroughTestCryptoTool, createStrictTestCryptoTool } from './cryptoTool';
-export { createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY } from './hardware';
+export { createMockHardwareSigner, createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY } from './hardware';
 export { createSilentLogger } from './logger';

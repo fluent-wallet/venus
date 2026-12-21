@@ -19,7 +19,7 @@ export interface Params {
   hidden?: boolean;
   selected?: boolean;
   publicKey?: Hex;
-  derivationPath?: string;
+  derivationPath?: string | null;
   caip2ChainId?: string;
   index?: number;
   vaultData?: string;
@@ -52,7 +52,11 @@ export class AddAccountMethod {
     const accountAddresses = await Promise.all(
       networks.map(async (network) => {
         const chain = createChainProvider(network);
-        if (_vault.type === VaultType.Hardware || _vault.type === VaultType.BSIM) {
+        if (_vault.type === VaultType.BSIM) {
+          if (!publicKey) throw new Error('BSIM public key is required.');
+          return { address: chain.getAddressFromPublicKey(publicKey), derivationPath: null };
+        }
+        if (_vault.type === VaultType.Hardware) {
           if (!publicKey || !derivationPath) throw new Error('Hardware public key and derivation path are required.');
           return { address: chain.getAddressFromPublicKey(publicKey), derivationPath };
         }

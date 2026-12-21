@@ -4,7 +4,6 @@ import { createChainProvider } from '@core/chains/createChainProvider';
 import type { Database } from '@core/database';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import { CORE_IDENTIFIERS } from '@core/di';
-import { TX_SIGN_ADDRESS_MISMATCH } from '@core/errors';
 import { HARDWARE_WALLET_TYPES } from '@core/hardware/bsim/constants';
 import { HardwareWalletRegistry } from '@core/hardware/HardwareWalletRegistry';
 import type { AuthService } from '@core/modules/auth';
@@ -13,7 +12,7 @@ import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
 import { VaultService } from '@core/services/vault';
 import { SoftwareSigner } from '@core/signers';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
-import { createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY, mockDatabase } from '@core/testUtils/mocks';
+import { createMockHardwareSigner, createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY, mockDatabase } from '@core/testUtils/mocks';
 import { verifyMessage, verifyTypedData, Wallet } from 'ethers';
 import { Container } from 'inversify';
 import { SigningService } from './SigningService';
@@ -136,11 +135,9 @@ describe('SigningService', () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Ethereum Sepolia', selected: true });
     const chain = createChainProvider(network);
     container.get(ChainRegistry).register(chain);
-    const savedPath = "m/44'/60'/0'/0/7";
     const { account, address } = await createTestAccount(database, {
       vaultType: VaultType.BSIM,
       address: chain.getAddressFromPublicKey(MOCK_HARDWARE_PUBLIC_KEY),
-      derivationPath: savedPath,
       network,
       assetRule,
     });
@@ -150,8 +147,9 @@ describe('SigningService', () => {
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/failed', (payload) => failed.push(payload));
 
-    const adapter = createMockHardwareWallet();
-    adapter.sign.mockRejectedValue({ code: 'HARDWARE_FAIL', message: 'Hardware failed.' });
+    const signer = createMockHardwareSigner();
+    const adapter = createMockHardwareWallet(signer);
+    signer.signWithHardware.mockRejectedValue({ code: 'HARDWARE_FAIL', message: 'Hardware failed.' });
     hardwareRegistry.register(HARDWARE_WALLET_TYPES.BSIM, undefined, adapter);
 
     await expect(
@@ -164,9 +162,6 @@ describe('SigningService', () => {
         },
       }),
     ).rejects.toMatchObject({ code: 'HARDWARE_FAIL', message: 'Hardware failed.' });
-    expect(adapter.deriveAddress).toHaveBeenCalledWith(savedPath, network.networkType);
-    expect(adapter.deriveAccount).not.toHaveBeenCalled();
-    expect(adapter.sign).toHaveBeenCalledWith(expect.objectContaining({ derivationPath: savedPath }));
 
     expect(started).toHaveLength(1);
     expect(started[0]).toMatchObject({
@@ -185,9 +180,5 @@ describe('SigningService', () => {
         message: 'Hardware failed.',
       },
     });
-
-    adapter.deriveAddress.mockResolvedValue('0x0000000000000000000000000000000000000001');
-    await expect(service.getSigner(account.id, address.id)).rejects.toMatchObject({ code: TX_SIGN_ADDRESS_MISMATCH });
-    expect(adapter.sign).toHaveBeenCalledTimes(1);
   });
 });

@@ -304,7 +304,7 @@ describe('AccountService hardware accounts', () => {
       chainType: NetworkType.Ethereum,
       address: DEFAULT_HEX_ADDRESS,
       publicKey: MOCK_HARDWARE_PUBLIC_KEY,
-      derivationPath: `m/44'/60'/0'/0/${index + 2}`,
+      derivationPath: null,
     }));
 
     adapter.listAccounts.mockResolvedValue(deviceAccounts);
@@ -312,7 +312,7 @@ describe('AccountService hardware accounts', () => {
     hardwareRegistry.register(HARDWARE_WALLET_TYPES.BSIM, 'mock-device', adapter);
 
     const vault = await vaultService.createBSIMVault({
-      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
+      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY }],
       hardwareDeviceId: 'mock-device',
     });
 
@@ -338,7 +338,7 @@ describe('AccountService hardware accounts', () => {
 
     expect(previews.map((item) => item.index)).toEqual([0, 1, 2, 3]);
     expect(adapter.connect).toHaveBeenCalledTimes(connectCount + 1);
-    expect(preview.derivationPath).toBe("m/44'/60'/0'/0/5");
+    expect(preview.derivationPath).toBeNull();
     expect(await database.get<Account>(TableName.Account).query().fetchCount()).toBe(3);
 
     await expect(accountService.importBsimAccounts({ accountGroupId: vault.accountGroupId, indexes: [3, 4] })).rejects.toThrow(
@@ -369,10 +369,6 @@ describe('AccountService hardware accounts', () => {
     const newOnes = all.filter((account) => account.index > 0);
     expect(newOnes.every((account) => account.selected === false)).toBe(true);
     expect(newOnes.sort((a, b) => a.index - b.index).map((account) => account.nickname)).toEqual(['Account - 2', 'Account - 3', 'Account - 4']);
-    for (const account of newOnes) {
-      const addresses = await account.addresses.fetch();
-      expect(addresses.map((address) => address.derivationPath)).toEqual([`m/44'/60'/0'/0/${account.index + 2}`]);
-    }
 
     expect(adapter.deriveAccount).not.toHaveBeenCalled();
   });

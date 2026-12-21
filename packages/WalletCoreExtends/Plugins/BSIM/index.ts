@@ -1,4 +1,3 @@
-import { buildDerivationPath } from '@core/hardware/bsim/utils/accountUtils';
 import { parseUncompressedPublicKey } from '@core/hardware/bsim/utils/hexUtils';
 import { canonicalizeSecp256k1SignatureS } from '@core/utils/secp256k1';
 import type { Plugin } from '@core/WalletCore/Plugins';
@@ -420,7 +419,7 @@ export class BSIMPluginClass implements Plugin {
         index: item.index,
         coinType: item.coinType,
         publicKey: parseUncompressedPublicKey(item.key),
-        derivationPath: buildDerivationPath(item.index),
+        derivationPath: null,
       }))
       .sort((itemA, itemB) => itemA.index - itemB.index)
       .map((item, index) => ({ ...item, index }));

@@ -18,14 +18,10 @@ export interface ISoftwareSigner {
 
 export interface IHardwareSigner {
   readonly type: 'hardware';
-  getDerivationPath(): string;
-  getChainType(): ChainType;
   signWithHardware(context: SigningContext): Promise<HardwareSignResult>;
 }
 
 export interface SigningContext {
-  derivationPath: string;
-  chainType: ChainType;
   payload: SigningPayload;
   signal?: AbortSignal;
 }
@@ -34,7 +30,7 @@ export interface HardwareAccount {
   index: number;
   address: Address;
   chainType: ChainType;
-  derivationPath: string;
+  derivationPath: string | null;
   publicKey: Hex;
 }
 
@@ -73,9 +69,7 @@ export interface IHardwareWallet {
 
   listAccounts(chainType: ChainType): Promise<HardwareAccount[]>;
   deriveAccount(index: number, chainType: ChainType): Promise<HardwareAccount>;
-  deriveAddress(path: string, chainType: ChainType): Promise<Address>;
-
-  sign(context: SigningContext): Promise<HardwareSignResult>;
+  getSigner(address: Address, chainType: ChainType): Promise<IHardwareSigner | null>;
   getCapabilities(): HardwareWalletCapabilities;
 }
 
@@ -97,12 +91,7 @@ export type SigningPayload =
       payloadKind: 'message';
       messageKind: 'typedData';
       chainType: ChainType;
-    } & EvmTypedDataV4)
-  | {
-      payloadKind: 'raw';
-      chainType: ChainType;
-      data: Hex;
-    };
+    } & EvmTypedDataV4);
 
 export type HardwareOperationError = {
   code: string;

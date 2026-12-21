@@ -25,10 +25,9 @@ import type { RuntimeConfig } from '@core/runtime/types';
 import { AssetDiscoveryRegistry, AssetService } from '@core/services/asset';
 import { NetworkService } from '@core/services/network/NetworkService';
 import { SigningService } from '@core/services/signing';
-import { HardwareSigner } from '@core/signers';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import {
-  createMockHardwareWallet,
+  createMockHardwareSigner,
   createSilentLogger,
   DEFAULT_PRIVATE_KEY,
   DEFAULT_TEST_NET_20_TOKEN_CONTRACT,
@@ -217,10 +216,10 @@ describe('TransactionService', () => {
     const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
     chainRegistry.register(provider);
 
-    const adapter = createMockHardwareWallet();
-    signingService.getSigner.mockResolvedValue(new HardwareSigner({ wallet: adapter, derivationPath: "m/44'/60'/0'/0/0", chainType: network.networkType }));
+    const signer = createMockHardwareSigner();
+    signingService.getSigner.mockResolvedValue(signer);
 
-    return { account, address, network, provider, adapter };
+    return { account, address, network, signer };
   };
 
   it('sends native transaction and creates Tx records', async () => {
@@ -507,9 +506,9 @@ describe('TransactionService', () => {
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/failed', (payload) => failed.push(payload));
 
-    const { account, address, network, adapter } = await setupHardwareTransaction();
+    const { account, address, network, signer } = await setupHardwareTransaction();
     const error = Object.assign(new Error('boom'), { code: 'HARDWARE_UNAVAILABLE', details: { reason: 'card_missing' } });
-    adapter.sign.mockRejectedValue(error);
+    signer.signWithHardware.mockRejectedValue(error);
 
     await expect(
       service.sendNative({
@@ -614,9 +613,9 @@ describe('TransactionService', () => {
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/aborted', (payload) => aborted.push(payload));
 
-    const { address, adapter } = await setupHardwareTransaction();
+    const { address, signer } = await setupHardwareTransaction();
     const controller = new AbortController();
-    adapter.sign.mockImplementation(async () => {
+    signer.signWithHardware.mockImplementation(async () => {
       controller.abort();
       throw Object.assign(new Error('aborted'), { code: 'CANCEL' });
     });

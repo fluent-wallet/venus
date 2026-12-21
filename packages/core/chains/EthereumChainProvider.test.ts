@@ -336,8 +336,6 @@ describe('EthereumChainProvider', () => {
     const provider = createProvider();
     const hardwareSigner = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'typedSignature',
         chainType: NetworkType.Ethereum,
@@ -382,8 +380,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'signature',
         chainType: NetworkType.Ethereum,
@@ -580,8 +576,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'rawTransaction',
         chainType: NetworkType.Ethereum,
@@ -608,8 +602,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'signature',
         chainType: NetworkType.Ethereum,

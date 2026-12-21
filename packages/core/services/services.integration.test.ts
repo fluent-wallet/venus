@@ -13,6 +13,7 @@ import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
+import { BSIMHardwareWallet } from '@core/hardware/bsim';
 import { HARDWARE_WALLET_TYPES } from '@core/hardware/bsim/constants';
 import { HardwareWalletRegistry } from '@core/hardware/HardwareWalletRegistry';
 import {
@@ -26,15 +27,17 @@ import {
   VaultService,
 } from '@core/services';
 import { seedNetwork } from '@core/testUtils/fixtures';
-import { createMockHardwareWallet, createStrictTestCryptoTool, MOCK_HARDWARE_PUBLIC_KEY } from '@core/testUtils/mocks';
-import { DEFAULT_HEX_ADDRESS, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
+import { createStrictTestCryptoTool, DEFAULT_PRIVATE_KEY } from '@core/testUtils/mocks';
+import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { AssetType } from '@core/types';
 import type { CryptoTool } from '@core/types/crypto';
 import { toAccountAddress } from '@core/utils/account';
 import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
 import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { hexAddressToBase32 } from 'cive/utils';
+import { SigningKey, Transaction } from 'ethers';
 import { Container } from 'inversify';
+import type { Wallet as BSIMWallet } from 'react-native-bsim';
 
 const TEST_PASSWORD = 'test-password';
 const FIXED_MNEMONIC = 'test test test test test test test test test test test junk';
@@ -231,25 +234,21 @@ describe('Service integration', () => {
     expect(txPayload.chainId).toBe(network.chainId);
   });
 
-  it('sends native transaction via hardware signer for BSIM vaults', async () => {
+  it('signs a native transfer from the imported BSIM address without a derivation path', async () => {
     const vaultService = container.get(VaultService);
     const txService = container.get(TransactionService);
     const chainRegistry = container.get(ChainRegistry);
     const hardwareRegistry = container.get(HardwareWalletRegistry);
 
-    const mockAdapter = createMockHardwareWallet();
-
-    mockAdapter.listAccounts.mockResolvedValueOnce([
-      {
-        index: 0,
-        chainType: NetworkType.Ethereum,
-        address: DEFAULT_HEX_ADDRESS,
-        publicKey: MOCK_HARDWARE_PUBLIC_KEY,
-        derivationPath: "m/44'/60'/0'/0/7",
-      },
-    ]);
-
-    hardwareRegistry.register(HARDWARE_WALLET_TYPES.BSIM, 'mock-device', mockAdapter);
+    const key = new SigningKey(DEFAULT_PRIVATE_KEY);
+    const card: Partial<BSIMWallet> = {
+      getVersion: async () => '0001',
+      verifyBpin: async () => undefined,
+      exportPubkeys: async () => [{ coinType: 60, index: 7, alg: 1, key: key.publicKey }],
+      signMessage: async ({ hash }) => key.sign(hash),
+    };
+    const adapter = new BSIMHardwareWallet({ walletFactory: () => card as BSIMWallet });
+    hardwareRegistry.register(HARDWARE_WALLET_TYPES.BSIM, 'mock-device', adapter);
 
     const { network: targetNetwork } = await seedNetwork(database, { definitionKey: 'Ethereum Sepolia', selected: false, chainRegistry });
 
@@ -258,26 +257,20 @@ describe('Service integration', () => {
     });
 
     expect(vault.hardwareDeviceId).toBe('mock-device');
-    await vaultService.createBSIMVault({
-      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
-      hardwareDeviceId: 'mock-device',
-    });
 
     const [targetAccount] = await container.get(AccountService).getAccountsByGroup(vault.accountGroupId);
     const targetAddress = await container
       .get(AddressService)
       .getAddressByAccountAndChain({ accountId: targetAccount.id, caip2ChainId: targetNetwork.caip2ChainId });
-    expect(targetAddress).not.toBeNull();
+    const provider = chainRegistry.getByCaip2ChainId(targetNetwork.caip2ChainId);
+    if (!targetAddress || !provider) throw new Error('Missing Sepolia address or provider.');
 
-    const provider = new StubChainProvider({
-      chainId: targetNetwork.chainId,
-      networkType: targetNetwork.networkType,
-    });
-    chainRegistry.clear();
-    chainRegistry.register(provider);
+    jest.spyOn(provider, 'getNonce').mockResolvedValue(0);
+    jest.spyOn(provider, 'estimateFee').mockResolvedValue({ chainType: NetworkType.Ethereum, gasPrice: '0x1', gasLimit: '0x5208', estimatedTotal: '0x5208' });
+    const broadcast = jest.spyOn(provider, 'broadcastTransaction').mockImplementation(async (tx) => tx.hash);
 
     const input: SendTransactionInput = {
-      addressId: targetAddress!.addressId,
+      addressId: targetAddress.addressId,
       to: '0x0000000000000000000000000000000000000002',
       amount: '0.5',
       assetType: AssetType.Native,
@@ -286,9 +279,9 @@ describe('Service integration', () => {
 
     const hash = await txService.sendNative(input);
 
-    expect(hash).toBe('0xhash');
-    expect(mockAdapter.sign).toHaveBeenCalledWith(expect.objectContaining({ derivationPath: "m/44'/60'/0'/0/7" }));
-    expect(mockAdapter.deriveAccount).not.toHaveBeenCalled();
+    const signed = Transaction.from(broadcast.mock.calls[0][0].rawTransaction);
+    expect(signed.from).toBe(targetAddress.address);
+    expect(signed.hash).toBe(hash);
   });
 
   it('queries asset balances via AssetService and ChainRegistry', async () => {

@@ -259,12 +259,11 @@ export class StubChainProvider implements IChainProvider {
     };
   }
 
-  async signTransaction(tx: UnsignedTransaction, signer: ISigner): Promise<SignedTransaction> {
+  async signTransaction(tx: UnsignedTransaction, signer: ISigner, options?: { signal?: AbortSignal }): Promise<SignedTransaction> {
     if (signer.type === 'hardware') {
       const typedTx = tx as ConfluxUnsignedTransaction | EvmUnsignedTransaction;
       await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: this.networkType,
+        signal: options?.signal,
         payload: {
           payloadKind: 'transaction',
           chainType: this.networkType,

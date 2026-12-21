@@ -261,7 +261,7 @@ export class AccountService {
     return hardwareAccounts.map((account) => ({
       index: account.index,
       address: chain.getAddressFromPublicKey(account.publicKey),
-      derivationPath: account.derivationPath,
+      derivationPath: null,
     }));
   }
 
@@ -421,7 +421,7 @@ export class AccountService {
       const account = this.prepareAccount(accountGroup, hardwareAccount.index);
       const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => ({
         address: chain.getAddressFromPublicKey(hardwareAccount.publicKey),
-        derivationPath: hardwareAccount.derivationPath,
+        derivationPath: null,
       }));
       preparedAccounts.push({ account, addresses });
     }

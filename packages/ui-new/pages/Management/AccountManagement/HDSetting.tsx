@@ -172,15 +172,21 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
 
   if (!accountGroup || !currentNetwork) return null;
 
+  const showDerivationPath = accountGroup.vaultType === VaultType.HierarchicalDeterministic;
+
   return (
     <View collapsable={false} style={styles.container}>
       <SheetHeader title={t('account.HDWallet.select.title')} />
       <SheetScrollView>
         <SheetBody>
-          <Text style={[styles.description, { marginTop: 14, color: colors.textSecondary }]}>{t('account.HDWallet.select.pathType')}</Text>
-          <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>BIP44</Text>
-          <Text style={[styles.description, { color: colors.textSecondary }]}>{t('common.index')}</Text>
-          <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>{commonDerivationPath}</Text>
+          {showDerivationPath && (
+            <>
+              <Text style={[styles.description, { marginTop: 14, color: colors.textSecondary }]}>{t('account.HDWallet.select.pathType')}</Text>
+              <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>BIP44</Text>
+              <Text style={[styles.description, { color: colors.textSecondary }]}>{t('common.index')}</Text>
+              <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>{commonDerivationPath}</Text>
+            </>
+          )}
 
           <View style={styles.selectArea}>
             {pageAccounts.map((account) => {
@@ -203,7 +209,7 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
                   <Checkbox checked={isInChoose} showBorder={!isSelected} pointerEvents="none" />
                   <Text style={[styles.accountIndex, { color: colors.textPrimary }]}>{account.index + 1}</Text>
                   <Text style={[styles.accountAddress, { color: colors.textPrimary }]}>{shortenAddress(account.address)}</Text>
-                  <Text style={[styles.acccountPath, { color: colors.textSecondary }]}>{account.derivationPath ?? '--'}</Text>
+                  {showDerivationPath && <Text style={[styles.acccountPath, { color: colors.textSecondary }]}>{account.derivationPath ?? '--'}</Text>}
                 </Pressable>
               );
             })}

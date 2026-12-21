@@ -164,7 +164,7 @@ describe('VaultService', () => {
 
     // Hardware wallet private key export
     const bsimVault = await service.createBSIMVault({
-      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
+      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY }],
     });
     const bsimAddress = await fetchFirstAddressByGroup(bsimVault.accountGroupId);
     await expect(service.getPrivateKey(bsimVault.id, bsimAddress.id, TEST_PASSWORD)).rejects.toThrow(/does not expose a private key/i);
@@ -195,8 +195,8 @@ describe('VaultService', () => {
     await seedNetwork(database, { chainRegistry: container.get(ChainRegistry), selected: true });
 
     const accountsInput = [
-      { index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" },
-      { index: 5, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/7" },
+      { index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY },
+      { index: 5, publicKey: MOCK_HARDWARE_PUBLIC_KEY },
     ];
 
     const vault = await service.createBSIMVault({ accounts: accountsInput, hardwareDeviceId: 'icc-123' });
@@ -225,8 +225,8 @@ describe('VaultService', () => {
 
     hardwareWalletService.connectAndList.mockResolvedValue({
       accounts: [
-        { index: 5, address: '0x763d0F4D817e65ec6ac7224AeA281F1282Edc3B7', publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/9" },
-        { index: 0, address: '0x50bb3047BA3E60Ca750728de9F737085F2Ac2aCD', publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" },
+        { index: 5, address: '0x763d0F4D817e65ec6ac7224AeA281F1282Edc3B7', publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: null },
+        { index: 0, address: '0x50bb3047BA3E60Ca750728de9F737085F2Ac2aCD', publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: null },
       ],
       deviceId: 'icc-xyz',
     });
@@ -240,7 +240,7 @@ describe('VaultService', () => {
     expect(accounts[0]?.index).toBe(0);
     expect(accounts[0]?.selected).toBe(true);
     const address = await fetchFirstAddressByGroup(vault.accountGroupId);
-    expect(address.derivationPath).toBe("m/44'/60'/0'/0/2");
+    expect(address.derivationPath).toBeNull();
   });
 
   it('creates PublicAddress vault and blocks private key export', async () => {
@@ -415,7 +415,7 @@ describe('VaultService', () => {
     await seedNetwork(database, { chainRegistry: container.get(ChainRegistry), selected: true });
 
     await service.createBSIMVault({
-      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
+      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY }],
       password: TEST_PASSWORD,
     });
 
@@ -428,7 +428,7 @@ describe('VaultService', () => {
 
     await service.createHDVault({ mnemonic: FIXED_MNEMONIC, password: 'hd-pass' });
     await service.createBSIMVault({
-      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY, derivationPath: "m/44'/60'/0'/0/2" }],
+      accounts: [{ index: 0, publicKey: MOCK_HARDWARE_PUBLIC_KEY }],
       password: 'bsim-pass',
     });
 

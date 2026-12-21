@@ -166,8 +166,6 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
   ): Promise<SignedTransaction<NetworkType.Ethereum>> {
     const payload = this.resolvePreparedPayload(tx.payload);
     const result = await signer.signWithHardware({
-      derivationPath: signer.getDerivationPath(),
-      chainType: signer.getChainType(),
       payload: {
         payloadKind: 'transaction',
         chainType: tx.chainType,
@@ -222,15 +220,12 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
       return wallet.signMessage(messageBytes);
     } else {
       const result = await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: this.networkType,
         payload: {
           payloadKind: 'message',
           messageKind: 'personal',
           chainType: this.networkType,
           message: hexlify(messageBytes),
         },
-        signal: undefined,
       });
 
       if (result.resultType === 'typedSignature') {

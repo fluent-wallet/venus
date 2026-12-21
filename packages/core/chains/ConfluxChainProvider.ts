@@ -178,8 +178,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
 
   private async signWithHardware(tx: ConfluxUnsignedTransaction, signer: IHardwareSigner): Promise<SignedTransaction<NetworkType.Conflux>> {
     await signer.signWithHardware({
-      derivationPath: signer.getDerivationPath(),
-      chainType: signer.getChainType(),
       payload: {
         payloadKind: 'transaction',
         chainType: tx.chainType,
@@ -291,8 +289,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
       });
     } else {
       await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: this.networkType,
         payload: {
           payloadKind: 'message',
           messageKind: 'personal',

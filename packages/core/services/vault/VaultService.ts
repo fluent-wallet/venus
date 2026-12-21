@@ -298,7 +298,7 @@ export class VaultService {
       const addressRecords: Address[] = [];
 
       for (let idx = 0; idx < accountsToImport.length; idx += 1) {
-        const { index, publicKey, derivationPath } = accountsToImport[idx];
+        const { index, publicKey } = accountsToImport[idx];
 
         const nickname = getGroupedAccountNickname(index);
         const account = this.createAccountRecord(accountGroup, nickname, {
@@ -307,7 +307,7 @@ export class VaultService {
         });
         const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => ({
           address: chain.getAddressFromPublicKey(publicKey),
-          derivationPath,
+          derivationPath: null,
         }));
 
         accountRecords.push(account);

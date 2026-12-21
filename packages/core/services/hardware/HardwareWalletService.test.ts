@@ -77,7 +77,7 @@ describe('HardwareWalletService', () => {
       address: DEFAULT_HEX_ADDRESS,
       chainType: NetworkType.Ethereum,
       publicKey: MOCK_HARDWARE_PUBLIC_KEY,
-      derivationPath: "m/44'/60'/0'/0/2",
+      derivationPath: null,
     };
 
     adapter.listAccounts.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([firstAccount]);
@@ -172,7 +172,7 @@ describe('HardwareWalletService', () => {
         address: DEFAULT_HEX_ADDRESS,
         chainType: NetworkType.Ethereum,
         publicKey: MOCK_HARDWARE_PUBLIC_KEY,
-        derivationPath: "m/44'/60'/0'/0/0",
+        derivationPath: null,
       },
     ]);
 
