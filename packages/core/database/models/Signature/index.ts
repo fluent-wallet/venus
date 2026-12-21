@@ -1,14 +1,14 @@
-import type { DappInfo } from '@core/types/dapp';
-import { Model, type Relation } from '@nozbe/watermelondb';
-import { date, immutableRelation, json, reader, readonly, relation, text, writer } from '@nozbe/watermelondb/decorators';
+import type { Relation } from '@nozbe/watermelondb';
+import { date, immutableRelation, reader, readonly, relation, text, writer } from '@nozbe/watermelondb/decorators';
 import { of } from 'rxjs';
 import TableName from '../../TableName';
 import type { Address } from '../Address';
+import { ModelWithDapp } from '../ModelWithDapp';
 import type { Tx } from '../Tx';
 import type { SignType } from './type';
 
 /** Local signing history for messages and transactions. */
-export class Signature extends Model {
+export class Signature extends ModelWithDapp {
   static table = TableName.Signature;
   static associations = {
     [TableName.Address]: { type: 'belongs_to', key: 'address_id' },
@@ -18,7 +18,6 @@ export class Signature extends Model {
   @text('sign_type') signType!: SignType;
   @text('message') message?: string | null;
   @readonly @date('created_at') createdAt!: Date;
-  @json('dapp', (value) => value ?? null) dapp!: DappInfo | null;
   @immutableRelation(TableName.Address, 'address_id') address!: Relation<Address>;
   /** optional, Relation<Tx | null> */
   @relation(TableName.Tx, 'tx_id') tx!: Relation<Tx>;

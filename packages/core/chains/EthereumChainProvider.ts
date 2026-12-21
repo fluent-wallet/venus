@@ -263,16 +263,7 @@ export class EthereumChainProvider implements IChainProvider<EvmUnsignedTransact
   }
 
   async buildTransaction(params: TransactionParams): Promise<EvmUnsignedTransaction> {
-    const payload = buildTransactionPayload({
-      from: params.from,
-      to: params.to,
-      amount: params.amount,
-      assetType: params.assetType,
-      assetDecimals: params.assetDecimals,
-      chainId: params.chainId,
-      contractAddress: params.contractAddress,
-      nftTokenId: params.nftTokenId,
-    });
+    const payload = buildTransactionPayload(params, this.networkType);
 
     const nonce = await this.resolveNonce(params.from, params.nonce);
 

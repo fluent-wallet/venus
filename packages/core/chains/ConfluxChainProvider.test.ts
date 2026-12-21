@@ -84,7 +84,7 @@ describe('ConfluxChainProvider', () => {
     const verboseAddress = hexAddressToBase32({ hexAddress: SAMPLE_ACCOUNT_HEX as Hex, networkId: TEST_NET_ID, verbose: true });
     expect(provider.parseAddress(verboseAddress)).toBe(SAMPLE_ACCOUNT_BASE32);
     expect(provider.getAddressComparisonKey(verboseAddress)).toBe(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_BASE32));
-    expect(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_HEX)).toBe(provider.getAddressComparisonKey(SAMPLE_ACCOUNT_BASE32));
+    expect(() => provider.getAddressComparisonKey(SAMPLE_ACCOUNT_HEX)).toThrow();
 
     const testnet = createProvider({ netId: 1, chainId: '1' });
     const testnetAddress = hexAddressToBase32({ hexAddress: SAMPLE_ACCOUNT_HEX as Hex, networkId: 1 });

@@ -1,17 +1,17 @@
-import type { DappInfo } from '@core/types/dapp';
 import type { ProcessErrorType } from '@core/utils/eth';
-import { Model, type Query, type Relation } from '@nozbe/watermelondb';
+import type { Query, Relation } from '@nozbe/watermelondb';
 import { children, date, field, immutableRelation, json, reader, readonly, text, writer } from '@nozbe/watermelondb/decorators';
 import { of } from 'rxjs';
 import TableName from '../../TableName';
 import type { Address } from '../Address';
 import type { Asset } from '../Asset';
+import { ModelWithDapp } from '../ModelWithDapp';
 import type { Signature } from '../Signature';
 import type { TxExtra } from '../TxExtra';
 import type { TxPayload } from '../TxPayload';
 import type { ExecutedStatus, Receipt, TxSource, TxStatus } from './type';
 
-export class Tx extends Model {
+export class Tx extends ModelWithDapp {
   static table = TableName.Tx;
   static associations = {
     [TableName.Asset]: { type: 'belongs_to', key: 'asset_id' },
@@ -48,7 +48,6 @@ export class Tx extends Model {
   @field('is_temp_replaced') isTempReplacedByInner?: boolean | null;
   @text('source') source!: TxSource;
   @text('method') method!: string;
-  @json('dapp', (value) => value ?? null) dapp!: DappInfo | null;
   /** optional, Relation<Asset | null> */
   @immutableRelation(TableName.Asset, 'asset_id') asset!: Relation<Asset>;
   @immutableRelation(TableName.Address, 'address_id') address!: Relation<Address>;

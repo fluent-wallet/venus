@@ -7,6 +7,7 @@ import { AssetType, type EvmUnsignedTransaction, type Hex, NetworkType } from '@
 import { Interface, JsonRpcProvider, SigningKey, Transaction, toUtf8Bytes, Wallet } from 'ethers';
 import { EndpointManager } from './EndpointManager';
 import { EthereumChainProvider, type EthereumChainProviderOptions } from './EthereumChainProvider';
+import { decodeTokenTransfer } from './ethereum/tokenTransfer';
 
 jest.mock('ethers', () => {
   const actual = jest.requireActual('ethers');
@@ -407,13 +408,14 @@ describe('EthereumChainProvider', () => {
     await expect(provider.verifyMessage('venus', signature, '0x0000000000000000000000000000000000000000')).resolves.toBe(false);
   });
 
-  it('builds ERC721 transfers and keeps zero value', async () => {
+  it('recovers the ERC721 recipient and token ID from a zero-value transfer', async () => {
     const provider = createProvider();
     const contract = '0x4444444444444444444444444444444444444444';
+    const recipient = '0x5555555555555555555555555555555555555555';
 
     const tx = await provider.buildTransaction({
       from: SAMPLE_ACCOUNT,
-      to: '0x5555555555555555555555555555555555555555',
+      to: recipient,
       chainId: SAMPLE_CHAIN_ID,
       amount: '1',
       assetType: AssetType.ERC721,
@@ -424,7 +426,8 @@ describe('EthereumChainProvider', () => {
 
     expect(tx.payload.to).toBe(contract);
     expect(tx.payload.value).toBe('0x0');
-    expect(tx.payload.data.startsWith('0x23b872dd')).toBe(true);
+    const transfer = decodeTokenTransfer('transferFrom', tx.payload.data);
+    expect(transfer).toMatchObject({ to: recipient, tokenId: '123', value: '1' });
   });
 
   it('builds ERC1155 transfers with token id and amount', async () => {

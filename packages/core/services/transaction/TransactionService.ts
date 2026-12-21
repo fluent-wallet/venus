@@ -1,6 +1,7 @@
 import { ChainRegistry } from '@core/chains';
+import { decodeTokenTransfer } from '@core/chains/tokenTransfer';
 import { getConfluxEpochHeight } from '@core/chains/utils/confluxTransaction';
-import { iface721, iface777, iface1155 } from '@core/contracts';
+import { iface777 } from '@core/contracts';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
 import type { Asset } from '@core/database/models/Asset';
@@ -1002,11 +1003,10 @@ export class TransactionService {
     }
 
     const ownerAddress = await this.findAddress(addressId);
-    const ownerAddressValue = ownerAddress.address;
-    const chain = this.chainRegistry.getByCaip2ChainId(ownerAddress.caip2ChainId);
-    if (!chain) throw new Error(`Chain ${ownerAddress.caip2ChainId} is not registered.`);
+    const network = await this.getNetwork(ownerAddress);
+    const chain = this.getChainProvider(network);
 
-    const ownerComparisonKey = chain.getAddressComparisonKey(ownerAddressValue);
+    const ownerKey = chain.getAddressComparisonKey(ownerAddress.address);
     const [localAddressLookup, txs] = await Promise.all([this.buildLocalAddressLookup(chain), this.createTxQuery(addressId, 'all').fetch()]);
     const transferAssetIds = txs.filter((tx) => tx.method === 'transfer').map((tx) => tx.asset.id);
     const [payloadMap, assetsById] = await Promise.all([this.buildTxPayloadMap(txs), this.loadByIds<Asset>(TableName.Asset, transferAssetIds)]);
@@ -1018,22 +1018,21 @@ export class TransactionService {
         continue;
       }
 
-      const peer = this.resolvePeerAddress(tx, payload, assetsById.get(tx.asset.id) ?? null, ownerAddressValue, ownerComparisonKey, localAddressLookup, chain);
-      if (!peer) {
-        continue;
-      }
+      const display = this.deriveDisplay(network, tx, payload, assetsById.get(tx.asset.id) ?? null);
+      const peer = this.resolveTransferPeer(display, ownerKey, chain);
+      if (!peer) continue;
 
-      const snapshot: RecentlyAddress = {
-        addressValue: peer.addressValue,
+      const lastUsedAt = (tx.sendAt ?? tx.createdAt).getTime();
+      const existing = peers.get(peer.key);
+      if (existing && existing.lastUsedAt >= lastUsedAt) continue;
+
+      const localAddress = localAddressLookup.get(peer.key);
+      peers.set(peer.key, {
+        addressValue: localAddress ?? peer.address,
         direction: peer.direction,
-        isLocalAccount: peer.isLocalAccount,
-        lastUsedAt: peer.lastUsedAt,
-      };
-
-      const existing = peers.get(peer.comparisonKey);
-      if (!existing || snapshot.lastUsedAt > existing.lastUsedAt) {
-        peers.set(peer.comparisonKey, snapshot);
-      }
+        isLocalAccount: localAddress != null,
+        lastUsedAt,
+      });
     }
 
     return Array.from(peers.values())
@@ -1101,60 +1100,14 @@ export class TransactionService {
     return this.loadByIds<TxPayload>(TableName.TxPayload, payloadIds);
   }
 
-  // get peer address by tx
-  private resolvePeerAddress(
-    tx: Tx,
-    payload: TxPayload,
-    asset: Asset | null,
-    ownerAddressValue: string,
-    ownerComparisonKey: string,
-    localAddressLookup: Map<string, string>,
-    chain: IChainProvider,
-  ): { addressValue: string; comparisonKey: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
-    const display = this.deriveDisplay(tx, payload, asset);
+  private resolveTransferPeer({ isTransfer, from, to }: TransactionDisplaySnapshot, ownerKey: string, chain: IChainProvider) {
+    if (!isTransfer || !to) return null;
 
-    if (!display.isTransfer) {
-      return null;
-    }
-
-    const displayFrom = display.from ?? payload.from ?? ownerAddressValue;
-    const displayTo = display.to ?? null;
-    const fromKey = chain.getAddressComparisonKey(displayFrom);
-    const toKey = displayTo ? chain.getAddressComparisonKey(displayTo) : null;
-    const lastUsedAt = tx.sendAt?.getTime() ?? tx.createdAt.getTime();
-
-    if (ownerComparisonKey === fromKey) {
-      return this.buildRecentlyPeerSnapshot(displayTo, 'outbound', localAddressLookup, lastUsedAt, chain);
-    }
-
-    if (toKey && ownerComparisonKey === toKey) {
-      return this.buildRecentlyPeerSnapshot(displayFrom, 'inbound', localAddressLookup, lastUsedAt, chain);
-    }
-
+    const fromKey = from ? chain.getAddressComparisonKey(from) : ownerKey;
+    const toKey = chain.getAddressComparisonKey(to);
+    if (fromKey === ownerKey) return { key: toKey, address: to, direction: 'outbound' } as const;
+    if (toKey === ownerKey && from) return { key: fromKey, address: from, direction: 'inbound' } as const;
     return null;
-  }
-
-  private buildRecentlyPeerSnapshot(
-    peerValue: string | null,
-    direction: 'inbound' | 'outbound',
-    localAddressLookup: Map<string, string>,
-    lastUsedAt: number,
-    chain: IChainProvider,
-  ): { addressValue: string; comparisonKey: string; direction: 'inbound' | 'outbound'; isLocalAccount: boolean; lastUsedAt: number } | null {
-    if (!peerValue) {
-      return null;
-    }
-
-    const localAddressValue = localAddressLookup.get(chain.getAddressComparisonKey(peerValue));
-    const canonicalValue = localAddressValue ?? peerValue;
-
-    return {
-      addressValue: canonicalValue,
-      comparisonKey: chain.getAddressComparisonKey(canonicalValue),
-      direction,
-      isLocalAccount: !!localAddressValue,
-      lastUsedAt,
-    };
   }
 
   private createRequestId(): string {
@@ -1661,7 +1614,12 @@ export class TransactionService {
     };
   }
 
-  private deriveDisplay(tx: Tx, payload: TxPayload, asset: Pick<TransactionAssetSnapshot, 'type' | 'decimals'> | null): TransactionDisplaySnapshot {
+  private deriveDisplay(
+    network: Network,
+    tx: Tx,
+    payload: TxPayload,
+    asset: Pick<TransactionAssetSnapshot, 'type' | 'decimals'> | null,
+  ): TransactionDisplaySnapshot {
     const { method } = tx;
     const { data } = payload;
     const isSend = tx.source === TxSource.SELF;
@@ -1676,18 +1634,19 @@ export class TransactionService {
     };
 
     try {
-      if (method === 'transfer') {
-        const { to, value } = this.decodeTransfer(payload, asset?.type);
+      if (method === 'transfer' && asset?.type === AssetType.Native) {
+        const { value } = payload;
         const amount = isSend && value != null && decimals != null ? { value, decimals } : null;
-        return { ...fallback, to, amount, isTransfer: true };
+        return { ...fallback, amount, isTransfer: true };
       }
 
-      if (!data || data === '0x') return fallback;
+      if (!data || data === '0x') return { ...fallback, isTransfer: method === 'transfer' };
 
-      if (method === 'transferFrom' || method === 'safeTransferFrom') {
-        const { from, to, tokenId, value } = this.decodeNftTransfer(method, data);
-        const amount = isSend ? { value, decimals: 0 } : null;
-        return { from, to, amount, tokenId: isSend ? tokenId : '', isTransfer: true };
+      if (method === 'transfer' || method === 'transferFrom' || method === 'safeTransferFrom') {
+        const { from, to, tokenId, value } = decodeTokenTransfer(network, method, data);
+        const transferDecimals = method === 'transfer' ? decimals : 0;
+        const amount = isSend && transferDecimals != null ? { value, decimals: transferDecimals } : null;
+        return { from: from ?? payload.from, to, amount, tokenId: isSend ? (tokenId ?? '') : '', isTransfer: true };
       }
 
       if (method === 'approve' && !isSend && asset) {
@@ -1705,26 +1664,7 @@ export class TransactionService {
     return fallback;
   }
 
-  private decodeTransfer(payload: TxPayload, assetType?: AssetTypeValue) {
-    const { to, value, data } = payload;
-    if (assetType === AssetType.Native) return { to, value };
-    if (!data || data === '0x') return { to, value: null };
-
-    const [recipient, quantity] = iface777.decodeFunctionData('transfer', data);
-    return { to: recipient, value: quantity.toString() };
-  }
-
-  private decodeNftTransfer(method: 'transferFrom' | 'safeTransferFrom', data: string) {
-    if (method === 'transferFrom') {
-      const { from, to, tokenId } = iface721.decodeFunctionData(method, data);
-      return { from, to, tokenId: tokenId.toString(), value: '1' };
-    }
-
-    const { from, to, id, value } = iface1155.decodeFunctionData(method, data);
-    return { from, to, tokenId: id.toString(), value: value.toString() };
-  }
-
-  private toHistorySnapshot({ tx, payload }: HistoryRecord, address: Address, asset: TransactionAssetSnapshot | null) {
+  private toHistorySnapshot({ tx, payload }: HistoryRecord, address: Address, network: Network, asset: TransactionAssetSnapshot | null) {
     const createdAtMs = tx.createdAt.getTime();
     return {
       id: tx.id,
@@ -1738,12 +1678,12 @@ export class TransactionService {
       sendAtMs: tx.sendAt?.getTime() ?? createdAtMs,
       payload: this.toPayloadSnapshot(payload, payload.from ?? address.address),
       asset,
-      display: this.deriveDisplay(tx, payload, asset),
+      display: this.deriveDisplay(network, tx, payload, asset),
     };
   }
 
   private toActivityInterface(record: HistoryRecord, address: Address, network: Network, asset: TransactionAssetSnapshot | null): IActivityTransaction {
-    const item = this.toHistorySnapshot(record, address, asset);
+    const item = this.toHistorySnapshot(record, address, network, asset);
     return {
       ...item,
       timestampMs: item.executedAtMs ?? item.sendAtMs,
@@ -1765,7 +1705,7 @@ export class TransactionService {
     ]);
 
     return {
-      ...this.toHistorySnapshot(record, address, assetsByTxId.get(tx.id) ?? null),
+      ...this.toHistorySnapshot(record, address, network, assetsByTxId.get(tx.id) ?? null),
       network: this.toNetworkSnapshot(network),
       nativeAsset: nativeAsset ? toAssetMetadata(nativeAsset) : null,
       extra: this.toExtraSnapshot(record.extra),

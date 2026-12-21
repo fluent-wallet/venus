@@ -85,9 +85,12 @@ const SendTransactionStep4Confirm: React.FC<StackScreenProps<typeof SendTransact
 
   const transaction = useMemo(() => {
     if (!currentNetwork?.chainId || !currentAddress?.value) return null;
-    const { from, to, value, data } = buildTransactionPayload({ ...transfer, from: currentAddress.value, chainId: currentNetwork.chainId });
+    const { from, to, value, data } = buildTransactionPayload(
+      { ...transfer, from: currentAddress.value, chainId: currentNetwork.chainId },
+      currentNetwork.networkType,
+    );
     return { from, to, value, data };
-  }, [transfer, currentAddress?.value, currentNetwork?.chainId]);
+  }, [transfer, currentAddress?.value, currentNetwork?.chainId, currentNetwork?.networkType]);
 
   const [error, setError] = useState<{ type?: string; message: string } | null>(null);
   const { mutateAsync: sendTransaction, isPending: isSending } = useSendTransaction();

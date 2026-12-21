@@ -1,6 +1,12 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb';
 import TableName from '../TableName';
 
+const dappColumns = [
+  { name: 'dapp_origin', type: 'string', isOptional: true },
+  { name: 'dapp_name', type: 'string', isOptional: true },
+  { name: 'dapp_icon', type: 'string', isOptional: true },
+] as const;
+
 // WatermelonDB can not define a unique column.
 // We will should do some prevent duplicates manually.
 // see: https://github.com/Nozbe/WatermelonDB/issues/198. https://github.com/Nozbe/WatermelonDB/issues/36
@@ -85,7 +91,7 @@ const schema = appSchema({
     tableSchema({
       name: TableName.Signature,
       columns: [
-        { name: 'dapp', type: 'string', isOptional: true },
+        ...dappColumns,
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'sign_type', type: 'string' },
@@ -118,7 +124,7 @@ const schema = appSchema({
         { name: 'resend_count', type: 'number', isOptional: true },
         { name: 'polling_count', type: 'number', isOptional: true },
         { name: 'is_temp_replaced', type: 'boolean', isOptional: true },
-        { name: 'dapp', type: 'string', isOptional: true },
+        ...dappColumns,
         { name: 'asset_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_extra_id', type: 'string', isIndexed: true },

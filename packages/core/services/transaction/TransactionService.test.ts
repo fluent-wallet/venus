@@ -637,9 +637,19 @@ describe('TransactionService', () => {
     expect(aborted[0].requestId).toBe(started[0].requestId);
   });
 
-  it('links a Core Space transfer to the selected token with a Base32 contract address', async () => {
-    const { address, network } = await createTestAccount(database);
-    chainRegistry.register(new StubChainProvider(network));
+  const coreSpaceRecipient = 'cfxtest:aajvcejvcejvcejvcejvcejvcejvcejvceph1kch74';
+
+  const setupCoreSpaceTransfer = async () => {
+    const { network, assetRule } = await seedNetwork(database);
+    const provider = createChainProvider(network);
+    chainRegistry.register(provider);
+    jest.spyOn(provider.rpc, 'request').mockImplementation(createMockConfluxRpc().request);
+    jest.spyOn(provider.rpc, 'batch').mockResolvedValue([]);
+    return createTestAccount(database, { network, assetRule, address: provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY) });
+  };
+
+  it('preserves the Core Space token contract and Base32 recipient across history and recent addresses', async () => {
+    const { address } = await setupCoreSpaceTransfer();
     const contractAddress = DEFAULT_TEST_NET_20_TOKEN_CONTRACT;
     const token = await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress, decimals: 6 });
 
@@ -647,30 +657,27 @@ describe('TransactionService', () => {
       addressId: address.id,
       assetId: token.id,
       contractAddress,
-      to: address.address,
+      to: coreSpaceRecipient,
       amount: '5',
       assetDecimals: 6,
     });
 
     const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(tx.asset.id).toBe(token.id);
-    expect((await tx.txPayload.fetch()).to).toBe(contractAddress);
+    expect(await service.getTransactionDetail(tx.id)).toMatchObject({ payload: { to: contractAddress }, display: { to: coreSpaceRecipient } });
+    expect(await service.getRecentlyAddresses(address.id)).toMatchObject([{ addressValue: coreSpaceRecipient, isLocalAccount: false }]);
   });
 
   it('decodes NFT quantities and token ID zero even without a local collection', async () => {
-    const { network, assetRule } = await seedNetwork(database);
-    const provider = createChainProvider(network);
-    chainRegistry.register(provider);
-    jest.spyOn(provider.rpc, 'request').mockImplementation(createMockConfluxRpc().request);
-    const { address } = await createTestAccount(database, { network, assetRule, address: provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY) });
-    const transfer = { addressId: address.id, to: address.address, assetDecimals: 0, nftTokenId: '0' };
+    const { address } = await setupCoreSpaceTransfer();
+    const transfer = { addressId: address.id, to: coreSpaceRecipient, assetDecimals: 0, nftTokenId: '0' };
 
     await service.sendNative({ ...transfer, assetType: AssetType.ERC721, contractAddress: DEFAULT_TEST_NFT_721_CONTRACT, amount: '1' });
     await service.sendNative({ ...transfer, assetType: AssetType.ERC1155, contractAddress: DEFAULT_TEST_NET_1155_CONTRACT, amount: '2' });
 
     expect(await service.listActivityTransactions({ addressId: address.id })).toMatchObject([
-      { method: 'safeTransferFrom', display: { tokenId: '0', amount: { value: '2', decimals: 0 } } },
-      { method: 'transferFrom', display: { tokenId: '0', amount: { value: '1', decimals: 0 } } },
+      { method: 'safeTransferFrom', display: { to: coreSpaceRecipient, tokenId: '0', amount: { value: '2', decimals: 0 } } },
+      { method: 'transferFrom', display: { to: coreSpaceRecipient, tokenId: '0', amount: { value: '1', decimals: 0 } } },
     ]);
   });
 
@@ -773,19 +780,19 @@ describe('TransactionService', () => {
     const { network } = owner;
     container.get(ChainRegistry).register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType }));
 
-    const peerBase32 = 'cfxtest:aajvcejvcejvcejvcejvcejvcejvcejvceph1kch74';
     const localPeer = await createTestAccount(database, {
       network,
       assetRule: owner.assetRule,
       selected: false,
-      address: peerBase32,
+      address: coreSpaceRecipient,
     });
 
     const ownerAddress = owner.address;
-    const localPeerValue = await localPeer.address.getValue();
+    const localPeerValue = localPeer.address.address;
     const ownerHex = base32AddressToHex({ address: ownerAddress.address as Base32Address });
     const peerHex = base32AddressToHex({ address: localPeerValue as Base32Address });
     const externalHex = '0x1222222222222222222222222222222222222222';
+    const externalAddress = hexAddressToBase32({ hexAddress: externalHex, networkId: network.netId });
     const mainnet = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
     await createTestAccount(database, {
       ...mainnet,
@@ -800,7 +807,7 @@ describe('TransactionService', () => {
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
       from: hexAddressToBase32({ hexAddress: ownerHex, networkId: network.netId, verbose: true }),
-      to: externalHex,
+      to: externalAddress,
       hash: '0xhash_out',
       sendAt: new Date('2025-11-01T00:00:00Z'),
     });
@@ -809,8 +816,8 @@ describe('TransactionService', () => {
       database,
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
-      from: peerHex,
-      to: await ownerAddress.getValue(),
+      from: localPeerValue,
+      to: ownerAddress.address,
       hash: '0xhash_in',
       sendAt: new Date('2024-04-01T00:00:00Z'),
     });
@@ -825,20 +832,10 @@ describe('TransactionService', () => {
       sendAt: new Date('2024-03-01T00:00:00Z'),
     });
 
-    const peers = await service.getRecentlyAddresses(ownerAddress.id, 5);
-    expect(peers).toHaveLength(2);
-
-    const inbound = peers.find((item) => item.direction === 'inbound');
-    expect(inbound).toBeDefined();
-    expect(inbound!.addressValue).toBe(localPeerValue);
-    expect(inbound!.isLocalAccount).toBe(true);
-
-    const outbound = peers.find((item) => item.direction === 'outbound');
-    expect(outbound).toBeDefined();
-    expect(outbound!.addressValue).toBe(externalHex);
-    expect(outbound!.isLocalAccount).toBe(false);
-
-    expect(peers[0].lastUsedAt).toBeGreaterThanOrEqual(peers[1].lastUsedAt);
+    expect(await service.getRecentlyAddresses(ownerAddress.id)).toMatchObject([
+      { direction: 'outbound', addressValue: externalAddress, isLocalAccount: false },
+      { direction: 'inbound', addressValue: localPeerValue, isLocalAccount: true },
+    ]);
   });
 
   it('shares EVM nonces across sends and fills the gap left by a rejected broadcast', async () => {

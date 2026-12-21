@@ -1,4 +1,4 @@
-import { iface777 } from '@core/contracts';
+import ERC777 from '@core/contracts/ABI/ERC777';
 import { DynamicHttpJsonRpcClient } from '@core/rpc/DynamicHttpJsonRpcClient';
 import type {
   Address,
@@ -21,15 +21,7 @@ import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
 import { derivePrivateKey, getNthAccountOfHDKey } from '@core/utils/hdkey';
 import type { Address as Base32Address } from 'cive';
 import { signMessage as signConfluxMessage, signTransaction as signConfluxTransaction } from 'cive/accounts';
-import {
-  base32AddressToHex,
-  decodeBase32Address,
-  hexAddressToBase32,
-  isAddress,
-  keccak256,
-  publicKeyToAddress,
-  verifyMessage as verifyConfluxMessage,
-} from 'cive/utils';
+import { decodeBase32Address, encodeFunctionData, hexAddressToBase32, keccak256, publicKeyToAddress, verifyMessage as verifyConfluxMessage } from 'cive/utils';
 import { SigningKey } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import type { EndpointManager } from './EndpointManager';
@@ -100,9 +92,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
   }
 
   getAddressComparisonKey(address: Address): string {
-    // Historical hex addresses are interpreted only in this provider's chain context.
-    const nativeAddress = address.startsWith('0x') ? hexAddressToBase32({ hexAddress: address as Hex, networkId: this.netId }) : this.parseAddress(address);
-    return `${this.caip2ChainId}:${base32AddressToHex({ address: nativeAddress as Base32Address }).toLowerCase()}`;
+    return `${this.caip2ChainId}:${this.parseAddress(address)}`;
   }
 
   validateAddress(address: Address): boolean {
@@ -119,16 +109,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
   }
 
   async buildTransaction(params: TransactionParams): Promise<ConfluxUnsignedTransaction> {
-    const basePayload = buildTransactionPayload({
-      from: params.from,
-      to: params.to,
-      amount: params.amount,
-      assetType: params.assetType,
-      assetDecimals: params.assetDecimals,
-      chainId: params.chainId,
-      contractAddress: params.contractAddress,
-      nftTokenId: params.nftTokenId,
-    });
+    const basePayload = buildTransactionPayload(params, this.networkType);
 
     const payload: ConfluxUnsignedTransactionPayload = {
       ...basePayload,
@@ -247,7 +228,12 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     const nativeIndexes: number[] = [];
     const rpcRequests: Array<{ method: string; params: unknown[] }> = [];
     const responseBindings: Array<{ kind: 'native'; indexes: number[] } | { kind: 'erc20'; index: number }> = [];
-    const ownerHex = this.resolveErc20BalanceAddress(address);
+
+    let balanceOfData: Hex | undefined;
+    const balanceOf = (contractAddress: Address) => {
+      balanceOfData ??= encodeFunctionData({ abi: ERC777, functionName: 'balanceOf', args: [address as Base32Address] });
+      return { to: contractAddress, data: balanceOfData };
+    };
 
     requests.forEach((request, index) => {
       if (request.assetType === 'Native') {
@@ -255,16 +241,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
         return;
       }
 
-      rpcRequests.push({
-        method: 'cfx_call',
-        params: [
-          {
-            to: request.contractAddress,
-            data: iface777.encodeFunctionData('balanceOf', [ownerHex]) as Hex,
-          },
-          'latest_state',
-        ],
-      });
+      rpcRequests.push({ method: 'cfx_call', params: [balanceOf(request.contractAddress), 'latest_state'] });
       responseBindings.push({ kind: 'erc20', index });
     });
 
@@ -296,10 +273,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
               return await this.getBalance(address);
             }
 
-            return await this.call({
-              to: request.contractAddress,
-              data: iface777.encodeFunctionData('balanceOf', [ownerHex]) as Hex,
-            });
+            return await this.call(balanceOf(request.contractAddress));
           } catch {
             return null;
           }
@@ -350,10 +324,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
   private async resolveNonce(address: Address, override?: number): Promise<number> {
     if (typeof override === 'number') return override;
     return this.getNonce(address);
-  }
-
-  private resolveErc20BalanceAddress(address: Address): string {
-    return isAddress(address) ? base32AddressToHex({ address }) : address;
   }
 
   private async finalizePreparedTransaction(tx: ConfluxUnsignedTransaction): Promise<ConfluxUnsignedTransaction> {
