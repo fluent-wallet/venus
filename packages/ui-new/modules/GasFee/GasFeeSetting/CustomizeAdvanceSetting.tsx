@@ -4,24 +4,20 @@ import Button from '@components/Button';
 import Sheet, { SheetBody, SheetFooter, SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
-import { useCurrentNetwork } from '@service/network';
 import Decimal from 'decimal.js';
-/* eslint-disable react-hooks/exhaustive-deps */
-/* eslint-disable @typescript-eslint/no-non-null-assertion */
 import type React from 'react';
-import { useCallback, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
-import { controlRule, styles, TextInput } from './CustomizeGasSetting';
+import { styles, TextInput } from './CustomizeGasSetting';
 import type { AdvanceSetting } from './index';
 
 interface Props {
   isOpen: boolean;
-  customizeAdvanceSetting: AdvanceSetting | null;
+  customizeAdvanceSetting: Partial<AdvanceSetting> | null;
   estimateGasLimit: string;
-  estimateNonce: number;
-  onConfirm: (customizeAdvanceSetting: AdvanceSetting) => void;
+  estimateNonce?: number;
+  onConfirm: (customizeAdvanceSetting: Partial<AdvanceSetting>) => void;
   onClose: () => void;
   nonceDisabled?: boolean;
 }
@@ -29,10 +25,9 @@ interface Props {
 type FormData = {
   gasLimit: string;
   nonce: string;
-  storageLimit: string;
 };
 
-const minGasLimit = new Decimal(21000);
+const positiveInteger = /^0*[1-9]\d*$/;
 
 const CustomizeAdvanceSetting: React.FC<Props> = ({ isOpen, ...props }) => {
   const { colors } = useTheme();
@@ -54,60 +49,31 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
 }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { data: currentNetwork } = useCurrentNetwork();
 
   const {
     control,
     handleSubmit,
     watch,
-    formState: { errors },
+    formState: { errors, dirtyFields },
   } = useForm<FormData>({
     defaultValues: {
       gasLimit: new Decimal(customizeAdvanceSetting?.gasLimit ?? estimateGasLimit).toString(),
-      nonce: String(customizeAdvanceSetting?.nonce ?? estimateNonce),
-      storageLimit: new Decimal(customizeAdvanceSetting?.storageLimit ?? '0').toString(),
+      nonce: String(customizeAdvanceSetting?.nonce ?? estimateNonce ?? ''),
     },
     mode: 'onChange',
   });
 
-  const handleConfirm = useCallback(
-    (data: FormData) => {
-      onConfirm({
-        gasLimit: new Decimal(data.gasLimit).toHex(),
-        nonce: Number(data.nonce),
-        storageLimit: new Decimal(data.storageLimit).toHex(),
-      });
-      onClose();
-    },
-    [onConfirm, onClose],
-  );
+  const handleConfirm = (data: FormData) => {
+    onConfirm({
+      ...customizeAdvanceSetting,
+      ...(dirtyFields.gasLimit && { gasLimit: new Decimal(data.gasLimit).toHex() }),
+      ...(dirtyFields.nonce && { nonce: Number(data.nonce) }),
+    });
+    onClose();
+  };
 
-  const gasLimitInputVal = watch('gasLimit');
-  const isGasLimitLowerThanEstimate = useMemo(() => Number(gasLimitInputVal ?? 0) < Number(estimateGasLimit ?? 0), [gasLimitInputVal, estimateGasLimit]);
-  const LowerTip = useMemo(
-    () => (
-      <View style={styles.tooLowTipWrapper}>
-        <Warning color={colors.middle} />
-        <Text style={[styles.tooLowTip, { color: colors.textPrimary }]}>{t('tx.gasFee.advanceSetting.lowWarning')}</Text>
-      </View>
-    ),
-    [colors, t],
-  );
-
-  const LessThanMinTip = useMemo(
-    () => (
-      <View style={styles.tooLowTipWrapper}>
-        <Failed color={colors.down} />
-        <Text style={[styles.tooLowTip, { color: colors.down }]}>
-          {t('tx.gasFee.advanceSetting.miniumGasLimit', {
-            network: currentNetwork?.name,
-            gasLimit: minGasLimit.toString(),
-          })}
-        </Text>
-      </View>
-    ),
-    [colors, currentNetwork?.name, t],
-  );
+  const gasLimit = watch('gasLimit');
+  const isGasLimitLowerThanEstimate = positiveInteger.test(gasLimit) && new Decimal(gasLimit).lt(estimateGasLimit);
 
   return (
     <>
@@ -116,29 +82,28 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
         <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.advanceSetting.gasLimit')}</Text>
         <Controller
           control={control}
-          rules={{
-            required: true,
-            validate: (newGasLimit) => new Decimal(newGasLimit || '0').greaterThanOrEqualTo(minGasLimit) || 'less-than-min',
-          }}
+          rules={{ required: true, pattern: positiveInteger }}
           render={({ field: { onChange, onBlur, value } }) => (
-            <TextInput
-              error={!!errors.gasLimit}
-              colors={colors}
-              onBlur={onBlur}
-              onChangeText={(v) => onChange((v || '').replace(/[^0-9]/g, ''))}
-              value={value}
-              showGweiSuffix={false}
-            />
+            <TextInput error={!!errors.gasLimit} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} showGweiSuffix={false} />
           )}
           name="gasLimit"
         />
-        {errors.gasLimit?.type === 'validate' && LessThanMinTip}
-        {!errors.gasLimit && isGasLimitLowerThanEstimate && LowerTip}
+        {errors.gasLimit ? (
+          <View style={styles.tooLowTipWrapper}>
+            <Failed color={colors.down} />
+            <Text style={[styles.tooLowTip, { color: colors.down }]}>{t('tx.gasFee.advanceSetting.invalidGasLimit')}</Text>
+          </View>
+        ) : isGasLimitLowerThanEstimate ? (
+          <View style={styles.tooLowTipWrapper}>
+            <Warning color={colors.middle} />
+            <Text style={[styles.tooLowTip, { color: colors.textPrimary }]}>{t('tx.gasFee.advanceSetting.lowWarning')}</Text>
+          </View>
+        ) : null}
 
         <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.advanceSetting.nonce')}</Text>
         <Controller
           control={control}
-          rules={controlRule}
+          rules={{ required: true, pattern: /^\d+$/, validate: (value) => Number.isSafeInteger(Number(value)) }}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
               error={!!errors.nonce}
@@ -158,7 +123,7 @@ const CustomizeAdvanceSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({
           <Button testID="cancel" style={styles.btn} size="small" onPress={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button testID="confirm" style={styles.btn} size="small" disabled={!!errors.gasLimit} onPress={() => handleSubmit(handleConfirm)()}>
+          <Button testID="confirm" style={styles.btn} size="small" disabled={!!errors.gasLimit || !!errors.nonce} onPress={() => handleSubmit(handleConfirm)()}>
             {t('common.confirm')}
           </Button>
         </View>

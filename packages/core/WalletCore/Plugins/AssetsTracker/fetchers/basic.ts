@@ -17,10 +17,7 @@ type TokenInfoParams = { networkType: NetworkType; endpoint: string; contractAdd
 type TokensInfoParams = { networkType: NetworkType; endpoint: string; assets: string[] };
 
 export const fetchNativeAssetBalance = ({ networkType, endpoint, accountAddress }: BalanceParams) =>
-  new HttpJsonRpcClient(endpoint).request<string>(`${networkRpcPrefixMap[networkType]}_getBalance`, [
-    networkType === NetworkType.Conflux ? accountAddress.base32 : accountAddress.hex,
-    networkRpcSuffixMap[networkType],
-  ]);
+  new HttpJsonRpcClient(endpoint).request<string>(`${networkRpcPrefixMap[networkType]}_getBalance`, [accountAddress.address, networkRpcSuffixMap[networkType]]);
 
 export const fetchConfluxNativeAssetBalance = (params: Omit<BalanceParams, 'networkType'>) =>
   fetchNativeAssetBalance({ ...params, networkType: NetworkType.Conflux });
@@ -30,7 +27,12 @@ export const fetchEthereumNativeAssetBalance = (params: Omit<BalanceParams, 'net
 
 export const fetchContractAssetBalance = ({ networkType, endpoint, accountAddress, contractAddress }: BalanceParams & { contractAddress: string }) =>
   new HttpJsonRpcClient(endpoint).request<string>(`${networkRpcPrefixMap[networkType]}_call`, [
-    { to: contractAddress, data: erc20Interface.encodeFunctionData('balanceOf', [accountAddress.hex]) },
+    {
+      to: contractAddress,
+      data: erc20Interface.encodeFunctionData('balanceOf', [
+        networkType === NetworkType.Conflux ? base32AddressToHex({ address: accountAddress.address as Base32Address }) : accountAddress.address,
+      ]),
+    },
     networkRpcSuffixMap[networkType],
   ]);
 
@@ -57,10 +59,13 @@ export const fetchAssetsBalanceBatch = ({ endpoint, accountAddress, assets, netw
       method: assetType === AssetType.Native ? `${rpcPrefix}_getBalance` : `${rpcPrefix}_call`,
       params: [
         assetType === AssetType.Native
-          ? networkType === NetworkType.Conflux
-            ? accountAddress.base32
-            : accountAddress.hex
-          : { to: contractAddress, data: erc20Interface.encodeFunctionData('balanceOf', [accountAddress.hex]) },
+          ? accountAddress.address
+          : {
+              to: contractAddress,
+              data: erc20Interface.encodeFunctionData('balanceOf', [
+                networkType === NetworkType.Conflux ? base32AddressToHex({ address: accountAddress.address as Base32Address }) : accountAddress.address,
+              ]),
+            },
         networkRpcSuffixMap[networkType],
       ],
     })),
@@ -89,7 +94,9 @@ export const fetchAssetsBalanceMulticall = async ({
             data: multicallInterface.encodeFunctionData('aggregate', [
               contractAssets.map(({ contractAddress }) => [
                 networkType === NetworkType.Conflux ? base32AddressToHex({ address: contractAddress as Base32Address }) : contractAddress,
-                erc20Interface.encodeFunctionData('balanceOf', [accountAddress.hex]),
+                erc20Interface.encodeFunctionData('balanceOf', [
+                  networkType === NetworkType.Conflux ? base32AddressToHex({ address: accountAddress.address as Base32Address }) : accountAddress.address,
+                ]),
               ]),
             ]),
           },

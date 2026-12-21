@@ -33,7 +33,7 @@ type AssetSearchOptions = {
 const EMPTY_ITEMS: readonly AssetSearchItem[] = [];
 
 function toTokenSearchItem(asset: IAsset): AssetSearchItem {
-  return { key: `token:${asset.id}`, kind: 'token', asset: toAssetInfo(asset) };
+  return { key: `token:${asset.id ?? asset.contractAddress ?? asset.type}`, kind: 'token', asset: toAssetInfo(asset) };
 }
 
 function getLocalSearchItems(assets: readonly IAsset[], nftCollections: readonly INftCollection[], keyword: string): AssetSearchItem[] {

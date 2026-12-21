@@ -30,7 +30,7 @@ const AccountSelector: React.FC<StackScreenProps<typeof AccountSelectorStackName
           </SheetHeaderAction>
         }
       />
-      <AccountSelectorList sections={sections} currentAccountId={currentAccountId} onSelectAccount={handleSelectAccount} />
+      <AccountSelectorList sections={sections} currentAccountId={currentAccountId} selectionStyle="outline" onSelectAccount={handleSelectAccount} />
     </View>
   );
 };

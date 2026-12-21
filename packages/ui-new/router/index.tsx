@@ -2,7 +2,14 @@ import { resolveSheetHeight } from '@components/Sheet/sizing';
 import SpeedUp from '@modules/GasFee/SpeedUp';
 import PasswordVerify from '@modules/PasswordVerify';
 import AccountSelector from '@pages/AccountSelector';
+import Browser from '@pages/Browser';
 import { BSIMAvailability } from '@pages/BSIMAvailability';
+import ConnectWebsite from '@pages/ConnectWebsite';
+import ConnectionAccountSelector from '@pages/ConnectWebsite/AccountSelector';
+import ConnectionNetworkSelector from '@pages/ConnectWebsite/NetworkSelector';
+import SwitchWebsiteNetwork from '@pages/ConnectWebsite/NetworkSwitch';
+import DappSignMessage from '@pages/Dapp/SignMessage';
+import DappTransaction from '@pages/Dapp/Transaction';
 import ExternalInputHandler from '@pages/ExternalInputHandler';
 import Home from '@pages/Home';
 import BiometricsWay from '@pages/InitWallet/BiometricsWay';
@@ -34,12 +41,11 @@ import Appearance from '@pages/Settings/Appearance';
 import Language from '@pages/Settings/Language';
 import Preferences from '@pages/Settings/Preferences';
 import SignatureRecords from '@pages/SignatureRecords';
+import SwitchWebsite from '@pages/SwitchWebsite';
 import TooManyPending from '@pages/TooManyPending';
 import TransactionDetail from '@pages/TransactionDetail';
 import WalletConnectProposal from '@pages/WalletConnect/Proposal';
 import WalletConnectSessions from '@pages/WalletConnect/Sessions';
-import WalletConnectSignMessage from '@pages/WalletConnect/SignMessage';
-import WalletConnectTransaction from '@pages/WalletConnect/Transaction';
 import WayToInitWallet from '@pages/WayToInitWallet';
 import Welcome from '@pages/Welcome';
 import { useNavigation, useTheme } from '@react-navigation/native';
@@ -64,8 +70,14 @@ import {
   BackupStep3StackName,
   BackupSuccessStackName,
   BiometricsWayStackName,
+  BrowserStackName,
   BSIMAvailabilityStackName,
   ChangeBPinStackName,
+  ConnectionAccountSelectorStackName,
+  ConnectionNetworkSelectorStackName,
+  ConnectWebsiteStackName,
+  DappSignMessageStackName,
+  DappTransactionStackName,
   EraseAllWalletStackName,
   ExternalInputHandlerStackName,
   GroupSettingStackName,
@@ -90,13 +102,13 @@ import {
   SignatureRecordsStackName,
   SpeedUpStackName,
   type StackNavigation,
+  SwitchWebsiteNetworkStackName,
+  SwitchWebsiteStackName,
   TooManyPendingStackName,
   TransactionDetailStackName,
   UpdateVersionStackName,
   WalletConnectProposalStackName,
   WalletConnectSessionsStackName,
-  WalletConnectSignMessageStackName,
-  WalletConnectTransactionStackName,
   WayToInitWalletStackName,
   WelcomeStackName,
 } from './configs';
@@ -172,11 +184,21 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={WelcomeStackName} component={Welcome} options={{ headerShown: false, animation: 'none' }} />
         <RootStack.Screen name={WayToInitWalletStackName} component={WayToInitWallet} options={{ headerShown: false, animation: 'none' }} />
         <RootStack.Screen name={HomeStackName} component={Home} options={{ headerShown: false }} />
+        <RootStack.Screen name={BrowserStackName} component={Browser} options={{ headerShown: false }} />
         <RootStack.Screen name={ChangeBPinStackName} component={ChangeBPin} />
         <RootStack.Screen name={RecoverBsimStackName} component={RecoverBSIM} />
         <RootStack.Screen name={BiometricsWayStackName} component={BiometricsWay} options={{ animation: 'fade' }} />
         <RootStack.Screen name={PasswordWayStackName} component={PasswordWay} />
         <RootStack.Screen name={AccountSelectorStackName} component={AccountSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={ConnectionAccountSelectorStackName} component={ConnectionAccountSelector} options={accountSelectorFormSheetOptions} />
+        <RootStack.Screen name={ConnectionNetworkSelectorStackName} component={ConnectionNetworkSelector} options={largeFormSheetOptions} />
+        <RootStack.Screen name={ConnectWebsiteStackName} options={largeFormSheetOptions}>
+          {(props) => <ConnectWebsite key={props.route.params.approvalId ?? props.route.key} {...props} />}
+        </RootStack.Screen>
+        <RootStack.Screen name={SwitchWebsiteNetworkStackName} options={largeFormSheetOptions}>
+          {(props) => <SwitchWebsiteNetwork key={props.route.params.approvalId} {...props} />}
+        </RootStack.Screen>
+        <RootStack.Screen name={SwitchWebsiteStackName} component={SwitchWebsite} options={accountSelectorFormSheetOptions} />
         <RootStack.Screen
           name={AccountManagementStackName}
           component={AccountManagement}
@@ -220,13 +242,13 @@ const Router: React.FC<{ onLayout?: () => void }> = ({ onLayout }) => {
         <RootStack.Screen name={AppearanceStackName} component={Appearance} options={formSheetOptions} />
         <RootStack.Screen name={LanguageStackName} component={Language} options={formSheetOptions} />
         <RootStack.Screen name={WalletConnectProposalStackName} options={largeFormSheetOptions}>
-          {(props) => <WalletConnectProposal key={props.route.params.requestId} {...props} />}
+          {(props) => <WalletConnectProposal key={props.route.params.approvalId} {...props} />}
         </RootStack.Screen>
-        <RootStack.Screen name={WalletConnectSignMessageStackName} options={largeFormSheetOptions}>
-          {(props) => <WalletConnectSignMessage key={props.route.params.requestId} {...props} />}
+        <RootStack.Screen name={DappSignMessageStackName} options={largeFormSheetOptions}>
+          {(props) => <DappSignMessage key={props.route.params.approvalId} {...props} />}
         </RootStack.Screen>
-        <RootStack.Screen name={WalletConnectTransactionStackName} options={largeFormSheetOptions}>
-          {(props) => <WalletConnectTransaction key={props.route.params.requestId} {...props} />}
+        <RootStack.Screen name={DappTransactionStackName} options={largeFormSheetOptions}>
+          {(props) => <DappTransaction key={props.route.params.approvalId} {...props} />}
         </RootStack.Screen>
         <RootStack.Screen name={WalletConnectSessionsStackName} component={WalletConnectSessions} options={getFormSheetOptions(colors.bgFourth, [0.55])} />
         <RootStack.Screen name={SignatureRecordsStackName} component={SignatureRecords} />

@@ -6,20 +6,16 @@ import { SheetBody, SheetFooter, SheetHeader, SheetScrollView } from '@component
 import Text from '@components/Text';
 import { AUTH_PASSWORD_REQUEST_CANCELED } from '@core/errors';
 import { BSIM_MANAGEMENT_ACCOUNT_LIMIT } from '@core/hardware/bsim/constants';
-import { NetworkType } from '@core/types';
-import { toAccountAddress, toChecksum } from '@core/utils/account';
-import { getNthAccountOfHDKey } from '@core/utils/hdkey';
 import { useTheme } from '@react-navigation/native';
 import type { HDSettingStackName, StackScreenProps } from '@router/configs';
 import { useAccountsOfGroup, useApplyGroupVisibleIndexes } from '@service/account';
 import { useAccountGroup } from '@service/accountGroup';
-import { getAuthService, getHardwareWalletService, getVaultService, VaultType } from '@service/core';
-import { useCurrentHdPath, useCurrentNetwork } from '@service/network';
+import { type AccountPreview, getAccountService, getAuthService, getVaultService, VaultType } from '@service/core';
+import { useCurrentNetwork } from '@service/network';
 import { shortenAddress } from '@utils/address';
 import { isSmallDevice } from '@utils/deviceInfo';
 import { getErrorCode } from '@utils/error';
 import { handleBSIMHardwareUnavailable } from '@utils/handleBSIMHardwareUnavailable';
-import { hexAddressToBase32 } from 'cive/utils';
 import { debounce } from 'lodash-es';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,14 +23,6 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 const countPerPage = 5;
-const defaultPages = Array.from({ length: countPerPage }).map((_, index) => ({ addressValue: '', index }));
-
-function convertHexToNetworkAddress(params: { hex: string; networkType: NetworkType; netId: number }): string {
-  const checksum = toChecksum(params.hex);
-  return params.networkType === NetworkType.Conflux
-    ? hexAddressToBase32({ hexAddress: toAccountAddress(checksum) as `0x${string}`, networkId: params.netId })
-    : checksum;
-}
 
 const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ navigation, route }) => {
   const { colors } = useTheme();
@@ -43,27 +31,32 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
   const { data: accountGroup } = useAccountGroup(route.params.groupId, true);
   const { data: accounts = [] } = useAccountsOfGroup(route.params.groupId, true);
   const { data: currentNetwork } = useCurrentNetwork();
-  const { data: currentHdPath } = useCurrentHdPath();
   const applyVisible = useApplyGroupVisibleIndexes();
+  const [bsimAccountCount, setBsimAccountCount] = useState(0);
 
   const maxCountLimit = useMemo(() => {
     if (!accountGroup) return 0;
-    return accountGroup.vaultType === VaultType.BSIM ? BSIM_MANAGEMENT_ACCOUNT_LIMIT : 255;
-  }, [accountGroup]);
+    return accountGroup.vaultType === VaultType.BSIM ? Math.min(bsimAccountCount, BSIM_MANAGEMENT_ACCOUNT_LIMIT) : 255;
+  }, [accountGroup, bsimAccountCount]);
 
   const [pageIndex, setPageIndex] = useState(0);
   const [mnemonic, setMnemonic] = useState('');
   const [inCalc, setInCalc] = useState<string | boolean>(true);
   const [inNext, setInNext] = useState(false);
-  const [pageAccounts, setPageAccounts] = useState<Array<{ addressValue: string; index: number }>>(() => defaultPages);
-  const [chooseAccounts, setChooseAccounts] = useState<Array<{ addressValue: string; index: number }>>([]);
+  const [pageAccounts, setPageAccounts] = useState<AccountPreview[]>([]);
+  const [chosenIndexes, setChosenIndexes] = useState<number[]>([]);
+
+  const commonDerivationPath = useMemo(() => {
+    const paths = new Set(pageAccounts.flatMap(({ derivationPath }) => (derivationPath ? [derivationPath.slice(0, derivationPath.lastIndexOf('/'))] : [])));
+    return paths.size === 1 ? [...paths][0] : '--';
+  }, [pageAccounts]);
 
   const initializedRef = useRef(false);
   useEffect(() => {
     if (initializedRef.current) return;
     if (!accounts.length) return;
     const visibleAccounts = accounts.filter((account) => !account.hidden);
-    setChooseAccounts(visibleAccounts.map((account) => ({ addressValue: account.address, index: account.index })));
+    setChosenIndexes(visibleAccounts.map((account) => account.index));
     initializedRef.current = true;
   }, [accounts]);
 
@@ -76,8 +69,7 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
 
   useEffect(() => {
     if (!accountGroup || !currentNetwork) return;
-    const hdPathValue = currentHdPath?.value ?? '';
-    if (accountGroup.vaultType === VaultType.HierarchicalDeterministic && hdPathValue === '') return;
+    setInCalc(true);
 
     calcAccountsRef.current = async () => {
       const controller = new AbortController();
@@ -85,7 +77,6 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
       calcAbortRef.current = controller;
 
       try {
-        setInCalc(true);
         await new Promise((resolve) => setTimeout(resolve, 10));
         if (controller.signal.aborted) return;
 
@@ -100,43 +91,31 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
         const base = pageIndex * countPerPage;
         const pageIndexes = Array.from({ length: countPerPage }).map((_, offset) => base + offset);
 
-        const existingByIndex = new Map(accounts.map((account) => [account.index, account] as const));
-        const missing = pageIndexes.filter((idx) => !existingByIndex.has(idx));
+        const previewParams = {
+          accountGroupId: accountGroup.id,
+          caip2ChainId: currentNetwork.caip2ChainId,
+        };
 
-        let derivedByIndex = new Map<number, string>();
-        if (missing.length && accountGroup.vaultType === VaultType.BSIM) {
-          const derived = await getHardwareWalletService().deriveBsimAccounts(accountGroup.vaultId, missing, { signal: controller.signal });
-          derivedByIndex = new Map(
-            derived.map((acc) => [
-              acc.index,
-              convertHexToNetworkAddress({ hex: acc.address, networkType: currentNetwork.networkType, netId: currentNetwork.netId }),
-            ]),
-          );
+        const accountService = getAccountService();
+        let page: AccountPreview[];
+
+        if (accountGroup.vaultType === VaultType.HierarchicalDeterministic) {
+          page = await accountService.previewHdAccounts({ ...previewParams, indexes: pageIndexes, mnemonic });
+        } else {
+          const accounts = await accountService.listBsimAccounts({ ...previewParams, signal: controller.signal });
+
+          if (controller.signal.aborted) return;
+
+          setBsimAccountCount(accounts.length);
+          page = accounts.slice(base, base + countPerPage);
         }
 
-        const newPageAccounts = await Promise.all(
-          pageIndexes.map(async (idx) => {
-            const existing = existingByIndex.get(idx);
-            if (existing) return { addressValue: existing.address, index: existing.index };
-
-            if (accountGroup.vaultType === VaultType.BSIM) {
-              const addressValue = derivedByIndex.get(idx);
-              if (!addressValue) throw new Error('Unexpected errors.');
-              return { addressValue, index: idx };
-            }
-
-            const res = await getNthAccountOfHDKey({ mnemonic, hdPath: hdPathValue, nth: idx });
-            return {
-              addressValue: convertHexToNetworkAddress({ hex: res.hexAddress, networkType: currentNetwork.networkType, netId: currentNetwork.netId }),
-              index: res.index,
-            };
-          }),
-        );
-
         if (controller.signal.aborted) return;
-        setPageAccounts(newPageAccounts);
+        setPageAccounts(page);
         setInCalc(false);
       } catch (err: unknown) {
+        if (controller.signal.aborted) return;
+
         if (handleBSIMHardwareUnavailable(err, navigation)) {
           return;
         }
@@ -147,22 +126,23 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
           return;
         }
 
-        setInCalc(String(err ?? t('common.error')));
+        setInCalc(String(err));
       }
     };
 
     calcAccountsDebounce();
     return () => {
+      calcAccountsDebounce.cancel();
       calcAbortRef.current?.abort();
       calcAbortRef.current = null;
     };
-  }, [accountGroup, accounts, currentHdPath, currentNetwork, mnemonic, pageIndex, calcAccountsDebounce, navigation, t]);
+  }, [accountGroup, currentNetwork, mnemonic, pageIndex, calcAccountsDebounce, navigation]);
 
   const handleClickNext = useCallback(async () => {
     if (!accountGroup) return;
     try {
       setInNext(true);
-      const visibleIndexes = chooseAccounts.map((acc) => acc.index);
+      const visibleIndexes = chosenIndexes;
 
       if (accountGroup.vaultType === VaultType.HierarchicalDeterministic) {
         if (!mnemonic) {
@@ -186,29 +166,32 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
     } finally {
       setInNext(false);
     }
-  }, [accountGroup, chooseAccounts, applyVisible, mnemonic, navigation]);
+  }, [accountGroup, chosenIndexes, applyVisible, mnemonic, navigation]);
 
-  const currentAddressValue = useMemo(() => {
-    const selected = accounts.find((account) => account.selected);
-    return selected?.address ?? '';
-  }, [accounts]);
+  const selectedIndex = accounts.find((account) => account.selected)?.index;
 
   if (!accountGroup || !currentNetwork) return null;
+
+  const showDerivationPath = accountGroup.vaultType === VaultType.HierarchicalDeterministic;
 
   return (
     <View collapsable={false} style={styles.container}>
       <SheetHeader title={t('account.HDWallet.select.title')} />
       <SheetScrollView>
         <SheetBody>
-          <Text style={[styles.description, { marginTop: 14, color: colors.textSecondary }]}>{t('account.HDWallet.select.pathType')}</Text>
-          <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>BIP44</Text>
-          <Text style={[styles.description, { color: colors.textSecondary }]}>{t('common.index')}</Text>
-          <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>{currentHdPath?.value ?? '--'}</Text>
+          {showDerivationPath && (
+            <>
+              <Text style={[styles.description, { marginTop: 14, color: colors.textSecondary }]}>{t('account.HDWallet.select.pathType')}</Text>
+              <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>BIP44</Text>
+              <Text style={[styles.description, { color: colors.textSecondary }]}>{t('common.index')}</Text>
+              <Text style={[styles.contentText, styles.mainText, { color: colors.textPrimary }]}>{commonDerivationPath}</Text>
+            </>
+          )}
 
           <View style={styles.selectArea}>
             {pageAccounts.map((account) => {
-              const isSelected = pageAccounts !== defaultPages && !!currentAddressValue && currentAddressValue === account.addressValue;
-              const isInChoose = pageAccounts !== defaultPages && !!chooseAccounts.find((_account) => _account.index === account.index);
+              const isSelected = account.index === selectedIndex;
+              const isInChoose = chosenIndexes.includes(account.index);
               return (
                 <Pressable
                   key={account.index}
@@ -216,20 +199,17 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
                   style={({ pressed }) => [styles.selectItem, { backgroundColor: pressed ? colors.underlay : 'transparent' }]}
                   disabled={isSelected}
                   onPress={() => {
-                    if (chooseAccounts.find((_account) => _account.index === account.index)) {
-                      setChooseAccounts(chooseAccounts.filter((_account) => _account.index !== account.index));
+                    if (chosenIndexes.includes(account.index)) {
+                      setChosenIndexes(chosenIndexes.filter((index) => index !== account.index));
                     } else {
-                      setChooseAccounts([...chooseAccounts, account]);
+                      setChosenIndexes([...chosenIndexes, account.index]);
                     }
                   }}
                 >
                   <Checkbox checked={isInChoose} showBorder={!isSelected} pointerEvents="none" />
                   <Text style={[styles.accountIndex, { color: colors.textPrimary }]}>{account.index + 1}</Text>
-                  <Text style={[styles.accountAddress, { color: colors.textPrimary }]}>{shortenAddress(account.addressValue)}</Text>
-                  <Text style={[styles.acccountPath, { color: colors.textSecondary }]}>
-                    {(currentHdPath?.value ?? "m/44'/60'/0'/0/").slice(0, -1)}
-                    {account.index}
-                  </Text>
+                  <Text style={[styles.accountAddress, { color: colors.textPrimary }]}>{shortenAddress(account.address)}</Text>
+                  {showDerivationPath && <Text style={[styles.acccountPath, { color: colors.textSecondary }]}>{account.derivationPath ?? '--'}</Text>}
                 </Pressable>
               );
             })}
@@ -282,10 +262,10 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
               <ArrowRight color={pageIndex === 0 || inNext ? colors.up : colors.iconPrimary} width={12} height={12} />
             </Pressable>
             <Text style={[styles.paginationText, { color: colors.textPrimary }]}>
-              {t('account.HDWallet.select.selected', { accounts: chooseAccounts.length, es: chooseAccounts.length > 0 ? '(es)' : '' })}
+              {t('account.HDWallet.select.selected', { accounts: chosenIndexes.length, es: chosenIndexes.length > 0 ? '(es)' : '' })}
             </Text>
             <Pressable
-              onPress={() => setPageIndex((pre) => Math.min(pre + 1, Math.floor(maxCountLimit / countPerPage) - 1))}
+              onPress={() => setPageIndex((pre) => Math.min(pre + 1, Math.ceil(maxCountLimit / countPerPage) - 1))}
               style={({ pressed }) => [
                 styles.paginationArrow,
                 { backgroundColor: pressed ? colors.underlay : 'transparent', opacity: (pageIndex + 1) * countPerPage >= maxCountLimit ? 0 : 1 },
@@ -299,7 +279,7 @@ const HDManagement: React.FC<StackScreenProps<typeof HDSettingStackName>> = ({ n
         </SheetBody>
       </SheetScrollView>
       <SheetFooter>
-        <Button testID="next" disabled={chooseAccounts.length === 0} onPress={handleClickNext} loading={inNext} size="small">
+        <Button testID="next" disabled={!!inCalc || chosenIndexes.length === 0} onPress={handleClickNext} loading={inNext} size="small">
           {t('common.next')}
         </Button>
       </SheetFooter>

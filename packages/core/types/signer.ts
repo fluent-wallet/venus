@@ -1,9 +1,15 @@
-import type { TypedDataDomain, TypedDataField } from 'ethers';
 import type { BackupSeedParams, DeriveKeyParams, PubkeyRecord, RestoreSeedParams } from 'react-native-bsim';
 import type { Address, ChainType, Hash, Hex } from './chain';
 import type { ConfluxUnsignedTransactionPayload, EvmUnsignedTransactionPayload } from './transaction';
 
 export type SignerType = 'software' | 'hardware';
+
+export type EvmTypedDataV4 = {
+  domain: Record<string, unknown>;
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+};
 
 export interface ISoftwareSigner {
   readonly type: 'software';
@@ -12,14 +18,10 @@ export interface ISoftwareSigner {
 
 export interface IHardwareSigner {
   readonly type: 'hardware';
-  getDerivationPath(): string;
-  getChainType(): ChainType;
   signWithHardware(context: SigningContext): Promise<HardwareSignResult>;
 }
 
 export interface SigningContext {
-  derivationPath: string;
-  chainType: ChainType;
   payload: SigningPayload;
   signal?: AbortSignal;
 }
@@ -28,8 +30,8 @@ export interface HardwareAccount {
   index: number;
   address: Address;
   chainType: ChainType;
-  derivationPath?: string;
-  publicKey?: Hex;
+  derivationPath: string | null;
+  publicKey: Hex;
 }
 
 export interface HardwareWalletCapabilities {
@@ -67,9 +69,7 @@ export interface IHardwareWallet {
 
   listAccounts(chainType: ChainType): Promise<HardwareAccount[]>;
   deriveAccount(index: number, chainType: ChainType): Promise<HardwareAccount>;
-  deriveAddress(path: string, chainType: ChainType): Promise<Address>;
-
-  sign(context: SigningContext): Promise<HardwareSignResult>;
+  getSigner(address: Address, chainType: ChainType): Promise<IHardwareSigner | null>;
   getCapabilities(): HardwareWalletCapabilities;
 }
 
@@ -87,19 +87,11 @@ export type SigningPayload =
       chainType: ChainType;
       message: string;
     }
-  | {
+  | ({
       payloadKind: 'message';
       messageKind: 'typedData';
       chainType: ChainType;
-      domain: TypedDataDomain;
-      types: Record<string, TypedDataField[]>;
-      message: Record<string, unknown>;
-    }
-  | {
-      payloadKind: 'raw';
-      chainType: ChainType;
-      data: Hex;
-    };
+    } & EvmTypedDataV4);
 
 export type HardwareOperationError = {
   code: string;

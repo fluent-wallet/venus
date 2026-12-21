@@ -5,21 +5,29 @@ import type { Network } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
+import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
+import type { RuntimeConfig } from '@core/runtime/types';
 import { seedNetwork } from '@core/testUtils/fixtures';
+import { Networks, NetworkType } from '@core/utils/consts';
 import { Container } from 'inversify';
 import { NetworkService } from './NetworkService';
-import type { INetwork } from './types';
 
 describe('NetworkService', () => {
   let container: Container;
   let database: Database;
   let service: NetworkService;
+  let eventBus: InMemoryEventBus<CoreEventMap>;
+  let runtimeConfig: RuntimeConfig;
 
   beforeEach(() => {
     container = new Container({ defaultScope: 'Transient' });
     database = mockDatabase();
+    eventBus = new InMemoryEventBus<CoreEventMap>();
+    runtimeConfig = { networks: { availableCaip2ChainIds: Object.values(Networks).map((network) => network.caip2ChainId) } };
 
     container.bind<Database>(CORE_IDENTIFIERS.DB).toConstantValue(database);
+    container.bind(CORE_IDENTIFIERS.EVENT_BUS).toConstantValue(eventBus);
+    container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue(runtimeConfig);
     container.bind(NetworkService).toSelf();
 
     service = container.get(NetworkService);
@@ -36,16 +44,17 @@ describe('NetworkService', () => {
 
     expect(result).toHaveLength(1);
 
-    const item = result[0] as INetwork;
-
-    expect(item.id).toBe(network.id);
-    expect(item.name).toBe(network.name);
-    expect(item.endpoint).toBe(network.endpoint);
-    expect(item.netId).toBe(network.netId);
-    expect(item.chainId).toBe(network.chainId);
-    expect(item.networkType).toBe(network.networkType);
-    expect(item.chainType).toBe(network.chainType);
-    expect(item.selected).toBe(true);
+    expect(result[0]).toMatchObject({
+      id: network.id,
+      name: network.name,
+      endpoint: network.endpoint,
+      netId: network.netId,
+      chainId: network.chainId,
+      caip2ChainId: network.caip2ChainId,
+      networkType: network.networkType,
+      chainType: network.chainType,
+      selected: true,
+    });
   });
 
   it('returns the selected network when one exists', async () => {
@@ -63,52 +72,50 @@ describe('NetworkService', () => {
 
     expect(firstRecord).toBeDefined();
     expect(secondRecord).toBeDefined();
-    expect(firstRecord!.selected).toBe(false);
-    expect(secondRecord!.selected).toBe(true);
+    expect(firstRecord?.selected).toBe(false);
+    expect(secondRecord?.selected).toBe(true);
+  });
+
+  it('uses the Conflux mainnets as defaults when a testnet is selected', async () => {
+    await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    const { network: espace } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
+    const { network: conflux } = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
+    await seedNetwork(database, { definitionKey: 'Conflux Testnet', selected: true });
+
+    await expect(service.getDefaultNetwork(NetworkType.Ethereum)).resolves.toMatchObject({ id: espace.id });
+    await expect(service.getDefaultNetwork(NetworkType.Conflux)).resolves.toMatchObject({ id: conflux.id });
   });
 
   it('auto selects a fallback network when none is selected', async () => {
     const { network } = await seedNetwork(database, { selected: false });
 
-    const result = await service.getCurrentNetwork();
+    const results = await Promise.all([service.getCurrentNetwork(), service.getCurrentNetwork()]);
 
-    expect(result.id).toBe(network.id);
-    expect(result.selected).toBe(true);
-
-    const record = await database.get<Network>(TableName.Network).find(network.id);
-    expect(record.selected).toBe(true);
+    expect(results).toEqual([expect.objectContaining({ id: network.id, selected: true }), expect.objectContaining({ id: network.id, selected: true })]);
+    expect(network.selected).toBe(true);
   });
 
   it('throws when no networks are configured', async () => {
     await expect(service.getCurrentNetwork()).rejects.toThrow('No networks configured.');
   });
 
-  it('switches selection between networks', async () => {
-    const first = await seedNetwork(database, { selected: true });
-    const second = await seedNetwork(database, { selected: false });
+  it('serializes network switches and emits each committed selection once', async () => {
+    await seedNetwork(database, { definitionKey: 'Conflux Testnet', selected: true });
+    const { network: second } = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    const { network: third } = await seedNetwork(database, { definitionKey: 'eSpace Testnet' });
+    const events: CoreEventMap['network/current-changed'][] = [];
+    eventBus.on('network/current-changed', (payload) => {
+      events.push(payload);
+    });
 
-    await service.switchNetwork(second.network.id);
-
-    const records = await database.get<Network>(TableName.Network).query().fetch();
-    const firstRecord = records.find((n) => n.id === first.network.id);
-    const secondRecord = records.find((n) => n.id === second.network.id);
-
-    expect(firstRecord).toBeDefined();
-    expect(secondRecord).toBeDefined();
-    expect(firstRecord!.selected).toBe(false);
-    expect(secondRecord!.selected).toBe(true);
-  });
-
-  it('does nothing when switching to an already selected network', async () => {
-    const { network } = await seedNetwork(database, { selected: true });
-
-    await service.switchNetwork(network.id);
+    await Promise.all([service.switchNetwork(second.id), service.switchNetwork(third.id), service.switchNetwork(third.id)]);
 
     const records = await database.get<Network>(TableName.Network).query().fetch();
-    const record = records.find((n) => n.id === network.id);
-
-    expect(record).toBeDefined();
-    expect(record!.selected).toBe(true);
+    expect(records.filter((record) => record.selected).map((record) => record.id)).toEqual([third.id]);
+    expect(events.map(({ network }) => [network.id, network.selected])).toEqual([
+      [second.id, true],
+      [third.id, true],
+    ]);
   });
 
   it('throws when switching to a non-existent network', async () => {

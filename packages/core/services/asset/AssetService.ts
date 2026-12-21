@@ -5,9 +5,11 @@ import type { Address } from '@core/database/models/Address';
 import { type Asset, AssetSource as DbAssetSource, AssetType as DbAssetType } from '@core/database/models/Asset';
 import type { AssetRule } from '@core/database/models/AssetRule';
 import type { Network } from '@core/database/models/Network';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { CHAIN_PROVIDER_NOT_FOUND, CoreError } from '@core/errors';
+import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import {
   ASSET_SOURCE,
   ASSET_TYPE,
@@ -22,12 +24,11 @@ import { convertToChecksum } from '@core/utils/account';
 import { balanceFormat, convertBalanceToDecimal, truncate } from '@core/utils/balance';
 import { NetworkType } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
-import { base32AddressToHex, isAddress } from 'cive/utils';
 import Decimal from 'decimal.js';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import { AssetDiscoveryRegistry } from './discovery/AssetDiscoveryRegistry';
 import type { DiscoveredFungibleAsset } from './discovery/types';
-import type { AddCustomTokenInput, ContractAssetInspection, Erc20TokenInfo, IAsset } from './types';
+import type { AddCustomTokenInput, AssetMetadata, ContractAssetInspection, Erc20TokenInfo, IAsset } from './types';
 
 const ERC1155_INTERFACE_ID = '0xd9b67a26';
 const ERC721_INTERFACE_ID = '0x80ac58cd';
@@ -45,34 +46,29 @@ const ASSET_SOURCE_BY_DB_ASSET_SOURCE: Record<DbAssetSource, AssetSource> = {
   [DbAssetSource.Official]: ASSET_SOURCE.Official,
 } as const;
 
+export function toAssetMetadata(asset: Asset): AssetMetadata {
+  return {
+    type: ASSET_TYPE_BY_DB_ASSET_TYPE[asset.type],
+    contractAddress: asset.contractAddress,
+    name: asset.name,
+    symbol: asset.symbol,
+    decimals: asset.decimals,
+    icon: asset.icon,
+    priceInUSDT: asset.priceInUSDT,
+  };
+}
+
 type NormalizedBalance = {
   value: string;
   formatted: string;
 };
 
 type AddressAssetContext = {
-  address: Address;
   addressValue: string;
   assetRuleId: string;
   network: Network;
   trackedAssets: Asset[];
 };
-
-type ERC20MethodResultMap = {
-  name: string;
-  symbol: string;
-  decimals: number;
-  balanceOf: Hex;
-};
-type ERC20MethodName = keyof ERC20MethodResultMap;
-type ERC20BatchRequest<TMethod extends ERC20MethodName = ERC20MethodName> = {
-  method: TMethod;
-  args: unknown[];
-};
-type ERC20BatchResults<TRequests extends readonly ERC20BatchRequest[]> = {
-  [K in keyof TRequests]: TRequests[K] extends ERC20BatchRequest<infer TMethod> ? ERC20MethodResultMap[TMethod] | null : never;
-};
-type ERC20MethodReturnType<T extends ERC20MethodName> = ERC20MethodResultMap[T];
 
 @injectable()
 export class AssetService {
@@ -85,12 +81,43 @@ export class AssetService {
   @inject(AssetDiscoveryRegistry)
   private readonly assetDiscoveryRegistry!: AssetDiscoveryRegistry;
 
+  @inject(CORE_IDENTIFIERS.EVENT_BUS)
+  @optional()
+  private readonly eventBus?: EventBus<CoreEventMap>;
+
   async getAssetsByAddress(addressId: string): Promise<IAsset[]> {
-    const address = await this.findAddress(addressId);
-    const context = await this.readAddressAssetContext(address);
+    const context = await this.readAddressAssetContext(addressId);
     const fungibleAssets = await this.buildFungibleAssets(context);
     const nonFungibleAssets = this.buildNonFungibleAssets(context.trackedAssets);
     return [...this.orderFungibleAssets(fungibleAssets), ...nonFungibleAssets];
+  }
+
+  async getLocalContractAssets(network: Network, assetRuleId: string, contractAddresses: Iterable<string>) {
+    const chain = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
+    const matches = new Map<string, AssetMetadata>();
+    if (!chain) return matches;
+
+    const contractKey = (contract: string) => {
+      try {
+        return chain.getAddressComparisonKey(contract);
+      } catch {
+        return null;
+      }
+    };
+
+    const assets = await network.assets.extend(Q.where('asset_rule_id', assetRuleId), Q.where('type', Q.notEq(DbAssetType.Native))).fetch();
+    const assetsByContract = new Map<string, Asset>();
+    for (const asset of assets) {
+      const key = asset.contractAddress && contractKey(asset.contractAddress);
+      if (key) assetsByContract.set(key, asset);
+    }
+
+    for (const contract of new Set(contractAddresses)) {
+      const key = contractKey(contract);
+      const asset = key && assetsByContract.get(key);
+      if (asset) matches.set(contract, toAssetMetadata(asset));
+    }
+    return matches;
   }
 
   async getAssetBalance(addressId: string, assetId: string): Promise<string> {
@@ -103,39 +130,29 @@ export class AssetService {
     return balance.value;
   }
 
-  /**
-   * Resolve ERC20 metadata + balance for a given contract address, scoped to an address.
-   * Used by WalletConnect transaction UI to keep legacy "approve allowance" rendering behavior.
-   */
   async getErc20TokenInfo(input: { addressId: string; contractAddress: string }): Promise<Erc20TokenInfo> {
     const address = await this.findAddress(input.addressId);
-    const network = await address.network.fetch();
+    const network = await this.getAddressNetwork(address);
     const provider = this.getChainProvider(network);
 
-    const owner = await address.getValue();
-    const ownerForCalldata = this.resolveCalldataAddress(owner, network.networkType);
+    const [metadata, [balanceRaw]] = await Promise.all([
+      this.readErc20Metadata(provider, input.contractAddress),
+      provider.readFungibleAssetBalances(address.address, [{ assetType: CoreAssetType.ERC20, contractAddress: input.contractAddress }]),
+    ]);
 
-    const [name, symbol, decimalsRaw, balanceRaw] = await this.callERC20MethodsBatch(provider, input.contractAddress, [
-      { method: 'name', args: [] },
-      { method: 'symbol', args: [] },
-      { method: 'decimals', args: [] },
-      { method: 'balanceOf', args: [ownerForCalldata] },
-    ] as const);
-
-    const decimals = typeof decimalsRaw === 'number' && Number.isFinite(decimalsRaw) ? decimalsRaw : 18;
     const balance = typeof balanceRaw === 'string' && balanceRaw.startsWith('0x') ? BigInt(balanceRaw).toString() : '0';
 
     return {
-      name: typeof name === 'string' && name.trim() !== '' ? name : null,
-      symbol: typeof symbol === 'string' && symbol.trim() !== '' ? symbol : null,
-      decimals,
+      name: metadata.name?.trim() ? metadata.name : null,
+      symbol: metadata.symbol?.trim() ? metadata.symbol : null,
+      decimals: metadata.decimals,
       balance,
     };
   }
 
   async inspectContractAsset(input: { addressId: string; contractAddress: string }): Promise<ContractAssetInspection> {
     const address = await this.findAddress(input.addressId);
-    const network = await address.network.fetch();
+    const network = await this.getAddressNetwork(address);
 
     if (network.networkType !== NetworkType.Ethereum) {
       return { assetType: null, name: null, symbol: null, decimals: null, balance: null };
@@ -162,16 +179,15 @@ export class AssetService {
   async addCustomToken(input: AddCustomTokenInput): Promise<IAsset> {
     const address = await this.findAddress(input.addressId);
     const assetRule = await address.assetRule.fetch();
-    const network = await address.network.fetch();
-    const existing = await assetRule.assets.fetch();
-
-    if (existing.some((asset) => asset.contractAddress?.toLowerCase() === input.contractAddress.toLowerCase())) {
-      throw new Error('Token already exists in this asset rule.');
-    }
-
+    const network = await this.getAddressNetwork(address);
     const metadata = await this.resolveTokenMetadata(network, input.contractAddress, input);
 
     const asset = await this.database.write(async () => {
+      const existing = await assetRule.assets.fetch();
+      if (existing.some((asset) => asset.contractAddress?.toLowerCase() === input.contractAddress.toLowerCase())) {
+        throw new Error('Token already exists in this asset rule.');
+      }
+
       return this.database.get<Asset>(TableName.Asset).create((record) => {
         record.assetRule.set(assetRule);
         record.network.set(network);
@@ -186,6 +202,7 @@ export class AssetService {
       });
     });
 
+    this.eventBus?.emit('assets/added');
     const balance = await this.fetchFungibleAssetBalance(address, asset);
     return this.toInterface(asset, balance);
   }
@@ -207,7 +224,7 @@ export class AssetService {
   }
 
   private getChainProvider(network: Network): IChainProvider {
-    const provider = this.chainRegistry.get(network.chainId, network.networkType);
+    const provider = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
     if (!provider) {
       throw new CoreError({
         code: CHAIN_PROVIDER_NOT_FOUND,
@@ -222,13 +239,19 @@ export class AssetService {
     return asset.type === DbAssetType.ERC721 || asset.type === DbAssetType.ERC1155;
   }
 
-  private async readAddressAssetContext(address: Address): Promise<AddressAssetContext> {
-    const [assetRule, network, addressValue] = await Promise.all([address.assetRule.fetch(), address.network.fetch(), address.getValue()]);
+  private async getAddressNetwork(address: Address): Promise<Network> {
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
+    if (!network) throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
+    return network;
+  }
+
+  private async readAddressAssetContext(addressId: string): Promise<AddressAssetContext> {
+    const address = await this.findAddress(addressId);
+    const [network, assetRule] = await Promise.all([this.getAddressNetwork(address), address.assetRule.fetch()]);
     const trackedAssets = await assetRule.assets.fetch();
 
     return {
-      address,
-      addressValue,
+      addressValue: address.address,
       assetRuleId: assetRule.id,
       network,
       trackedAssets,
@@ -246,16 +269,16 @@ export class AssetService {
   private async buildFungibleAssets(context: AddressAssetContext): Promise<IAsset[]> {
     const trackedFungibleAssets = this.listTrackedFungibleAssets(context.trackedAssets);
     const discoveredSnapshots = await this.discoverFungibleAssets({
-      address: { value: context.addressValue, hex: context.address.hex },
+      address: context.addressValue,
       network: context.network,
     });
 
     if (!discoveredSnapshots) {
-      return this.readTrackedFungibleAssetsWithBalances(context.address, trackedFungibleAssets);
+      return this.readTrackedFungibleAssetsWithBalances(context.network, context.addressValue, trackedFungibleAssets);
     }
 
     return this.mergeDiscoveredWithTrackedAssets({
-      address: context.address,
+      addressValue: context.addressValue,
       assetRuleId: context.assetRuleId,
       network: context.network,
       trackedFungibleAssets,
@@ -263,14 +286,12 @@ export class AssetService {
     });
   }
 
-  private async readTrackedFungibleAssetsWithBalances(address: Address, trackedFungibleAssets: Asset[]): Promise<IAsset[]> {
+  private async readTrackedFungibleAssetsWithBalances(network: Network, addressValue: string, trackedFungibleAssets: Asset[]): Promise<IAsset[]> {
     if (trackedFungibleAssets.length === 0) {
       return [];
     }
 
-    const network = await address.network.fetch();
     const provider = this.getChainProvider(network);
-    const addressValue = await address.getValue();
     const raws = await provider.readFungibleAssetBalances(
       addressValue,
       trackedFungibleAssets.map((asset) => this.toFungibleAssetBalanceRequest(asset)),
@@ -280,7 +301,7 @@ export class AssetService {
   }
 
   private async mergeDiscoveredWithTrackedAssets(params: {
-    address: Address;
+    addressValue: string;
     assetRuleId: string;
     network: Network;
     trackedFungibleAssets: Asset[];
@@ -318,7 +339,7 @@ export class AssetService {
     const undiscoveredTrackedAssets = params.trackedFungibleAssets.filter(
       (asset) => !discoveredKeys.has(this.makeAssetLookupKey(this.mapAssetType(asset.type), asset.contractAddress)),
     );
-    const supplementalAssets = await this.readTrackedFungibleAssetsWithBalances(params.address, undiscoveredTrackedAssets);
+    const supplementalAssets = await this.readTrackedFungibleAssetsWithBalances(params.network, params.addressValue, undiscoveredTrackedAssets);
 
     return discoveredAssets.concat(supplementalAssets);
   }
@@ -405,7 +426,7 @@ export class AssetService {
     const assetRule = await this.database.get<AssetRule>(TableName.AssetRule).find(params.assetRuleId);
     const createdTrackedAssetsByKey = new Map<string, Asset>();
 
-    await this.database.write(async () => {
+    const created = await this.database.write(async () => {
       const ops: Asset[] = [];
       const contractsToCreate = Array.from(new Set(Array.from(assetsToCreateByKey.values()).map((candidate) => candidate.contractAddress)));
       const existingTrackedAssets = await this.database
@@ -456,82 +477,47 @@ export class AssetService {
       if (ops.length > 0) {
         await this.database.batch(...ops);
       }
+      return ops.length;
     });
 
+    if (created > 0) this.eventBus?.emit('assets/added');
     return createdTrackedAssetsByKey;
   }
 
   private async fetchFungibleAssetBalance(address: Address, asset: Asset): Promise<NormalizedBalance> {
-    const network = await address.network.fetch();
+    const network = await this.getAddressNetwork(address);
     const provider = this.getChainProvider(network);
-    const addressValue = await address.getValue();
-    const [raw] = await provider.readFungibleAssetBalances(addressValue, [this.toFungibleAssetBalanceRequest(asset)]);
+    const [raw] = await provider.readFungibleAssetBalances(address.address, [this.toFungibleAssetBalanceRequest(asset)]);
     return this.parseFungibleAssetBalance(asset, raw ?? null);
   }
 
-  private async callERC20Method<T extends 'name' | 'symbol' | 'decimals' | 'balanceOf'>(
-    provider: IChainProvider,
-    contractAddress: string,
-    method: T,
-    args: unknown[],
-  ): Promise<ERC20MethodReturnType<T> | null> {
-    try {
-      const data = iface777.encodeFunctionData(method, args) as Hex;
-      const raw = await provider.call({ to: contractAddress, data });
-      return this.decodeERC20MethodResult(method, raw);
-    } catch {
-      return null;
-    }
-  }
-
-  private async callERC20MethodsBatch<TRequests extends readonly ERC20BatchRequest[]>(
-    provider: IChainProvider,
-    contractAddress: string,
-    requests: TRequests,
-  ): Promise<ERC20BatchResults<TRequests>> {
-    if (requests.length === 0) {
-      return [] as unknown as ERC20BatchResults<TRequests>;
-    }
+  private async readErc20Metadata(provider: IChainProvider, contractAddress: string) {
+    const methods = ['name', 'symbol', 'decimals'] as const;
+    const calls = methods.map((method) => ({ to: contractAddress, data: iface777.encodeFunctionData(method, []) as Hex }));
+    let raws: ReadonlyArray<Hex | null>;
 
     try {
-      const raws = await provider.batchCall(
-        requests.map((request) => ({
-          to: contractAddress,
-          data: iface777.encodeFunctionData(request.method, request.args) as Hex,
-        })),
-      );
-
-      return requests.map((request, index) => this.decodeERC20MethodResult(request.method, raws[index] ?? null)) as ERC20BatchResults<TRequests>;
+      raws = await provider.batchCall(calls);
     } catch {
-      return (await Promise.all(
-        requests.map((request) => this.callERC20Method(provider, contractAddress, request.method, request.args)),
-      )) as ERC20BatchResults<TRequests>;
-    }
-  }
-
-  private decodeERC20MethodResult<T extends ERC20MethodName>(method: T, raw: Hex | null | undefined): ERC20MethodReturnType<T> | null {
-    if (!raw || raw === '0x') {
-      return null;
+      raws = await Promise.all(calls.map((call) => provider.call(call).catch(() => null)));
     }
 
-    if (method === 'balanceOf') {
-      return raw as ERC20MethodReturnType<T>;
-    }
+    const [name, symbol, decimals] = methods.map((method, index): unknown => {
+      const raw = raws[index];
+      if (!raw || raw === '0x') return null;
 
-    const [value] = iface777.decodeFunctionResult(method, raw);
+      try {
+        return iface777.decodeFunctionResult(method, raw)[0];
+      } catch {
+        return null;
+      }
+    });
 
-    if (method === 'decimals') {
-      return (typeof value === 'number' ? value : Number(value)) as ERC20MethodReturnType<T>;
-    }
-
-    return (typeof value === 'string' ? value : null) as ERC20MethodReturnType<T>;
-  }
-
-  private resolveCalldataAddress(address: string, networkType: NetworkType): string {
-    if (networkType === NetworkType.Conflux && isAddress(address)) {
-      return base32AddressToHex({ address });
-    }
-    return address;
+    return {
+      name: typeof name === 'string' ? name : null,
+      symbol: typeof symbol === 'string' ? symbol : null,
+      decimals: decimals == null ? null : Number(decimals),
+    };
   }
 
   private toFungibleAssetBalanceRequest(asset: Asset): FungibleAssetBalanceRequest {
@@ -574,16 +560,12 @@ export class AssetService {
   ) {
     const provider = this.getChainProvider(network);
 
-    const [name, symbol, decimals] = await this.callERC20MethodsBatch(provider, contractAddress, [
-      { method: 'name', args: [] },
-      { method: 'symbol', args: [] },
-      { method: 'decimals', args: [] },
-    ] as const);
+    const metadata = await this.readErc20Metadata(provider, contractAddress);
 
     return {
-      name: name ?? fallback.name,
-      symbol: symbol ?? fallback.symbol,
-      decimals: decimals ?? fallback.decimals ?? 18,
+      name: metadata.name ?? fallback.name,
+      symbol: metadata.symbol ?? fallback.symbol,
+      decimals: metadata.decimals ?? fallback.decimals ?? 18,
       icon: fallback.icon,
     };
   }
@@ -594,19 +576,14 @@ export class AssetService {
   }
 
   private toInterface(asset: Asset, balance: NormalizedBalance): IAsset {
-    const type = this.mapAssetType(asset.type);
+    const metadata = toAssetMetadata(asset);
     return {
+      ...metadata,
       id: asset.id,
-      name: this.getAssetDisplayName(type, asset.name, asset.symbol),
-      symbol: asset.symbol,
-      type,
-      contractAddress: asset.contractAddress,
-      decimals: asset.decimals,
-      icon: asset.icon,
+      name: this.getAssetDisplayName(metadata.type, asset.name, asset.symbol),
       source: this.mapAssetSource(asset.source),
       balance: balance.value,
       formattedBalance: balance.formatted,
-      priceInUSDT: asset.priceInUSDT,
       priceValue: this.computePriceValue(balance.value, asset.priceInUSDT),
       networkId: asset.network.id,
       assetRuleId: asset.assetRule.id,
@@ -632,7 +609,7 @@ export class AssetService {
     const symbol = snapshot.symbol ?? metadata?.symbol ?? null;
 
     return {
-      id: trackedAsset?.id ?? this.makeDiscoveredAssetId(networkId, snapshot.type, snapshot.contractAddress),
+      id: trackedAsset?.id ?? null,
       name: this.getAssetDisplayName(type, name, symbol),
       symbol,
       type,
@@ -669,13 +646,7 @@ export class AssetService {
     }
   }
 
-  private async discoverFungibleAssets(params: {
-    address: {
-      value: string;
-      hex: string;
-    };
-    network: Network;
-  }): Promise<DiscoveredFungibleAsset[] | null> {
+  private async discoverFungibleAssets(params: { address: string; network: Network }): Promise<DiscoveredFungibleAsset[] | null> {
     try {
       const provider = this.getChainProvider(params.network);
       return await this.assetDiscoveryRegistry.discoverFungibleAssets({
@@ -729,10 +700,6 @@ export class AssetService {
 
   private makeAssetLookupKey(type: AssetTypeValue, contractAddress: string | null): string {
     return type === ASSET_TYPE.Native ? NATIVE_ASSET_KEY : String(contractAddress ?? '').toLowerCase();
-  }
-
-  private makeDiscoveredAssetId(networkId: string, type: AssetTypeValue, contractAddress: string | null): string {
-    return `discovered:${networkId}:${type}:${contractAddress ?? NATIVE_ASSET_KEY}`;
   }
 
   private toStoredContractAddress(contractAddress: string | null | undefined): string | null {

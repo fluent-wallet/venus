@@ -44,8 +44,7 @@ export class ChainStatusService {
     const provider = this.getChainProvider(chain);
 
     const epochTag = options?.epochTag ?? 'latest_state';
-    const rpcOptions: ChainRpcRequestOptions | undefined =
-      options?.signal || options?.timeoutMs ? { signal: options?.signal, timeoutMs: options?.timeoutMs } : undefined;
+    const rpcOptions = options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined;
 
     const cacheKey = this.getCacheKey(chain, `cfx:epochHeight:${epochTag}`);
 

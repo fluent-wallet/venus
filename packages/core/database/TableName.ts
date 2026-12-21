@@ -1,5 +1,4 @@
 enum TableName {
-  HdPath = 'hd_path',
   Network = 'network',
   Asset = 'asset',
   AssetRule = 'asset_rule',
@@ -13,9 +12,10 @@ enum TableName {
   Vault = 'vault',
   Account = 'account',
   ExtraInfo = 'extra_info',
-  App = 'app',
-  Request = 'request',
-  Permission = 'permission',
+  SiteConnection = 'site_connection',
+  SiteNetwork = 'site_network',
+  DappAccountPermission = 'dapp_account_permission',
+  SiteChainPermission = 'site_chain_permission',
 }
 
 export default TableName;

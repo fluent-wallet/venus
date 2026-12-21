@@ -1,6 +1,15 @@
-import type { Address, AssetType, AssetTypeValue, Hex, SpeedUpAction, TransactionStateSnapshot } from '@core/types';
+import type { AssetMetadata } from '@core/services/asset/types';
+import type { Address, AssetType, DappInfo, EvmRpcTransactionRequest, Hex, ISigner, SpeedUpAction, TransactionStateSnapshot } from '@core/types';
 import type { NetworkType } from '@core/utils/consts';
-import type { EvmRpcTransactionRequest } from './dappTypes';
+
+export type GasEstimateTransaction = {
+  from?: string;
+  to?: string;
+  value?: string;
+  data?: string;
+  type?: string;
+  accessList?: EvmRpcTransactionRequest['accessList'];
+};
 
 export interface TransactionFilter {
   addressId: string;
@@ -22,7 +31,7 @@ export type LegacyLikeGasEstimate = {
   storageLimit?: Hex;
   estimate?: Record<GasEstimateLevel, { suggestedGasPrice: Hex; gasCost: Hex }>;
   estimateOf1559?: Record<GasEstimateLevel, { suggestedMaxFeePerGas: Hex; suggestedMaxPriorityFeePerGas: Hex; gasCost: Hex }>;
-  nonce: number;
+  nonce?: number;
 };
 
 export type GasPricingEstimate = {
@@ -35,7 +44,7 @@ export type GasPricingEstimate = {
   pricing:
     | { kind: 'legacy'; levels: Record<GasEstimateLevel, { gasPrice: Hex; gasCost: Hex }> }
     | { kind: 'eip1559'; levels: Record<GasEstimateLevel, { maxFeePerGas: Hex; maxPriorityFeePerGas: Hex; gasCost: Hex }> };
-  nonce: number;
+  nonce?: number;
 };
 
 export interface RecentlyAddress {
@@ -78,15 +87,7 @@ export type TransactionReceiptSnapshot = {
   }[];
 };
 
-export type TransactionAssetSnapshot = {
-  type: AssetTypeValue;
-  contractAddress: Address | null;
-  name: string | null;
-  symbol: string | null;
-  decimals: number | null;
-  icon: string | null;
-  priceInUSDT: string | null;
-};
+export type TransactionAssetSnapshot = AssetMetadata;
 
 export type TransactionNetworkSnapshot = {
   id: string;
@@ -110,6 +111,7 @@ export type TransactionPayloadSnapshot = {
   storageLimit?: string | null;
   epochHeight?: string | null;
   type?: string | null;
+  accessList?: EvmRpcTransactionRequest['accessList'] | null;
 };
 
 export type TransactionExtraSnapshot = {
@@ -119,7 +121,7 @@ export type TransactionExtraSnapshot = {
 export type TransactionDisplaySnapshot = {
   from: Address | null;
   to: Address | null;
-  value: string | null;
+  amount: { value: string; decimals: number } | null;
   tokenId: string;
   isTransfer: boolean;
 };
@@ -128,6 +130,7 @@ export type TransactionDisplaySnapshot = {
  * Activity list row snapshot for UI.
  */
 export interface IActivityTransaction {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   state: TransactionStateSnapshot;
@@ -151,6 +154,7 @@ export interface IActivityTransaction {
  * Transaction detail snapshot for UI.
  */
 export interface ITransactionDetail {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   state: TransactionStateSnapshot;
@@ -177,6 +181,7 @@ export interface ITransactionDetail {
 
 export interface SendTransactionInput {
   addressId: string;
+  assetId?: string | null;
   to: Address;
   amount: string;
   assetType: AssetType;
@@ -194,21 +199,8 @@ export interface SendTransactionInput {
   signal?: AbortSignal;
 }
 
-export interface SendERC20Input {
-  addressId: string;
+export interface SendERC20Input extends Omit<SendTransactionInput, 'assetType' | 'data' | 'nftTokenId'> {
   contractAddress: Address;
-  to: Address;
-  amount: string;
-  assetDecimals: number;
-
-  gasLimit?: string;
-  gasPrice?: string;
-  maxFeePerGas?: string;
-  maxPriorityFeePerGas?: string;
-  nonce?: number;
-  storageLimit?: string;
-
-  signal?: AbortSignal;
 }
 
 export interface EstimateDappTransactionInput {
@@ -220,7 +212,9 @@ export interface EstimateDappTransactionInput {
 export interface SendDappTransactionInput {
   addressId: string;
   request: EvmRpcTransactionRequest;
-  app?: { identity: string; origin?: string; name?: string; icon?: string } | null;
+  dapp?: DappInfo | null;
+  // A caller may authenticate before submitting approval.
+  signer?: ISigner;
   signal?: AbortSignal;
 }
 
@@ -248,6 +242,7 @@ export type SpeedUpTxContext = {
     chainId: string;
     nonce: number;
     type?: string | null;
+    accessList?: EvmRpcTransactionRequest['accessList'] | null;
     gasPrice?: string | null;
     maxFeePerGas?: string | null;
     maxPriorityFeePerGas?: string | null;
@@ -278,6 +273,7 @@ export type SpeedUpTxInput = {
  * Plain transaction snapshot for UI
  */
 export interface ITransaction {
+  dapp: DappInfo | null;
   id: string;
   hash: string;
   from: Address;

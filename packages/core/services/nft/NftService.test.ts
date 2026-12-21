@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
 import { type Asset, AssetSource, AssetType } from '@core/database/models/Asset';
+import type { Network } from '@core/database/models/Network';
 import TableName from '@core/database/TableName';
 import { mockDatabase } from '@core/database/testUtils/mockDatabases';
 import { CORE_IDENTIFIERS } from '@core/di';
@@ -21,13 +22,16 @@ describe('NftService', () => {
   let database: Database;
   let service: NftService;
   let address: Address;
+  let network: Network;
   let fetchMock: jest.MockedFunction<typeof fetch>;
   let config: RuntimeConfig;
 
   beforeEach(async () => {
     database = mockDatabase();
     const container = new Container();
-    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
+    const seeded = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
+    network = seeded.network;
+    const { assetRule } = seeded;
     ({ address } = await createTestAccount(database, { network, assetRule }));
     config = { nft: { scanOpenApiByKey: { [buildScanOpenApiKey(network)]: 'https://test-scan.example' } } };
     container.bind(CORE_IDENTIFIERS.DB).toConstantValue(database);
@@ -47,7 +51,7 @@ describe('NftService', () => {
     database.write(() =>
       database.get<Asset>(TableName.Asset).create((record) => {
         record.assetRule.id = address.assetRule.id;
-        record.network.id = address.network.id;
+        record.network.set(network);
         record.type = AssetType.ERC721;
         record.contractAddress = contractAddress;
         record.name = 'Existing NFT';
@@ -62,16 +66,16 @@ describe('NftService', () => {
   it('uses Scan metadata and shares collection records without exposing other holdings', async () => {
     await seedCollection(CONTRACT_B);
     const other = await createTestAccount(database, {
-      network: await address.network.fetch(),
+      network,
       assetRule: await address.assetRule.fetch(),
-      hex: '0x0000000000000000000000000000000000000003',
+      address: '0x0000000000000000000000000000000000000003',
       selected: false,
     });
     const remote = { contract: CONTRACT_A, type: 'ERC721', name: 'Scan NFT', symbol: 'SNFT', iconUrl: 'scan-icon' };
     fetchMock.mockImplementation(async (input) => {
       const params = new URL(String(input)).searchParams;
       if (params.get('tokenType') !== 'ERC721') return scanResponse([]);
-      return scanResponse(params.get('account') === other.address.hex ? [remote, { contract: CONTRACT_B, type: 'ERC721' }] : [remote]);
+      return scanResponse(params.get('account') === other.address.address ? [remote, { contract: CONTRACT_B, type: 'ERC721' }] : [remote]);
     });
 
     const [collections, otherCollections] = await Promise.all([
@@ -106,7 +110,7 @@ describe('NftService', () => {
 
   it('uses the requested address and its network for item requests', async () => {
     const mainnet = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
-    const other = await createTestAccount(database, { ...mainnet, hex: '0x0000000000000000000000000000000000000003', selected: false });
+    const other = await createTestAccount(database, { ...mainnet, address: '0x0000000000000000000000000000000000000003', selected: false });
     config.nft = { scanOpenApiByKey: { ...config.nft?.scanOpenApiByKey, [buildScanOpenApiKey(mainnet.network)]: 'https://main-scan.example' } };
     fetchMock.mockResolvedValue(scanResponse([{ tokenId: '1', name: 'NFT #1', amount: '2', image: 'nft-image' }]));
 
@@ -114,8 +118,8 @@ describe('NftService', () => {
     const items = await service.getItemsPage({ cursor: '0', addressId: other.address.id, contractAddress: CONTRACT_A });
     const urls = fetchMock.mock.calls.map(([input]) => new URL(String(input)));
     expect(urls.map((url) => [url.origin, url.searchParams.get('owner')])).toEqual([
-      ['https://test-scan.example', address.hex],
-      ['https://main-scan.example', other.address.hex],
+      ['https://test-scan.example', address.address],
+      ['https://main-scan.example', other.address.address],
     ]);
     expect(items.items).toEqual([{ tokenId: '1', name: 'NFT #1', amount: '2', icon: 'nft-image', description: null }]);
   });

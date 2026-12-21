@@ -2,6 +2,7 @@ import { ASSETS_SYNC_FAILED } from '@core/errors';
 import type { Logger, RuntimeScheduler } from '@core/runtime/types';
 import type { AssetService } from '@core/services';
 import type { AccountService } from '@core/services/account';
+import type { AddressService } from '@core/services/address';
 import type { NetworkService } from '@core/services/network';
 import type { CoreEventMap, EventBus } from '../eventBus';
 import type { AssetsSyncErrorSnapshot, AssetsSyncKey, AssetsSyncReason } from './types';
@@ -9,8 +10,9 @@ import type { AssetsSyncErrorSnapshot, AssetsSyncKey, AssetsSyncReason } from '.
 export type AssetsSyncServiceOptions = {
   eventBus: EventBus<CoreEventMap>;
   accountService: AccountService;
-  assetService: AssetService;
+  addressService: AddressService;
   networkService: NetworkService;
+  assetService: AssetService;
 
   scheduler: RuntimeScheduler;
   now: () => number;
@@ -22,8 +24,9 @@ export type AssetsSyncServiceOptions = {
 export class AssetsSyncService {
   private readonly eventBus: EventBus<CoreEventMap>;
   private readonly accountService: AccountService;
-  private readonly assetService: AssetService;
+  private readonly addressService: AddressService;
   private readonly networkService: NetworkService;
+  private readonly assetService: AssetService;
 
   private readonly scheduler: RuntimeScheduler;
   private readonly now: () => number;
@@ -40,6 +43,7 @@ export class AssetsSyncService {
   constructor(options: AssetsSyncServiceOptions) {
     this.eventBus = options.eventBus;
     this.accountService = options.accountService;
+    this.addressService = options.addressService;
     this.networkService = options.networkService;
     this.assetService = options.assetService;
 
@@ -59,8 +63,6 @@ export class AssetsSyncService {
         void this.refreshCurrent({ reason: 'poll' });
       }, this.pollIntervalMs);
     }
-
-    // Optional: callers can manually trigger a start refresh via refreshCurrent({ reason: 'start' })
   }
 
   stop(): void {
@@ -147,18 +149,13 @@ export class AssetsSyncService {
   }
 
   private async getCurrentKeyOrNull(): Promise<AssetsSyncKey | null> {
-    const account = await this.accountService.getCurrentAccount();
-    if (!account?.currentAddressId) {
-      return null;
-    }
+    const [account, network] = await Promise.all([this.accountService.getCurrentAccount(), this.networkService.getCurrentNetwork()]);
+    if (!account) return null;
 
-    const network = await this.networkService.getCurrentNetwork();
-
-    return {
-      addressId: account.currentAddressId,
-      networkId: network.id,
-    };
+    const address = await this.addressService.getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: network.caip2ChainId });
+    return address ? { addressId: address.addressId } : null;
   }
+
   private makeRunId(): string {
     this.runSeq += 1;
     return `assets_sync_${this.now().toString(36)}_${this.runSeq.toString(36)}`;

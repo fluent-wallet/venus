@@ -1,24 +1,10 @@
 import 'reflect-metadata';
-import { type HardwareWalletCapabilities, type IHardwareWallet, NetworkType, type SigningContext } from '@core/types';
-import type { HardwareAccount } from '@core/types/signer';
+import { createMockHardwareWallet } from '@core/testUtils/mocks/hardware';
+import type { HardwareWalletCapabilities } from '@core/types';
 import { HardwareWalletRegistry } from './HardwareWalletRegistry';
 
-const createAdapter = (capabilities: HardwareWalletCapabilities): IHardwareWallet => ({
-  id: 'stub',
-  type: 'stub',
-  connect: jest.fn(async () => undefined),
-  disconnect: jest.fn(async () => undefined),
-  isConnected: jest.fn(async () => true),
-  listAccounts: jest.fn(async (): Promise<HardwareAccount[]> => []),
-  deriveAccount: jest.fn(async (): Promise<HardwareAccount> => ({ index: 0, address: '0x', chainType: NetworkType.Conflux })),
-  deriveAddress: jest.fn(async () => '0x'),
-  sign: jest.fn(async (context: SigningContext) => ({
-    resultType: 'signature' as const,
-    chainType: context.chainType,
-    r: '0x0' as const,
-    s: '0x0' as const,
-    v: 0,
-  })),
+const createAdapter = (capabilities: HardwareWalletCapabilities) => ({
+  ...createMockHardwareWallet(),
   getCapabilities: jest.fn(() => capabilities),
 });
 

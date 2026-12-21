@@ -50,13 +50,14 @@ const trackAssets = async ({
      */
     Promise.all(assets.map((asset) => (asset.type === AssetType.Native ? nativeAsset : network.queryAssetByAddress(asset.contractAddress)))).then(
       (isAssetsInDB) => {
-        const preChanges: Array<Asset> = [];
+        const newAssets: Asset[] = [];
+        const updates: Array<() => Asset> = [];
 
         isAssetsInDB.forEach((inDB, index) => {
           const asset = assets[index];
           const contractAddress = asset.type !== AssetType.Native ? asset.contractAddress : undefined;
           if (inDB === undefined && contractAddress) {
-            preChanges.push(
+            newAssets.push(
               methods.createAsset(
                 {
                   network,
@@ -73,7 +74,7 @@ const trackAssets = async ({
             const priceChanged = assets[index].priceInUSDT && assetInDB.priceInUSDT !== assets[index].priceInUSDT;
             const iconChanged = assets[index].icon && assetInDB.icon !== assets[index].icon;
             if (priceChanged || iconChanged) {
-              preChanges.push(
+              updates.push(() =>
                 methods.prepareUpdateAsset({
                   asset: assetInDB,
                   ...(priceChanged ? { priceInUSDT: assets[index].priceInUSDT } : null),
@@ -84,11 +85,8 @@ const trackAssets = async ({
           }
         });
 
-        if (preChanges.length) {
-          database.write(async () => {
-            await database.batch(...preChanges);
-            preChanges.length = 0;
-          });
+        if (newAssets.length || updates.length) {
+          return database.write(() => database.batch(...newAssets, ...updates.map((prepare) => prepare())));
         }
       },
     );
@@ -156,7 +154,9 @@ const trackAssets = async ({
           icon: asset.icon!,
         } as AssetInfo;
       });
-      assets?.forEach((asset) => (assetsHash[asset.contractAddress ? asset.contractAddress : AssetType.Native] = asset));
+      assets?.forEach((asset) => {
+        assetsHash[asset.contractAddress ? asset.contractAddress : AssetType.Native] = asset;
+      });
     }
   }
 
@@ -203,7 +203,9 @@ const trackAssets = async ({
       }
       return varA < varB ? -1 : 1;
     })
-    .forEach((hashKey) => assetsSortedKeys.push(hashKey));
+    .forEach((hashKey) => {
+      assetsSortedKeys.push(hashKey);
+    });
 
   return { assetsHash, assetsSortedKeys } as const;
 };

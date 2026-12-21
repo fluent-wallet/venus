@@ -23,7 +23,7 @@ jest.mock('./core', () => ({
 
 type NetworkServiceMock = {
   getCurrentNetwork: jest.Mock;
-  getAllNetworks: jest.Mock;
+  getAvailableNetworks: jest.Mock;
   switchNetwork: jest.Mock;
   updateEndpoint: jest.Mock;
   addEndpoint: jest.Mock;
@@ -40,7 +40,7 @@ describe('network service hooks', () => {
     wrapper = createWrapper(queryClient);
     service = {
       getCurrentNetwork: jest.fn(),
-      getAllNetworks: jest.fn(),
+      getAvailableNetworks: jest.fn(),
       switchNetwork: jest.fn().mockResolvedValue(undefined),
       updateEndpoint: jest.fn().mockResolvedValue(undefined),
       addEndpoint: jest.fn().mockResolvedValue({ endpoint: 'https://rpc.new', type: 'outer' }),
@@ -65,7 +65,7 @@ describe('network service hooks', () => {
   });
 
   it('useNetworks caches list under getNetworkListKey', async () => {
-    service.getAllNetworks.mockResolvedValue([mockNetwork]);
+    service.getAvailableNetworks.mockResolvedValue([mockNetwork]);
 
     const { result } = renderHook(() => useNetworks(), { wrapper });
 
@@ -134,7 +134,7 @@ describe('network service hooks', () => {
 
     it('useNetworks handles service errors', async () => {
       const error = new Error('Failed to load networks');
-      service.getAllNetworks.mockRejectedValue(error);
+      service.getAvailableNetworks.mockRejectedValue(error);
 
       const { result } = renderHook(() => useNetworks(), { wrapper });
 

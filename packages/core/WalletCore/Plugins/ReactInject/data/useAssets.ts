@@ -13,7 +13,7 @@ import { getCurrentAddress, useCurrentAddress } from './useCurrentAddress';
 import { getCurrentNetwork, useCurrentNetwork } from './useCurrentNetwork';
 
 export const getAssetsAtomKey = ({ network, address }: { network: Network | null; address: Address | null }) =>
-  network && address ? `${network.networkType}-${network.chainId}-${address.hex}` : 'null';
+  network && address ? `${network.networkType}-${network.chainId}-${address.address}` : 'null';
 
 const assetsInFetchAtom = atomFamily((_: string) => atom<boolean>(false));
 const assetsSortedKeysAtom = atomFamily((_: string) => atom<Array<string> | []>([]));

@@ -1,8 +1,9 @@
-import type { GasPricingEstimate, SendERC20Input, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
-import { type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { GasEstimateTransaction, GasPricingEstimate, SendTransactionInput, SpeedUpTxContext, SpeedUpTxInput } from '@core/services';
+import { AssetType } from '@core/types';
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useCurrentAddress } from './account';
-import { getAssetRootKey, getAssetsByAddressKey, getAssetsByAddressRootKey } from './asset';
+import { getAssetRootKey, getAssetsByAddressKey } from './asset';
 import { getTransactionService, type IActivityTransaction, type ITransaction, type ITransactionDetail, type RecentlyAddress } from './core';
 
 export type TransactionsQuery = UseQueryResult<ITransaction[]>;
@@ -20,34 +21,23 @@ export interface ITransactionGasEstimate {
   gasLimit: string;
   gasPrice: string;
   storageLimit?: string;
-  nonce: number;
+  nonce?: number;
   pricingKind: GasPricingEstimate['pricing']['kind'];
   levels: Record<Level, TransactionGasLevel>;
 }
 
 export const getTransactionRootKey = () => ['tx'] as const;
+export const getTransactionHistoryRootKey = () => [...getTransactionRootKey(), 'history'] as const;
 export const getGasEstimateRootKey = () => ['gasEstimate'] as const;
 export const getTransactionsByAddressKey = (addressId: string, status: string, limit?: number) =>
   ['tx', 'byAddress', addressId, status, limit ?? 'all'] as const;
 export const getActivityTransactionsByAddressKey = (addressId: string, status: string, limit?: number) =>
-  ['tx', 'activity', 'byAddress', addressId, status, limit ?? 'all'] as const;
-export const getTransactionDetailKey = (txId: string) => ['tx', 'detail', txId] as const;
+  [...getTransactionHistoryRootKey(), 'activity', addressId, status, limit ?? 'all'] as const;
+export const getTransactionDetailKey = (txId: string) => [...getTransactionHistoryRootKey(), 'detail', txId] as const;
 export const getRecentlyAddressesKey = (addressId: string) => ['tx', 'recently', addressId] as const;
 export const getSpeedUpContextKey = (txId: string) => ['tx', 'speedUpContext', txId] as const;
-export const getGasEstimateKey = (params: {
-  addressId: string;
-  withNonce: boolean;
-  tx: { from?: string; to?: string; value?: string; data?: string } | null;
-}) =>
-  [
-    ...getGasEstimateRootKey(),
-    params.addressId || 'none',
-    params.withNonce ? 'withNonce' : 'noNonce',
-    params.tx ? (params.tx.from ?? '') : '__null__',
-    params.tx ? (params.tx.to ?? '') : '__null__',
-    params.tx ? (params.tx.value ?? '') : '__null__',
-    params.tx ? (params.tx.data ?? '') : '__null__',
-  ] as const;
+export const getGasEstimateKey = (params: { addressId: string; withNonce: boolean; tx: GasEstimateTransaction | null }) =>
+  [...getGasEstimateRootKey(), params] as const;
 
 export async function isPendingTxsFull(addressId: string): Promise<boolean> {
   if (!addressId) return false;
@@ -111,11 +101,7 @@ function toTransactionGasEstimate(estimate: GasPricingEstimate): ITransactionGas
   };
 }
 
-export function usePollingGasEstimateAndNonce(
-  tx: { from?: string; to?: string; value?: string; data?: string } | null,
-  withNonce = true,
-  addressIdOverride?: string,
-): ITransactionGasEstimate | null {
+export function usePollingGasEstimateAndNonce(tx: GasEstimateTransaction | null, withNonce = true, addressIdOverride?: string): ITransactionGasEstimate | null {
   const currentAddress = useCurrentAddress();
   const addressId = addressIdOverride ?? currentAddress.data?.id ?? '';
 
@@ -152,12 +138,10 @@ export function useSpeedUpTx() {
 
   return useCallback(
     async (input: SpeedUpTxInput) => {
-      const tx = await service.speedUpTx(input);
+      const hash = await service.speedUpTx(input);
       await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      // Keep behavior close to sendNative/sendERC20: refresh all address-scoped asset queries.
-      await queryClient.invalidateQueries({ queryKey: getAssetsByAddressRootKey() });
-      return tx;
+      return hash;
     },
     [service, queryClient],
   );
@@ -267,42 +251,24 @@ export function useRecentlyAddressesOfCurrentAddress(limit = 20): RecentlyAddres
   return useRecentlyAddressesOfAddress(addressId, limit);
 }
 
-/**
- * Send a native transaction and refresh related caches.
- */
-export function useSendNative() {
+export function useSendTransaction() {
   const service = getTransactionService();
   const queryClient = useQueryClient();
 
-  return useCallback(
-    async (input: SendTransactionInput) => {
-      const tx = await service.sendNative(input);
-      await queryClient.invalidateQueries({ queryKey: getTransactionRootKey() });
-      await queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) });
-      await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      return tx;
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: (input: SendTransactionInput) => {
+      if (input.assetType === AssetType.ERC20 && input.contractAddress) {
+        return service.sendERC20({ ...input, contractAddress: input.contractAddress });
+      }
+      return service.sendNative(input);
     },
-    [service, queryClient],
-  );
-}
-
-/**
- * Send an ERC20 transaction and refresh related caches.
- */
-export function useSendERC20() {
-  const service = getTransactionService();
-  const queryClient = useQueryClient();
-
-  return useCallback(
-    async (input: SendERC20Input) => {
-      const tx = await service.sendERC20(input);
+    onSuccess: async (_hash, input) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: getTransactionRootKey() }),
         queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) }),
-        queryClient.invalidateQueries({ queryKey: getAssetRootKey() }),
       ]);
-      return tx;
     },
-    [service, queryClient],
-  );
+  });
 }

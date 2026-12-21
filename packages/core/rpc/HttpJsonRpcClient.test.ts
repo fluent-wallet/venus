@@ -57,19 +57,22 @@ describe('HttpJsonRpcClient', () => {
     await expect(client.request('eth_blockNumber')).resolves.toBe('0x1');
   });
 
-  it('request(): throws CHAIN_RPC_ERROR_RESPONSE on rpc error', async () => {
+  it('request(): preserves the node error separately from request diagnostics', async () => {
+    const rpcError = { code: 3, message: 'execution reverted', data: { reason: 'test' } };
     const fetchFn = jest.fn().mockResolvedValue(
       createJsonResponse({
         jsonrpc: '2.0',
         id: 1,
-        error: { code: -32000, message: 'boom' },
+        error: rpcError,
       }),
     );
 
     const client = new HttpJsonRpcClient(endpoint, { fetchFn });
 
-    await expect(client.request('eth_blockNumber')).rejects.toMatchObject<Partial<CoreError>>({
+    await expect(client.request('eth_call')).rejects.toMatchObject({
       code: CHAIN_RPC_ERROR_RESPONSE,
+      rpcError,
+      context: { endpoint, method: 'eth_call', requestId: 1 },
     });
   });
 
@@ -92,30 +95,16 @@ describe('HttpJsonRpcClient', () => {
     });
   });
 
-  it('request(): throws CHAIN_RPC_INVALID_RESPONSE on invalid shape', async () => {
-    const fetchFn = jest.fn().mockResolvedValue(createJsonResponse({ foo: 'bar' }));
+  it.each([{ foo: 'bar' }, { jsonrpc: '2.0', id: 1, error: { code: -32000.5, message: 'boom' } }])('request(): rejects malformed response %j', (response) => {
+    const fetchFn = jest.fn().mockResolvedValue(createJsonResponse(response));
     const client = new HttpJsonRpcClient(endpoint, { fetchFn });
 
-    await expect(client.request('eth_blockNumber')).rejects.toMatchObject<Partial<CoreError>>({
+    return expect(client.request('eth_blockNumber')).rejects.toMatchObject<Partial<CoreError>>({
       code: CHAIN_RPC_INVALID_RESPONSE,
     });
   });
 
-  it('request(): throws CHAIN_RPC_ABORTED and does not call fetch when signal already aborted', async () => {
-    const fetchFn = jest.fn();
-    const client = new HttpJsonRpcClient(endpoint, { fetchFn });
-
-    const controller = new AbortController();
-    controller.abort();
-
-    await expect(client.request('eth_blockNumber', [], { signal: controller.signal })).rejects.toMatchObject<Partial<CoreError>>({
-      code: CHAIN_RPC_ABORTED,
-    });
-
-    expect(fetchFn).not.toHaveBeenCalled();
-  });
-
-  it('request(): throws CHAIN_RPC_TIMEOUT when timeoutMs elapses', async () => {
+  it('request(): distinguishes caller cancellation from timeout', async () => {
     jest.useFakeTimers();
 
     const fetchFn = createAbortableFetch();
@@ -128,6 +117,15 @@ describe('HttpJsonRpcClient', () => {
     await expect(promise).rejects.toMatchObject<Partial<CoreError>>({
       code: CHAIN_RPC_TIMEOUT,
     });
+
+    const controller = new AbortController();
+    const canceledRequest = client.request('eth_blockNumber', [], { signal: controller.signal, timeoutMs: 100 });
+    controller.abort();
+    await expect(canceledRequest).rejects.toMatchObject<Partial<CoreError>>({ code: CHAIN_RPC_ABORTED });
+    await expect(client.request('eth_blockNumber', [], { signal: controller.signal })).rejects.toMatchObject<Partial<CoreError>>({
+      code: CHAIN_RPC_ABORTED,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
 
     jest.useRealTimers();
   });

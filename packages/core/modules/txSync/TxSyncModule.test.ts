@@ -43,9 +43,7 @@ const createSchedulerStub = () => {
   const flushTimeouts = () => {
     const pending = Array.from(timeouts.values());
     timeouts.clear();
-    pending.forEach((h) => {
-      h();
-    });
+    for (const handler of pending) handler();
   };
 
   return {
@@ -101,7 +99,6 @@ describe('TxSyncModule', () => {
     const account: IAccount = {
       id: 'acc_x',
       nickname: 'stub',
-      address: '0x0000000000000000000000000000000000000000',
       balance: '0',
       formattedBalance: '0',
       isHardwareWallet: false,
@@ -110,7 +107,6 @@ describe('TxSyncModule', () => {
       index: 0,
       hidden: false,
       selected: true,
-      currentAddressId: 'addr_x',
     };
 
     const network: INetwork = {
@@ -120,6 +116,7 @@ describe('TxSyncModule', () => {
       endpointsList: [],
       netId: 0,
       chainId: '0x1',
+      caip2ChainId: 'eip155:1',
       gasBuffer: 1,
       networkType: NetworkType.Ethereum,
       chainType: ChainType.Mainnet,

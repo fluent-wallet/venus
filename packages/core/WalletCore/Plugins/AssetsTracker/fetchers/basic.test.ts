@@ -4,6 +4,7 @@ import type { Address } from '@core/database/models/Address';
 import { AssetType } from '@core/database/models/Asset';
 import { NetworkType } from '@core/database/models/Network';
 import { CHAIN_RPC_ERROR_RESPONSE } from '@core/errors';
+import { hexAddressToBase32 } from 'cive/utils';
 import { Interface } from 'ethers';
 import { fetchAssetsBalanceBatch, fetchAssetsBalanceMulticall, fetchERC20AssetsInfoMulticall } from './basic';
 
@@ -16,7 +17,11 @@ jest.mock('@core/database/models/Network', () => ({
 
 const erc20 = new Interface(ERC20ABI);
 const multicall = new Interface(MulticallABI);
-const accountAddress = { hex: '0x1000000000000000000000000000000000000001', base32: 'cfxtest:account' } as Address;
+const accountAddress = { address: '0x1000000000000000000000000000000000000001', caip2ChainId: 'eip155:1' } as Address;
+const coreAccountAddress = {
+  address: hexAddressToBase32({ hexAddress: accountAddress.address as `0x${string}`, networkId: 1 }),
+  caip2ChainId: 'conflux:cfxtest',
+} as Address;
 const tokenA = '0x8000000000000000000000000000000000000001';
 const tokenB = '0x8000000000000000000000000000000000000002';
 const aggregateAddress = '0x8000000000000000000000000000000000000003';
@@ -70,7 +75,7 @@ describe('asset RPC reads', () => {
       const requests = JSON.parse(init!.body as string);
       expect(requests.map((request: { method: string }) => request.method)).toEqual(['cfx_getBalance', 'cfx_call']);
       expect(requests.map((request: { params: unknown[] }) => request.params[1])).toEqual(['latest_state', 'latest_state']);
-      expect(requests[0].params[0]).toBe(accountAddress.base32);
+      expect(requests[0].params[0]).toBe(coreAccountAddress.address);
       return createResponse(
         requests
           .map(({ id, method }: { id: number; method: string }) => ({ jsonrpc: '2.0', id, result: method === 'cfx_getBalance' ? '0x10' : tokenBalance }))
@@ -80,7 +85,7 @@ describe('asset RPC reads', () => {
     await expect(
       fetchAssetsBalanceBatch({
         endpoint,
-        accountAddress,
+        accountAddress: coreAccountAddress,
         networkType: NetworkType.Conflux,
         assets: [{ assetType: AssetType.Native }, { assetType: AssetType.ERC20, contractAddress: 'cfxtest:token' }],
       }),

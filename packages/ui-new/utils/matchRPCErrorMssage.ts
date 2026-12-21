@@ -2,6 +2,7 @@ import {
   coreSpaceErrors,
   ExceedsBlockGasLimitError,
   eSpaceErrors,
+  InsufficientGasError,
   NonceTooHighError,
   NonceTooStaleError,
   OutOfBalanceError,
@@ -36,16 +37,8 @@ const matchRPCErrorMessage = (error: { message?: string; data?: string; code?: n
       return t('tx.error.nonceTooHigh');
     }
 
-    if (parsedError instanceof TransactionNotEnoughBaseGasError) {
-      let gasLimit = '21000';
-      if (error.data) {
-        const regex = /required: (\d+)/;
-        const match = error.data.match(regex);
-        if (match && match?.length > 1) {
-          gasLimit = match[1];
-        }
-      }
-      return t('tx.error.notEnoughBaseGas', { gasLimit });
+    if (parsedError instanceof TransactionNotEnoughBaseGasError || parsedError instanceof InsufficientGasError) {
+      return t('tx.error.gasLimitTooLow');
     }
 
     if (parsedError instanceof ExceedsBlockGasLimitError) {
@@ -83,17 +76,9 @@ const matchRPCErrorMessage = (error: { message?: string; data?: string; code?: n
       return t('tx.error.tooStaleNonce');
     case ProcessErrorType.nonceTooHigh:
       return t('tx.error.nonceTooHigh');
-    case ProcessErrorType.notEnoughBaseGas: {
-      let gasLimit = '21000';
-      if (error.data) {
-        const regex = /required: (\d+)/;
-        const match = error.data.match(regex);
-        if (match && match?.length > 1) {
-          gasLimit = match[1];
-        }
-      }
-      return t('tx.error.notEnoughBaseGas', { gasLimit });
-    }
+    case ProcessErrorType.notEnoughBaseGas:
+    case ProcessErrorType.intrinsicGas:
+      return t('tx.error.gasLimitTooLow');
     case ProcessErrorType.gasExceedsLimit:
       return t('tx.error.gasExceedsLimit');
     case ProcessErrorType.zeroGasPrice:

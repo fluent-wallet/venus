@@ -1,13 +1,11 @@
-import { Model, Q, type Query, type Relation } from '@nozbe/watermelondb';
-import { children, field, json, lazy, relation, text, writer } from '@nozbe/watermelondb/decorators';
+import { Model, Q, type Query } from '@nozbe/watermelondb';
+import { children, field, json, lazy, text, writer } from '@nozbe/watermelondb/decorators';
 import { firstValueFrom, map } from 'rxjs';
 import { convertToChecksum } from '../../../utils/account';
 import { ChainType, NetworkType } from '../../../utils/consts';
 import TableName from '../../TableName';
-import type { Address } from '../Address';
 import { type Asset, AssetType } from '../Asset';
 import type { AssetRule } from '../AssetRule';
-import type { HdPath } from '../HdPath';
 export { NetworkType, ChainType };
 
 export const networkRpcPrefixMap = {
@@ -23,16 +21,15 @@ export const networkRpcSuffixMap = {
 export class Network extends Model {
   static table = TableName.Network;
   static associations = {
-    [TableName.HdPath]: { type: 'belongs_to', key: 'hd_path_id' },
     [TableName.Asset]: { type: 'has_many', foreignKey: 'network_id' },
     [TableName.AssetRule]: { type: 'has_many', foreignKey: 'network_id' },
-    [TableName.Address]: { type: 'has_many', foreignKey: 'network_id' },
   } as const;
 
   @text('name') name!: string;
   @text('endpoint') endpoint!: string;
   @field('net_identification') netId!: number;
   @text('chain_identification') chainId!: string;
+  @text('caip2_chain_id') caip2ChainId!: string;
   @field('gas_buffer') gasBuffer!: number;
   @text('network_type') networkType!: NetworkType;
   @text('chain_type') chainType!: ChainType;
@@ -42,9 +39,7 @@ export class Network extends Model {
   @field('builtin') builtin!: boolean | null;
   @json('endpoints_list', (json) => (Array.isArray(json) ? json : [])) endpointsList!: { endpoint: string; type: 'inner' | 'outer' }[];
   @children(TableName.Asset) assets!: Query<Asset>;
-  @children(TableName.Address) addresses!: Query<Address>;
   @children(TableName.AssetRule) assetRules!: Query<AssetRule>;
-  @relation(TableName.HdPath, 'hd_path_id') hdPath!: Relation<HdPath>;
 
   @writer async updateEndpoint(endpoint: string) {
     await this.update((network) => {

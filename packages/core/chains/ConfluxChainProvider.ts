@@ -1,4 +1,4 @@
-import { iface777 } from '@core/contracts';
+import ERC777 from '@core/contracts/ABI/ERC777';
 import { DynamicHttpJsonRpcClient } from '@core/rpc/DynamicHttpJsonRpcClient';
 import type {
   Address,
@@ -7,7 +7,6 @@ import type {
   ConfluxUnsignedTransaction,
   ConfluxUnsignedTransactionPayload,
   FungibleAssetBalanceRequest,
-  HardwareSignResult,
   Hash,
   IChainProvider,
   IChainRpc,
@@ -18,12 +17,15 @@ import type {
   TransactionParams,
 } from '@core/types';
 import { addHexPrefix } from '@core/utils/base';
-import { NetworkType } from '@core/utils/consts';
+import { DEFAULT_CFX_HDPATH, NetworkType } from '@core/utils/consts';
+import { derivePrivateKey, getNthAccountOfHDKey } from '@core/utils/hdkey';
 import type { Address as Base32Address } from 'cive';
 import { signMessage as signConfluxMessage, signTransaction as signConfluxTransaction } from 'cive/accounts';
-import { base32AddressToHex, decodeBase32Address, isAddress, keccak256, publicKeyToAddress, verifyMessage as verifyConfluxMessage } from 'cive/utils';
+import { decodeBase32Address, encodeFunctionData, hexAddressToBase32, keccak256, publicKeyToAddress, verifyMessage as verifyConfluxMessage } from 'cive/utils';
+import { SigningKey } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import type { EndpointManager } from './EndpointManager';
+import { getConfluxEpochHeight } from './utils/confluxTransaction';
 import { buildTransactionPayload } from './utils/transactionBuilder';
 
 export interface ConfluxChainProviderOptions {
@@ -34,27 +36,69 @@ export interface ConfluxChainProviderOptions {
   endpointManager: EndpointManager;
 }
 
+const getConfluxCaip2ChainId = (netId: number): string => {
+  if (netId === 1029) return 'conflux:cfx';
+  if (netId === 1) return 'conflux:cfxtest';
+  return `conflux:net${netId}`;
+};
+
 export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTransaction, ConfluxFeeEstimate> {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType = NetworkType.Conflux;
+  readonly networkId: string;
   readonly netId: number;
 
   readonly rpc: IChainRpc;
 
   constructor({ chainId, netId, networkId, endpointManager }: ConfluxChainProviderOptions) {
     this.chainId = chainId;
+    this.caip2ChainId = getConfluxCaip2ChainId(netId);
     this.netId = netId;
+    this.networkId = networkId;
 
     this.rpc = new DynamicHttpJsonRpcClient({ endpointManager, networkId });
   }
 
-  deriveAddress(publicKey: Hex): string {
-    return publicKeyToAddress({ publicKey, networkId: this.netId });
+  getAddressFromPublicKey(publicKey: Hex): string {
+    return publicKeyToAddress({ publicKey: SigningKey.computePublicKey(publicKey, false) as Hex, networkId: this.netId });
+  }
+
+  async deriveMnemonicAccount(mnemonic: string, index: number): Promise<{ address: string; derivationPath: string }> {
+    const account = await getNthAccountOfHDKey({ mnemonic, hdPath: DEFAULT_CFX_HDPATH, nth: index });
+    return { address: this.getAddressFromPrivateKey(account.privateKey), derivationPath: account.derivationPath };
+  }
+
+  derivePrivateKey(mnemonic: string, derivationPath: string): string {
+    return derivePrivateKey(mnemonic, derivationPath);
+  }
+
+  getAddressFromPrivateKey(privateKey: string): string {
+    const publicKey = SigningKey.computePublicKey(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`) as Hex;
+    return this.getAddressFromPublicKey(publicKey);
+  }
+
+  parseAddress(address: Address): Address {
+    const { address: hexAddress, networkId } = decodeBase32Address({ address: address as Base32Address });
+    if (networkId !== this.netId) throw new Error(`Address netId ${networkId} does not match provider netId ${this.netId}.`);
+    return hexAddressToBase32({ hexAddress, networkId: this.netId });
+  }
+
+  getAddressForChain(source: { caip2ChainId: string; address: Address }): Address | null {
+    if (!source.caip2ChainId.startsWith('conflux:')) return null;
+    const { address: hexAddress, networkId } = decodeBase32Address({ address: source.address as Base32Address });
+    if (getConfluxCaip2ChainId(networkId) !== source.caip2ChainId) throw new Error('Source address does not belong to the provided chain.');
+    return hexAddressToBase32({ hexAddress, networkId: this.netId });
+  }
+
+  getAddressComparisonKey(address: Address): string {
+    return `${this.caip2ChainId}:${this.parseAddress(address)}`;
   }
 
   validateAddress(address: Address): boolean {
     try {
-      return decodeBase32Address({ address: address as Base32Address }).networkId === this.netId;
+      this.parseAddress(address);
+      return true;
     } catch {
       return false;
     }
@@ -65,16 +109,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
   }
 
   async buildTransaction(params: TransactionParams): Promise<ConfluxUnsignedTransaction> {
-    const basePayload = buildTransactionPayload({
-      from: params.from,
-      to: params.to,
-      amount: params.amount,
-      assetType: params.assetType,
-      assetDecimals: params.assetDecimals,
-      chainId: params.chainId,
-      contractAddress: params.contractAddress,
-      nftTokenId: params.nftTokenId,
-    });
+    const basePayload = buildTransactionPayload(params, this.networkType);
 
     const payload: ConfluxUnsignedTransactionPayload = {
       ...basePayload,
@@ -82,7 +117,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
       gasPrice: params.gasPrice,
       storageLimit: params.storageLimit,
       nonce: await this.resolveNonce(params.from, params.nonce),
-      epochHeight: await this.resolveEpochHeight(params.epochHeight),
+      epochHeight: params.epochHeight ?? (await getConfluxEpochHeight(this.rpc)),
     };
 
     return this.toUnsignedTransaction(payload);
@@ -143,8 +178,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
 
   private async signWithHardware(tx: ConfluxUnsignedTransaction, signer: IHardwareSigner): Promise<SignedTransaction<NetworkType.Conflux>> {
     await signer.signWithHardware({
-      derivationPath: signer.getDerivationPath(),
-      chainType: signer.getChainType(),
       payload: {
         payloadKind: 'transaction',
         chainType: tx.chainType,
@@ -153,11 +186,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     });
 
     throw new Error('Hardware signing for Conflux transactions is not supported yet.');
-  }
-
-  private assembleHardwareSignedTransaction(tx: ConfluxUnsignedTransaction, result: HardwareSignResult): SignedTransaction<NetworkType.Conflux> {
-    // TODO: implement hardware transaction assembly based on BSIM signature format
-    throw new Error('Hardware transaction assembly not implemented');
   }
 
   async broadcastTransaction(signedTx: SignedTransaction): Promise<Hash> {
@@ -198,7 +226,12 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     const nativeIndexes: number[] = [];
     const rpcRequests: Array<{ method: string; params: unknown[] }> = [];
     const responseBindings: Array<{ kind: 'native'; indexes: number[] } | { kind: 'erc20'; index: number }> = [];
-    const ownerHex = this.resolveErc20BalanceAddress(address);
+
+    let balanceOfData: Hex | undefined;
+    const balanceOf = (contractAddress: Address) => {
+      balanceOfData ??= encodeFunctionData({ abi: ERC777, functionName: 'balanceOf', args: [address as Base32Address] });
+      return { to: contractAddress, data: balanceOfData };
+    };
 
     requests.forEach((request, index) => {
       if (request.assetType === 'Native') {
@@ -206,16 +239,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
         return;
       }
 
-      rpcRequests.push({
-        method: 'cfx_call',
-        params: [
-          {
-            to: request.contractAddress,
-            data: iface777.encodeFunctionData('balanceOf', [ownerHex]) as Hex,
-          },
-          'latest_state',
-        ],
-      });
+      rpcRequests.push({ method: 'cfx_call', params: [balanceOf(request.contractAddress), 'latest_state'] });
       responseBindings.push({ kind: 'erc20', index });
     });
 
@@ -247,10 +271,7 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
               return await this.getBalance(address);
             }
 
-            return await this.call({
-              to: request.contractAddress,
-              data: iface777.encodeFunctionData('balanceOf', [ownerHex]) as Hex,
-            });
+            return await this.call(balanceOf(request.contractAddress));
           } catch {
             return null;
           }
@@ -268,8 +289,6 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
       });
     } else {
       await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: this.networkType,
         payload: {
           payloadKind: 'message',
           messageKind: 'personal',
@@ -303,20 +322,10 @@ export class ConfluxChainProvider implements IChainProvider<ConfluxUnsignedTrans
     return this.getNonce(address);
   }
 
-  private async resolveEpochHeight(override?: number): Promise<number> {
-    if (typeof override === 'number') return override;
-    const epoch = await this.rpc.request<Hex>('cfx_epochNumber', ['latest_state']);
-    return Number(BigInt(epoch));
-  }
-
-  private resolveErc20BalanceAddress(address: Address): string {
-    return isAddress(address) ? base32AddressToHex({ address }) : address;
-  }
-
   private async finalizePreparedTransaction(tx: ConfluxUnsignedTransaction): Promise<ConfluxUnsignedTransaction> {
     const estimate = await this.estimateFee(tx);
     const nonce = await this.resolveNonce(tx.payload.from, tx.payload.nonce);
-    const epochHeight = await this.resolveEpochHeight(tx.payload.epochHeight);
+    const epochHeight = tx.payload.epochHeight ?? (await getConfluxEpochHeight(this.rpc));
 
     return {
       ...tx,

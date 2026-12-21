@@ -15,15 +15,14 @@ function DAPPConnect() {
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigation>();
   const { data: currentAddress } = useCurrentAddress();
-  const currentAddressValue = currentAddress?.value ?? null;
-  const sessionsQuery = useWalletConnectSessions(currentAddressValue);
+  const sessionsQuery = useWalletConnectSessions(currentAddress?.id);
   const sessions = sessionsQuery.data ?? [];
   const hasUnsafeURL = useMemo(
     () =>
-      sessions.some(({ peer: { metadata } }) => {
+      sessions.some(({ url }) => {
         try {
-          return new URL(metadata.url).protocol === 'http';
-        } catch (error) {
+          return new URL(url).protocol === 'http';
+        } catch {
           return true;
         }
       }),
@@ -36,24 +35,14 @@ function DAPPConnect() {
 
   return (
     <View style={[styles.container, { borderColor: hasUnsafeURL ? colors.down : colors.up }]}>
-      <Pressable onPress={() => navigation.navigate(WalletConnectSessionsStackName)}>
+      <Pressable testID="wallet-connect-status" onPress={() => navigation.navigate(WalletConnectSessionsStackName)}>
         <View style={styles.content}>
           <View style={[styles.iconWarp, { width: 14 * Math.min(sessions.length - 1, 3) + 24 }]}>
-            {take(sessions, 3).map(
-              (
-                {
-                  topic,
-                  peer: {
-                    metadata: { icons = [] },
-                  },
-                },
-                idx,
-              ) => (
-                <View key={topic}>
-                  <Icon source={icons[0]} width={24} height={24} style={[styles.icon, idx > 0 ? { transform: [{ translateX: -10 * idx }] } : {}]} />
-                </View>
-              ),
-            )}
+            {take(sessions, 3).map(({ topic, icon }, idx) => (
+              <View key={topic}>
+                <Icon source={icon ?? undefined} width={24} height={24} style={[styles.icon, idx > 0 ? { transform: [{ translateX: -10 * idx }] } : {}]} />
+              </View>
+            ))}
           </View>
           {sessions.length > 1 ? (
             <View style={styles.content}>
@@ -65,7 +54,7 @@ function DAPPConnect() {
               <Text style={[styles.baseSize, { color: colors.textPrimary }]}>{t('wc.dapp.connectTo')}</Text>
 
               <Text style={[styles.largeText, { color: hasUnsafeURL ? colors.down : colors.up, flex: 1, flexGrow: 1 }]} numberOfLines={1}>
-                {sessions[0]?.peer?.metadata?.url}
+                {sessions[0]?.url}
               </Text>
               <ArrowRight color={hasUnsafeURL ? colors.down : colors.up} width={14} height={14} />
             </View>

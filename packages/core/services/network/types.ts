@@ -15,6 +15,7 @@ export interface INetwork {
   endpointsList: NetworkEndpointEntry[];
   netId: number;
   chainId: string;
+  caip2ChainId: string;
   gasBuffer: number;
   networkType: NetworkType;
   chainType: ChainType;

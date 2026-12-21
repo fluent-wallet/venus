@@ -1,10 +1,13 @@
 import 'reflect-metadata';
 
 import { ChainRegistry } from '@core/chains';
-import { iface721, iface777 } from '@core/contracts';
+import { createChainProvider } from '@core/chains/createChainProvider';
+import { EndpointManager } from '@core/chains/EndpointManager';
+import { iface777 } from '@core/contracts';
 import type { Database } from '@core/database';
 import type { Address } from '@core/database/models/Address';
 import { AssetSource, type Asset as DbAsset, AssetType as DbAssetType } from '@core/database/models/Asset';
+import type { AssetRule } from '@core/database/models/AssetRule';
 import type { Network } from '@core/database/models/Network';
 import type { Signature } from '@core/database/models/Signature';
 import { SignType } from '@core/database/models/Signature/type';
@@ -17,19 +20,33 @@ import { CORE_IDENTIFIERS } from '@core/di';
 import { CHAIN_PROVIDER_NOT_FOUND, TX_BROADCAST_FAILED, TX_INVALID_PARAMS } from '@core/errors';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import { InMemoryEventBus } from '@core/modules/eventBus';
+import { TxSyncService } from '@core/modules/txSync/TxSyncService';
 import type { RuntimeConfig } from '@core/runtime/types';
-import { AddressValidationService } from '@core/services/address/AddressValidationService';
+import { AssetDiscoveryRegistry, AssetService } from '@core/services/asset';
+import { NetworkService } from '@core/services/network/NetworkService';
 import { SigningService } from '@core/services/signing';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
-import { createSilentLogger, DEFAULT_PRIVATE_KEY, mockDatabase } from '@core/testUtils/mocks';
-import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
-import { AssetType, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
+import {
+  createMockHardwareSigner,
+  createSilentLogger,
+  DEFAULT_PRIVATE_KEY,
+  DEFAULT_TEST_NET_20_TOKEN_CONTRACT,
+  DEFAULT_TEST_NET_1155_CONTRACT,
+  DEFAULT_TEST_NFT_721_CONTRACT,
+  mockDatabase,
+} from '@core/testUtils/mocks';
+import { createMockConfluxRpc, StubChainProvider } from '@core/testUtils/mocks/chainProviders';
+import { AssetType, type EvmRpcTransactionRequest, type Hex, type IChainRpc, type ISigner, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
+import { MAX_EPOCH_NUMBER_OFFSET_IN_CORE } from '@core/utils/consts';
 import { Q } from '@nozbe/watermelondb';
+import type { Address as Base32Address } from 'cive';
+import { base32AddressToHex, hexAddressToBase32 } from 'cive/utils';
+import { Transaction } from 'ethers';
 import { Container } from 'inversify';
 import { ChainStatusService } from '../chain/ChainStatusService';
-import { SignatureRecordService } from '../signing/SignatureRecordService';
+import { SigningHistoryService } from '../signing/SigningHistoryService';
 import { TransactionService } from './TransactionService';
-import type { ITransaction, SendERC20Input, SendTransactionInput } from './types';
+import type { SendTransactionInput } from './types';
 
 async function createDbTx(params: {
   database: Database;
@@ -42,6 +59,8 @@ async function createDbTx(params: {
   sendAt: Date;
   nonce?: number;
   gasPrice?: string | null;
+  type?: string | null;
+  accessList?: TxPayload['accessList'];
   maxFeePerGas?: string | null;
   maxPriorityFeePerGas?: string | null;
   sendAction?: 'SpeedUp' | 'Cancel' | null;
@@ -63,6 +82,8 @@ async function createDbTx(params: {
     sendAt,
     nonce = 1,
     gasPrice = '0x1',
+    type = null,
+    accessList = null,
     maxFeePerGas = null,
     maxPriorityFeePerGas = null,
     sendAction = null,
@@ -85,6 +106,8 @@ async function createDbTx(params: {
       record.nonce = nonce;
       record.chainId = '0x1';
       record.gasPrice = gasPrice;
+      record.type = type;
+      record.accessList = accessList;
       record.maxFeePerGas = maxFeePerGas;
       record.maxPriorityFeePerGas = maxPriorityFeePerGas;
     });
@@ -119,7 +142,7 @@ async function createDbTx(params: {
   return tx!;
 }
 
-async function seedNativeAsset(params: { database: Database; network: Network; assetRule: any }) {
+async function seedNativeAsset(params: { database: Database; network: Network; assetRule: AssetRule }) {
   const { database, network, assetRule } = params;
   return database.write(async () =>
     database.get<DbAsset>(TableName.Asset).create((record) => {
@@ -167,10 +190,12 @@ describe('TransactionService', () => {
     container.bind(CORE_IDENTIFIERS.DB).toConstantValue(database);
     container.bind(CORE_IDENTIFIERS.CONFIG).toConstantValue(runtimeConfig);
     container.bind(ChainRegistry).toConstantValue(chainRegistry);
+    container.bind(AssetDiscoveryRegistry).toConstantValue(new AssetDiscoveryRegistry());
+    container.bind(AssetService).toSelf();
 
     container.bind(ChainStatusService).toSelf();
-    container.bind(AddressValidationService).toSelf();
-    container.bind(SignatureRecordService).toSelf();
+    container.bind(SigningHistoryService).toSelf();
+    container.bind(NetworkService).toSelf();
 
     container.bind(SigningService).toConstantValue(signingService as unknown as SigningService);
     container.bind(TransactionService).toSelf();
@@ -182,6 +207,20 @@ describe('TransactionService', () => {
     jest.clearAllMocks();
     container.unbindAll();
   });
+
+  const setupHardwareTransaction = async () => {
+    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Ethereum Sepolia' });
+    const { account, address } = await createTestAccount(database, { network, assetRule });
+    await seedNativeAsset({ database, network, assetRule });
+
+    const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
+    chainRegistry.register(provider);
+
+    const signer = createMockHardwareSigner();
+    signingService.getSigner.mockResolvedValue(signer);
+
+    return { account, address, network, signer };
+  };
 
   it('sends native transaction and creates Tx records', async () => {
     const createdEvents: CoreEventMap['tx/created'][] = [];
@@ -196,6 +235,10 @@ describe('TransactionService', () => {
 
     await seedNativeAsset({ database, network, assetRule });
 
+    const { network: homepageNetwork } = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    runtimeConfig.networks = { availableCaip2ChainIds: [homepageNetwork.caip2ChainId] };
+    await container.get(NetworkService).switchNetwork(homepageNetwork.id);
+
     const input: SendTransactionInput = {
       addressId: address.id,
       to: '0x0000000000000000000000000000000000000001',
@@ -204,16 +247,8 @@ describe('TransactionService', () => {
       assetDecimals: 18,
     };
 
-    const result = await service.sendNative(input);
-
-    expect(result.networkId).toBe(network.id);
-    expect(result.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Pending,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-    expect(result.hash).toBe('0xhash');
-    expect(result.from).toBe(await address.getValue());
-    expect(result.to).toBe(input.to);
+    const hash = await service.sendNative(input);
+    expect(hash).toBe('0xhash');
 
     const txs = await database.get<Tx>(TableName.Tx).query().fetch();
     expect(txs).toHaveLength(1);
@@ -223,7 +258,7 @@ describe('TransactionService', () => {
     expect(signatures).toHaveLength(1);
     expect(signatures[0].signType).toBe(SignType.TX);
     expect(signatures[0].tx.id).toBe(tx.id);
-    expect(tx.hash).toBe('0xhash');
+    expect(tx.hash).toBe(hash);
     expect(tx.status).toBe(DbTxStatus.PENDING);
     expect(tx.method).toBe('transfer');
 
@@ -240,141 +275,15 @@ describe('TransactionService', () => {
     const asset = await tx.getAsset();
     expect(asset?.type).toBe(DbAssetType.Native);
 
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.objectContaining({ signal: undefined }));
+    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id);
 
     expect(createdEvents).toHaveLength(1);
     expect(createdEvents[0]).toEqual({
       key: { addressId: address.id, networkId: network.id },
-      txId: result.id,
+      txId: tx.id,
     });
-  });
-
-  it.each([
-    {
-      label: 'native sends',
-      run: async (ctx: { address: Address; network: Network; assetRule: any; expectFirstFailure: (promise: Promise<unknown>) => Promise<void> }) => {
-        await seedNativeAsset({ database, network: ctx.network, assetRule: ctx.assetRule });
-        return service.sendNative({
-          addressId: ctx.address.id,
-          to: '0x0000000000000000000000000000000000000001',
-          amount: '1',
-          assetType: AssetType.Native,
-          assetDecimals: 18,
-          nonce: 1,
-        });
-      },
-    },
-    {
-      label: 'dapp sends',
-      run: async (ctx: { address: Address }) =>
-        service.sendDappTransaction({
-          addressId: ctx.address.id,
-          request: {
-            from: ctx.address.hex,
-            to: '0x0000000000000000000000000000000000000001',
-            data: '0x',
-            value: '0x1',
-            gas: '0x5208',
-            gasPrice: '0x1',
-            nonce: '0x1',
-            type: '0x0',
-          } as any,
-        }),
-    },
-  ])('marks future-nonce $label as WAITTING when the nonce is not yet reachable', async ({ run }) => {
-    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
-    const { address } = await createTestAccount(database, { network, assetRule });
-
-    const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
-    jest.spyOn(provider, 'getNonce').mockResolvedValue(0);
-    chainRegistry.register(provider);
-
-    const result = await run({ address, network, assetRule });
-    const tx = await database.get<Tx>(TableName.Tx).find(result.id);
-
-    expect(result.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Waiting,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-    expect(tx.status).toBe(DbTxStatus.WAITTING);
-  });
-
-  it.each([
-    {
-      label: 'native sends',
-      expectFirstFailure: async (promise: Promise<unknown>) => {
-        await expect(promise).rejects.toThrow('boom');
-      },
-      run: async (ctx: { address: Address; network: Network; assetRule: any }) => {
-        await seedNativeAsset({ database, network: ctx.network, assetRule: ctx.assetRule });
-        const input: SendTransactionInput = {
-          addressId: ctx.address.id,
-          to: '0x0000000000000000000000000000000000000001',
-          amount: '1',
-          assetType: AssetType.Native,
-          assetDecimals: 18,
-        };
-
-        const sendAttempt = service.sendNative(input);
-        await ctx.expectFirstFailure(sendAttempt);
-        return service.sendNative(input);
-      },
-    },
-    {
-      label: 'dapp sends',
-      expectFirstFailure: async (promise: Promise<unknown>) => {
-        await expect(promise).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
-      },
-      verifyTx: async (tx: Tx) => {
-        const app = await tx.getApp();
-        expect(app?.identity).toBe('https://example.app');
-      },
-      run: async (ctx: { address: Address; expectFirstFailure: (promise: Promise<unknown>) => Promise<void> }) => {
-        const input = {
-          addressId: ctx.address.id,
-          request: {
-            from: ctx.address.hex,
-            to: '0x0000000000000000000000000000000000000001',
-            data: '0x',
-            value: '0x1',
-            gas: '0x5208',
-            gasPrice: '0x1',
-            nonce: '0x0',
-            type: '0x0',
-          } as any,
-          app: {
-            identity: 'https://example.app',
-            origin: 'https://example.app',
-            name: 'Example',
-          },
-        };
-
-        const sendAttempt = service.sendDappTransaction(input);
-        await ctx.expectFirstFailure(sendAttempt);
-        return service.sendDappTransaction(input);
-      },
-    },
-  ])('reuses the same raw tx record for $label when a failed broadcast later succeeds', async ({ run, expectFirstFailure, verifyTx }) => {
-    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
-    const { address } = await createTestAccount(database, { network, assetRule });
-
-    const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
-    jest.spyOn(provider, 'broadcastTransaction').mockRejectedValueOnce(new Error('boom'));
-    chainRegistry.register(provider);
-
-    const result = await run({ address, network, assetRule, expectFirstFailure });
-
-    const txs = await database.get<Tx>(TableName.Tx).query().fetch();
-    expect(txs).toHaveLength(1);
-    expect(txs[0].id).toBe(result.id);
-    expect(txs[0].status).toBe(DbTxStatus.PENDING);
-    expect(txs[0].hash).toBe('0xhash');
-    await verifyTx?.(txs[0]);
-
-    const signatures = await database.get<Signature>(TableName.Signature).query(Q.sortBy('created_at', Q.asc)).fetch();
-    expect(signatures).toHaveLength(2);
-    expect(signatures[0].tx.id).toBe(txs[0].id);
-    expect(signatures[1].tx.id).toBe(txs[0].id);
+    await expect(service.getTransactionDetail(tx.id)).resolves.toMatchObject({ network: { id: network.id }, payload: { chainId: network.chainId } });
+    await expect(service.getSpeedUpTxContext(tx.id)).resolves.toMatchObject({ networkId: network.id, addressId: address.id });
   });
 
   it('maps executedStatus=FAILED to failed even when db status is EXECUTED', async () => {
@@ -469,9 +378,9 @@ describe('TransactionService', () => {
     expect(list[0].hash).toBe('0xhash_replacement');
   });
 
-  it('hides origin tx after speedUp broadcast succeeds (prevents duplicate pending & resends)', async () => {
+  it('shows the speed-up while pending and restores the original transaction if it wins', async () => {
     const seeded = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
-    const { account, address, network } = await createTestAccount(database, { network: seeded.network, assetRule: seeded.assetRule });
+    const { address, network } = await createTestAccount(database, seeded);
 
     const provider = new StubChainProvider({
       chainId: network.chainId,
@@ -486,6 +395,8 @@ describe('TransactionService', () => {
       from: await address.getValue(),
       to: '0x0000000000000000000000000000000000000002',
       hash: '0xhash_origin_speedup',
+      type: '1',
+      accessList: [{ address: '0x0000000000000000000000000000000000000002', storageKeys: [`0x${'00'.repeat(32)}`] }],
       nonce: 1,
       gasPrice: '0x1',
       sendAt: new Date(),
@@ -493,22 +404,76 @@ describe('TransactionService', () => {
       method: 'transfer',
     });
 
-    const result = await service.speedUpTx({
+    await service.speedUpTx({
       txId: origin.id,
       action: 'SpeedUp',
       feeOverrides: { gasPrice: '0x2' },
       nonce: 1,
     });
 
-    expect(result.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Waiting,
-      execution: TX_EXECUTION_STATUS.Unknown,
+    const pending = await service.listActivityTransactions({ addressId: address.id, status: 'pending' });
+    expect(pending).toHaveLength(1);
+    const [replacement] = pending;
+    expect(replacement).toMatchObject({
+      hash: '0xhash',
+      sendAction: 'SpeedUp',
+      payload: { nonce: 1, type: '1', accessList: (await origin.txPayload.fetch()).accessList },
     });
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.anything());
+    expect(origin.raw).toBeNull();
 
-    const originAfter = await database.get<Tx>(TableName.Tx).find(origin.id);
-    expect(originAfter.isTempReplacedByInner).toBe(true);
-    expect(originAfter.raw).toBeNull();
+    const sync = new TxSyncService({ db: database, now: Date.now, transactionService: service });
+    jest.spyOn(provider.rpc, 'batch').mockImplementation(async (requests) =>
+      requests.map(({ method, params }) => {
+        if (method === 'eth_getBlockByNumber') return { number: '0x10' };
+        if (method === 'eth_getTransactionReceipt' && Array.isArray(params)) {
+          return params[0] === origin.hash ? { status: '0x1', blockNumber: '0x10' } : null;
+        }
+        throw new Error(method);
+      }),
+    );
+    await sync.refreshKey({ addressId: address.id, networkId: network.id, provider });
+
+    const history = await service.listActivityTransactions({ addressId: address.id });
+    expect(history).toMatchObject([{ id: origin.id, state: { lifecycle: TX_LIFECYCLE_STATUS.Finalized } }]);
+    expect((await service.getTransactionDetail(replacement.id))?.state.lifecycle).toBe(TX_LIFECYCLE_STATUS.Replaced);
+  });
+
+  it('keeps tracking the original without resending it when an accepted cancellation cannot be saved', async () => {
+    const seeded = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
+    const { address, network } = await createTestAccount(database, seeded);
+    const provider = new StubChainProvider(network);
+    chainRegistry.register(provider);
+    const origin = await createDbTx({
+      database,
+      address,
+      status: DbTxStatus.PENDING,
+      from: address.address,
+      to: '0x0000000000000000000000000000000000000002',
+      hash: '0xoriginal',
+      sendAt: new Date(),
+    });
+
+    const sync = new TxSyncService({ db: database, now: Date.now, transactionService: service });
+    const refresh = () => sync.refreshKey({ addressId: address.id, networkId: network.id, provider });
+    const request = jest.spyOn(provider.rpc, 'request').mockResolvedValue(origin.hash);
+    jest
+      .spyOn(provider.rpc, 'batch')
+      .mockImplementation(async (requests) => requests.map(({ method }) => (method === 'eth_getTransactionCount' ? '0x1' : null)));
+
+    jest.spyOn(provider, 'broadcastTransaction').mockImplementationOnce(async ({ hash }) => {
+      // Poll after broadcast but before the cancellation is visible in history.
+      jest.spyOn(database, 'write').mockImplementationOnce(async () => {
+        await refresh();
+        throw new Error('Cannot save the cancellation');
+      });
+      return hash;
+    });
+    await service.speedUpTx({ txId: origin.id, action: 'Cancel', nonce: 1, feeOverrides: { gasPrice: '0x2' } });
+    await refresh();
+
+    expect(request).not.toHaveBeenCalledWith('eth_sendRawTransaction', expect.anything());
+    expect(await database.get<Tx>(TableName.Tx).query(Q.where('id', origin.id), Q.where('raw', null)).fetchCount()).toBe(1);
+    expect(await service.listActivityTransactions({ addressId: address.id, status: 'pending' })).toMatchObject([{ id: origin.id }]);
   });
 
   it('dispatches hardware signing start/success events when signer is hardware', async () => {
@@ -517,36 +482,7 @@ describe('TransactionService', () => {
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/succeeded', (payload) => succeeded.push(payload));
 
-    const { account, address, network, assetRule } = await createTestAccount(database);
-
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
-
-    await database.write(async () => {
-      await database.get<DbAsset>(TableName.Asset).create((record) => {
-        record.network.set(network);
-        record.assetRule.set(assetRule);
-        record.type = DbAssetType.Native;
-        record.contractAddress = null;
-        record.name = 'Native';
-        record.symbol = 'NATIVE';
-        record.decimals = 18;
-        record.icon = null;
-        record.priceInUSDT = null;
-        record.source = AssetSource.Official;
-      });
-    });
-
-    signingService.getSigner.mockResolvedValueOnce({
-      type: 'hardware',
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => network.networkType,
-      signWithHardware: jest.fn(async () => ({ resultType: 'signature', chainType: network.networkType, r: '0x1', s: '0x2', v: 27 })),
-    } as any);
-
+    const { account, address, network } = await setupHardwareTransaction();
     const input: SendTransactionInput = {
       addressId: address.id,
       to: '0x0000000000000000000000000000000000000001',
@@ -559,99 +495,70 @@ describe('TransactionService', () => {
 
     expect(started).toHaveLength(1);
     expect(succeeded).toHaveLength(1);
-
-    const startPayload = started[0];
-    const successPayload = succeeded[0];
-
-    expect(startPayload).toMatchObject({
-      accountId: account.id,
-      addressId: address.id,
-      networkId: network.id,
-    });
-    expect(typeof startPayload.requestId).toBe('string');
-    expect(successPayload.requestId).toBe(startPayload.requestId);
-
-    expect(successPayload).toMatchObject({
-      txHash: '0xhash',
-      rawTransaction: '0xraw',
-    });
+    expect(started[0]).toMatchObject({ accountId: account.id, addressId: address.id, networkId: network.id });
+    expect(typeof started[0].requestId).toBe('string');
+    expect(succeeded[0]).toMatchObject({ requestId: started[0].requestId, txHash: '0xhash', rawTransaction: '0xraw' });
   });
 
-  it('dispatches hardware signing error event when hardware signing fails', async () => {
+  it('reports hardware failures and preserves the error for wallet and dapp transactions', async () => {
     const started: CoreEventMap['hardware-sign/started'][] = [];
     const failed: CoreEventMap['hardware-sign/failed'][] = [];
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/failed', (payload) => failed.push(payload));
 
-    const { account, address, network, assetRule } = await createTestAccount(database);
+    const { account, address, network, signer } = await setupHardwareTransaction();
+    const error = Object.assign(new Error('boom'), { code: 'HARDWARE_UNAVAILABLE', details: { reason: 'card_missing' } });
+    signer.signWithHardware.mockRejectedValue(error);
 
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
+    await expect(
+      service.sendNative({
+        addressId: address.id,
+        to: '0x0000000000000000000000000000000000000001',
+        amount: '1.23',
+        assetType: AssetType.Native,
+        assetDecimals: 18,
+      }),
+    ).rejects.toBe(error);
+    await expect(
+      service.sendDappTransaction({
+        addressId: address.id,
+        request: {
+          from: address.address,
+          to: '0x0000000000000000000000000000000000000001',
+          value: '0x1',
+        },
+      }),
+    ).rejects.toBe(error);
 
-    await database.write(async () => {
-      await database.get<DbAsset>(TableName.Asset).create((record) => {
-        record.network.set(network);
-        record.assetRule.set(assetRule);
-        record.type = DbAssetType.Native;
-        record.contractAddress = null;
-        record.name = 'Native';
-        record.symbol = 'NATIVE';
-        record.decimals = 18;
-        record.icon = null;
-        record.priceInUSDT = null;
-        record.source = AssetSource.Official;
+    expect(started).toHaveLength(2);
+    expect(failed).toHaveLength(2);
+    for (let index = 0; index < failed.length; index += 1) {
+      expect(failed[index]).toMatchObject({
+        requestId: started[index].requestId,
+        accountId: account.id,
+        addressId: address.id,
+        networkId: network.id,
+        error: { code: 'HARDWARE_UNAVAILABLE', reason: 'card_missing' },
       });
-    });
-
-    const signWithHardware = jest.fn(async () => {
-      throw Object.assign(new Error('boom'), { code: 'HARDWARE_UNAVAILABLE', details: { reason: 'card_missing' } });
-    });
-
-    signingService.getSigner.mockResolvedValueOnce({
-      type: 'hardware',
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => network.networkType,
-      signWithHardware,
-    } as any);
-
-    const input: SendTransactionInput = {
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000001',
-      amount: '1.23',
-      assetType: AssetType.Native,
-      assetDecimals: 18,
-    };
-
-    await expect(service.sendNative(input)).rejects.toBeInstanceOf(Error);
-
-    expect(started).toHaveLength(1);
-    expect(failed).toHaveLength(1);
-
-    const startPayload = started[0];
-    const errorPayload = failed[0];
-
-    expect(errorPayload.requestId).toBe(startPayload.requestId);
-    expect(errorPayload.error).toMatchObject({ code: 'HARDWARE_UNAVAILABLE', reason: 'card_missing' });
+    }
+    expect(await database.get<Tx>(TableName.Tx).query().fetchCount()).toBe(0);
   });
 
-  it('estimates EVM native transfer gas and 1559 suggestions for UI', async () => {
+  it('uses the node gas estimate and EIP-1559 pricing for an EVM native transfer', async () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
     const { address } = await createTestAccount(database, { network, assetRule });
 
-    const request: IChainRpc['request'] = jest.fn(async <T = unknown>(method: string): Promise<T> => {
-      if (method === 'eth_gasPrice') return '0x1' as unknown as T;
-      if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x1' } as unknown as T;
-      if (method === 'eth_getCode') return '0x' as unknown as T;
+    const request: IChainRpc['request'] = async <T = unknown>(method: string): Promise<T> => {
+      if (method === 'eth_gasPrice') return '0x1' as T;
+      if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x1' } as T;
+      if (method === 'eth_estimateGas') return '0x5248' as T;
       throw new Error(`unexpected method: ${method}`);
-    });
-    const batch: IChainRpc['batch'] = jest.fn(async <T = unknown>(): Promise<T[]> => []);
+    };
+    const batch: IChainRpc['batch'] = async <T = unknown>(): Promise<T[]> => [];
 
     chainRegistry.register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType, rpc: { request, batch } }));
 
-    const estimate = await service.estimateLegacyGasForUi({
+    const estimate = await service.estimateGasPricing({
       addressId: address.id,
       withNonce: false,
       tx: {
@@ -662,26 +569,27 @@ describe('TransactionService', () => {
       },
     });
 
-    expect(estimate.gasLimit).toBe('0x5208');
-    expect(estimate.estimate).toBeUndefined();
-    expect(estimate.estimateOf1559?.medium.gasCost).toMatch(/^0x/);
-    expect(estimate.nonce).toBe(0);
+    expect(estimate.gasLimit).toBe('0x5248');
+    expect(estimate.pricing.kind).toBe('eip1559');
+    expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
+    expect(estimate.nonce).toBeUndefined();
   });
 
-  it('estimates Conflux native transfer gas and legacy suggestions for UI', async () => {
+  it('keeps Core Space gas and storage estimates compatible with the legacy signer even when blocks have a base fee', async () => {
     const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux Testnet' });
     const { address } = await createTestAccount(database, { network, assetRule });
 
-    const request: IChainRpc['request'] = jest.fn(async <T = unknown>(method: string): Promise<T> => {
-      if (method === 'cfx_gasPrice') return '0x1' as unknown as T;
-      if (method === 'cfx_getBlockByEpochNumber') return {} as unknown as T;
+    const request: IChainRpc['request'] = async <T = unknown>(method: string): Promise<T> => {
+      if (method === 'cfx_gasPrice') return '0x1' as T;
+      if (method === 'cfx_getBlockByEpochNumber') return { baseFeePerGas: '0x1' } as T;
+      if (method === 'cfx_estimateGasAndCollateral') return { gasLimit: '0x6000', storageCollateralized: '0x40' } as T;
       throw new Error(`unexpected method: ${method}`);
-    });
-    const batch: IChainRpc['batch'] = jest.fn(async <T = unknown>(): Promise<T[]> => []);
+    };
+    const batch: IChainRpc['batch'] = async <T = unknown>(): Promise<T[]> => [];
 
     chainRegistry.register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType, rpc: { request, batch } }));
 
-    const estimate = await service.estimateLegacyGasForUi({
+    const estimate = await service.estimateGasPricing({
       addressId: address.id,
       withNonce: false,
       tx: {
@@ -692,11 +600,11 @@ describe('TransactionService', () => {
       },
     });
 
-    expect(estimate.gasLimit).toBe('0x5208');
-    expect(estimate.storageLimit).toBe('0x0');
-    expect(estimate.estimate?.medium.gasCost).toMatch(/^0x/);
-    expect(estimate.estimateOf1559).toBeUndefined();
-    expect(estimate.nonce).toBe(0);
+    expect(estimate.gasLimit).toBe('0x6000');
+    expect(estimate.storageLimit).toBe('0x40');
+    expect(estimate.pricing.kind).toBe('legacy');
+    expect(estimate.pricing.levels.medium.gasCost).toMatch(/^0x/);
+    expect(estimate.nonce).toBeUndefined();
   });
 
   it('dispatches hardware signing abort event when caller aborts via signal', async () => {
@@ -705,174 +613,73 @@ describe('TransactionService', () => {
     eventBus.on('hardware-sign/started', (payload) => started.push(payload));
     eventBus.on('hardware-sign/aborted', (payload) => aborted.push(payload));
 
-    const { account, address, network, assetRule } = await createTestAccount(database);
-
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
-
-    await database.write(async () => {
-      await database.get<DbAsset>(TableName.Asset).create((record) => {
-        record.network.set(network);
-        record.assetRule.set(assetRule);
-        record.type = DbAssetType.Native;
-        record.contractAddress = null;
-        record.name = 'Native';
-        record.symbol = 'NATIVE';
-        record.decimals = 18;
-        record.icon = null;
-        record.priceInUSDT = null;
-        record.source = AssetSource.Official;
-      });
-    });
-
+    const { address, signer } = await setupHardwareTransaction();
     const controller = new AbortController();
-
-    const signWithHardware = jest.fn(async (ctx: any) => {
+    signer.signWithHardware.mockImplementation(async () => {
       controller.abort();
       throw Object.assign(new Error('aborted'), { code: 'CANCEL' });
     });
 
-    signingService.getSigner.mockResolvedValueOnce({
-      type: 'hardware',
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => network.networkType,
-      signWithHardware,
-    } as any);
-
-    const input: SendTransactionInput = {
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000001',
-      amount: '1.23',
-      assetType: AssetType.Native,
-      assetDecimals: 18,
-      signal: controller.signal,
-    };
-
-    await expect(service.sendNative(input)).rejects.toBeInstanceOf(Error);
+    await expect(
+      service.sendNative({
+        addressId: address.id,
+        to: '0x0000000000000000000000000000000000000001',
+        amount: '1.23',
+        assetType: AssetType.Native,
+        assetDecimals: 18,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('aborted');
 
     expect(started).toHaveLength(1);
     expect(aborted).toHaveLength(1);
-
-    const startPayload = started[0];
-    const abortPayload = aborted[0];
-    expect(abortPayload.requestId).toBe(startPayload.requestId);
+    expect(aborted[0].requestId).toBe(started[0].requestId);
   });
-  it('sends ERC20 transaction via sendERC20 and marks token20 in TxExtra', async () => {
-    const { account, address, network } = await createTestAccount(database);
 
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
+  const coreSpaceRecipient = 'cfxtest:aajvcejvcejvcejvcejvcejvcejvcejvceph1kch74';
+
+  const setupCoreSpaceTransfer = async () => {
+    const { network, assetRule } = await seedNetwork(database);
+    const provider = createChainProvider(network);
     chainRegistry.register(provider);
+    jest.spyOn(provider.rpc, 'request').mockImplementation(createMockConfluxRpc().request);
+    jest.spyOn(provider.rpc, 'batch').mockResolvedValue([]);
+    return createTestAccount(database, { network, assetRule, address: provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY) });
+  };
 
-    const contractAddress = '0x00000000000000000000000000000000000000ff';
+  it('preserves the Core Space token contract and Base32 recipient across history and recent addresses', async () => {
+    const { address } = await setupCoreSpaceTransfer();
+    const contractAddress = DEFAULT_TEST_NET_20_TOKEN_CONTRACT;
+    const token = await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress, decimals: 6 });
 
-    const input: SendERC20Input = {
+    await service.sendERC20({
       addressId: address.id,
+      assetId: token.id,
       contractAddress,
-      to: '0x0000000000000000000000000000000000000002',
-      amount: '5.0',
-      assetDecimals: 18,
-    };
-
-    const result = await service.sendERC20(input);
-
-    expect(result.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Pending,
-      execution: TX_EXECUTION_STATUS.Unknown,
+      to: coreSpaceRecipient,
+      amount: '5',
+      assetDecimals: 6,
     });
-    expect(result.hash).toBe('0xhash');
 
-    const txs = await database.get<Tx>(TableName.Tx).query().fetch();
-    expect(txs).toHaveLength(1);
-    const tx = txs[0];
-    expect(tx.method).toBe('transfer');
-
-    const txExtra = await tx.txExtra.fetch();
-    expect(txExtra.token20).toBe(true);
-    expect(txExtra.simple).toBe(false);
-    expect(txExtra.method).toBe('transfer');
-
-    const txPayload = await tx.txPayload.fetch();
-
-    expect(txPayload.to).toBe(contractAddress);
-
-    expect(signingService.getSigner).toHaveBeenCalledWith(account.id, address.id, expect.objectContaining({ signal: undefined }));
+    const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
+    expect(tx.asset.id).toBe(token.id);
+    expect(await service.getTransactionDetail(tx.id)).toMatchObject({ payload: { to: contractAddress }, display: { to: coreSpaceRecipient } });
+    expect(await service.getRecentlyAddresses(address.id)).toMatchObject([{ addressValue: coreSpaceRecipient, isLocalAccount: false }]);
   });
 
-  it('persists self-transfer method for native and nft sends', async () => {
-    const { address, network, assetRule } = await createTestAccount(database);
+  it('decodes NFT quantities and token ID zero even without a local collection', async () => {
+    const { address } = await setupCoreSpaceTransfer();
+    const transfer = { addressId: address.id, to: coreSpaceRecipient, assetDecimals: 0, nftTokenId: '0' };
 
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
+    await service.sendNative({ ...transfer, assetType: AssetType.ERC721, contractAddress: DEFAULT_TEST_NFT_721_CONTRACT, amount: '1' });
+    await service.sendNative({ ...transfer, assetType: AssetType.ERC1155, contractAddress: DEFAULT_TEST_NET_1155_CONTRACT, amount: '2' });
 
-    await database.write(async () => {
-      await database.batch(
-        database.get<DbAsset>(TableName.Asset).prepareCreate((record) => {
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.type = DbAssetType.ERC721;
-          record.contractAddress = '0x00000000000000000000000000000000000007e1';
-          record.name = 'NFT 721';
-          record.symbol = 'NFT721';
-          record.decimals = 0;
-          record.icon = null;
-          record.priceInUSDT = null;
-          record.source = AssetSource.Official;
-        }),
-        database.get<DbAsset>(TableName.Asset).prepareCreate((record) => {
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.type = DbAssetType.ERC1155;
-          record.contractAddress = '0x0000000000000000000000000000000000001155';
-          record.name = 'NFT 1155';
-          record.symbol = 'NFT1155';
-          record.decimals = 0;
-          record.icon = null;
-          record.priceInUSDT = null;
-          record.source = AssetSource.Official;
-        }),
-      );
-    });
-
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000002',
-      amount: '1',
-      assetType: AssetType.Native,
-      assetDecimals: 18,
-    });
-
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000003',
-      amount: '1',
-      assetType: AssetType.ERC721,
-      assetDecimals: 0,
-      contractAddress: '0x00000000000000000000000000000000000007e1',
-      nftTokenId: '7',
-    });
-
-    await service.sendNative({
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000004',
-      amount: '2',
-      assetType: AssetType.ERC1155,
-      assetDecimals: 0,
-      contractAddress: '0x0000000000000000000000000000000000001155',
-      nftTokenId: '11',
-    });
-
-    const txs = await database.get<Tx>(TableName.Tx).query(Q.sortBy('created_at', Q.asc)).fetch();
-    expect(txs.map((tx) => tx.method)).toEqual(['transfer', 'transferFrom', 'safeTransferFrom']);
+    expect(await service.listActivityTransactions({ addressId: address.id })).toMatchObject([
+      { method: 'safeTransferFrom', display: { to: coreSpaceRecipient, tokenId: '0', amount: { value: '2', decimals: 0 } } },
+      { method: 'transferFrom', display: { to: coreSpaceRecipient, tokenId: '0', amount: { value: '1', decimals: 0 } } },
+    ]);
   });
+
   it('persists SEND_FAILED tx and emits tx/created when broadcastTransaction throws', async () => {
     const createdEvents: CoreEventMap['tx/created'][] = [];
     eventBus.on('tx/created', (payload) => createdEvents.push(payload));
@@ -884,20 +691,7 @@ describe('TransactionService', () => {
     });
     chainRegistry.register(provider);
 
-    await database.write(async () => {
-      await database.get<DbAsset>(TableName.Asset).create((record) => {
-        record.network.set(network);
-        record.assetRule.set(assetRule);
-        record.type = DbAssetType.Native;
-        record.contractAddress = null;
-        record.name = 'Native';
-        record.symbol = 'NATIVE';
-        record.decimals = 18;
-        record.icon = null;
-        record.priceInUSDT = null;
-        record.source = AssetSource.Official;
-      });
-    });
+    await seedNativeAsset({ database, network, assetRule });
 
     jest.spyOn(provider, 'broadcastTransaction').mockRejectedValue(new Error('network error'));
 
@@ -925,65 +719,6 @@ describe('TransactionService', () => {
     expect(createdEvents[0]).toEqual({
       key: { addressId: address.id, networkId: network.id },
       txId: tx.id,
-    });
-  });
-
-  it('preserves canonical transaction state in transaction snapshots', async () => {
-    const { address, network } = await createTestAccount(database);
-
-    const provider = new StubChainProvider({
-      chainId: network.chainId,
-      networkType: network.networkType,
-    });
-    chainRegistry.register(provider);
-
-    const input: SendTransactionInput = {
-      addressId: address.id,
-      to: '0x0000000000000000000000000000000000000001',
-      amount: '1',
-      assetType: AssetType.Native,
-      assetDecimals: 18,
-    };
-
-    await service.sendNative(input);
-    const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
-
-    const toInterface = (service as any).toInterface.bind(service) as (tx: Tx) => Promise<ITransaction>;
-
-    const executedTx = await tx.updateSelf((record) => {
-      record.status = DbTxStatus.EXECUTED;
-    });
-    const executedView = await toInterface(executedTx);
-    expect(executedView.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Executed,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-
-    const finalizedTx = await tx.updateSelf((record) => {
-      record.status = DbTxStatus.FINALIZED;
-    });
-    const finalizedDetail = await service.getTransactionDetail(finalizedTx.id);
-    expect(finalizedDetail?.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Finalized,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-
-    const failedTx = await tx.updateSelf((record) => {
-      record.status = DbTxStatus.SEND_FAILED;
-    });
-    const failedView = await toInterface(failedTx);
-    expect(failedView.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.SendFailed,
-      execution: TX_EXECUTION_STATUS.Unknown,
-    });
-
-    const pendingTx = await tx.updateSelf((record) => {
-      record.status = DbTxStatus.PENDING;
-    });
-    const pendingView = await toInterface(pendingTx);
-    expect(pendingView.state).toEqual({
-      lifecycle: TX_LIFECYCLE_STATUS.Pending,
-      execution: TX_EXECUTION_STATUS.Unknown,
     });
   });
 
@@ -1041,24 +776,37 @@ describe('TransactionService', () => {
 
   it('getRecentlyAddresses dedupes peers and marks local accounts', async () => {
     const owner = await createTestAccount(database, { selected: true });
+    const { network } = owner;
+    container.get(ChainRegistry).register(new StubChainProvider({ chainId: network.chainId, networkType: network.networkType }));
 
-    const peerBase32 = 'cfxtest:aajvcejvcejvcejvcejvcejvcejvcejvceph1kch74';
-    const peerHex = '0x1111111111111111111111111111111111111111';
     const localPeer = await createTestAccount(database, {
+      network,
+      assetRule: owner.assetRule,
       selected: false,
-      base32: peerBase32,
-      hex: peerHex,
+      address: coreSpaceRecipient,
     });
 
     const ownerAddress = owner.address;
-    const localPeerValue = await localPeer.address.getValue();
+    const localPeerValue = localPeer.address.address;
+    const ownerHex = base32AddressToHex({ address: ownerAddress.address as Base32Address });
+    const peerHex = base32AddressToHex({ address: localPeerValue as Base32Address });
+    const externalHex = '0x1222222222222222222222222222222222222222';
+    const externalAddress = hexAddressToBase32({ hexAddress: externalHex, networkId: network.netId });
+    const mainnet = await seedNetwork(database, { definitionKey: 'Conflux Mainnet' });
+    await createTestAccount(database, {
+      ...mainnet,
+      address: hexAddressToBase32({ hexAddress: externalHex, networkId: mainnet.network.netId }),
+      selected: false,
+    });
+    const ethereum = await seedNetwork(database, { definitionKey: 'Ethereum Mainnet' });
+    await createTestAccount(database, { ...ethereum, address: externalHex, selected: false });
 
     await createDbTx({
       database,
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
-      from: await ownerAddress.getValue(),
-      to: '0xexternal',
+      from: hexAddressToBase32({ hexAddress: ownerHex, networkId: network.netId, verbose: true }),
+      to: externalAddress,
       hash: '0xhash_out',
       sendAt: new Date('2025-11-01T00:00:00Z'),
     });
@@ -1068,82 +816,79 @@ describe('TransactionService', () => {
       address: ownerAddress,
       status: DbTxStatus.CONFIRMED,
       from: localPeerValue,
-      to: await ownerAddress.getValue(),
+      to: ownerAddress.address,
       hash: '0xhash_in',
       sendAt: new Date('2024-04-01T00:00:00Z'),
     });
 
-    const peers = await service.getRecentlyAddresses(ownerAddress.id, 5);
+    await createDbTx({
+      database,
+      address: ownerAddress,
+      status: DbTxStatus.CONFIRMED,
+      from: hexAddressToBase32({ hexAddress: peerHex, networkId: network.netId, verbose: true }),
+      to: ownerAddress.address,
+      hash: '0xhash_in_older',
+      sendAt: new Date('2024-03-01T00:00:00Z'),
+    });
 
-    const inbound = peers.find((item) => item.direction === 'inbound');
-    expect(inbound).toBeDefined();
-    expect(inbound!.addressValue).toBe(localPeerValue);
-    expect(inbound!.isLocalAccount).toBe(true);
-
-    const outbound = peers.find((item) => item.direction === 'outbound');
-    expect(outbound).toBeDefined();
-    expect(outbound!.addressValue).toBe('0xexternal');
-    expect(outbound!.isLocalAccount).toBe(false);
-
-    expect(peers[0].lastUsedAt).toBeGreaterThanOrEqual(peers[1].lastUsedAt);
+    expect(await service.getRecentlyAddresses(ownerAddress.id)).toMatchObject([
+      { direction: 'outbound', addressValue: externalAddress, isLocalAccount: false },
+      { direction: 'inbound', addressValue: localPeerValue, isLocalAccount: true },
+    ]);
   });
 
-  it('sends dapp transaction and marks source as dapp', async () => {
+  it('shares EVM nonces across sends and fills the gap left by a rejected broadcast', async () => {
+    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux eSpace' });
+    const endpoints = new EndpointManager();
+    endpoints.setEndpoint(network.id, 'https://rpc.example');
+    const provider = createChainProvider(network, endpoints);
+    chainRegistry.register(provider);
+    const from = provider.getAddressFromPrivateKey(DEFAULT_PRIVATE_KEY);
+    const { address } = await createTestAccount(database, { network, assetRule, address: from });
+    jest.spyOn(provider, 'getNonce').mockResolvedValue(7);
+    jest.spyOn(provider, 'estimateFee').mockResolvedValue({ chainType: network.networkType, gasLimit: '0x5208', gasPrice: '0x1', estimatedTotal: '0x5208' });
+    const firstBroadcast = Promise.withResolvers<never>();
+    const broadcast = jest
+      .spyOn(provider, 'broadcastTransaction')
+      .mockReturnValueOnce(firstBroadcast.promise)
+      .mockImplementation(async (tx) => tx.hash);
+
+    const to = '0x0000000000000000000000000000000000000001';
+    const addressId = address.id;
+    const send = () => service.sendNative({ addressId, to, amount: '1', assetType: AssetType.Native, assetDecimals: 18 });
+    const concurrent = [send(), service.sendDappTransaction({ addressId, request: { from, to } })];
+    await Promise.race(concurrent);
+    firstBroadcast.reject(new Error('rejected'));
+    await Promise.allSettled(concurrent);
+
+    await send();
+    await send();
+    expect(broadcast.mock.calls.map(([tx]) => Transaction.from(tx.rawTransaction).nonce)).toEqual([7, 8, 7, 9]);
+  });
+
+  it('releases a pending Core Space nonce only after its epoch expires', async () => {
+    const { network, address } = await createTestAccount(database);
+    const provider = new StubChainProvider(network);
+    chainRegistry.register(provider);
+    const rpc = createMockConfluxRpc();
+    jest.spyOn(provider.rpc, 'request').mockImplementation(rpc.request);
+
+    const addressId = address.id;
+    const to = address.address;
+    const quoteAt = (epoch: bigint) => {
+      rpc.responses.cfx_epochNumber = `0x${epoch.toString(16)}`;
+      return service.estimateGasPricing({ addressId, tx: { to } });
+    };
+
+    await service.sendNative({ addressId, to, amount: '1', assetType: AssetType.Native, assetDecimals: 18 });
+    await expect(quoteAt(MAX_EPOCH_NUMBER_OFFSET_IN_CORE)).resolves.toMatchObject({ nonce: 1 });
+    await expect(quoteAt(MAX_EPOCH_NUMBER_OFFSET_IN_CORE + 1n)).resolves.toMatchObject({ nonce: 0 });
+  });
+
+  it('records the submitted DApp transaction and its source even if the nonce RPC is unavailable', async () => {
     const createdEvents: CoreEventMap['tx/created'][] = [];
     eventBus.on('tx/created', (payload) => createdEvents.push(payload));
 
-    const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
-    const { account, address } = await createTestAccount(database, { network: evmNetwork, assetRule });
-
-    const provider = new StubChainProvider({
-      chainId: evmNetwork.chainId,
-      networkType: evmNetwork.networkType,
-    });
-    chainRegistry.register(provider);
-
-    const request = {
-      from: address.hex,
-      to: '0x0000000000000000000000000000000000000001',
-      data: '0x',
-      value: '0x2',
-      gas: '0x5208',
-      gasPrice: '0x1',
-      nonce: '0x1',
-      type: '0x0',
-    } as any;
-
-    const app = {
-      identity: 'https://example.app',
-      origin: 'https://example.app',
-      name: 'Example',
-    };
-    const result = await service.sendDappTransaction({ addressId: address.id, request, app });
-
-    const txs = await database.get<Tx>(TableName.Tx).query().fetch();
-    expect(txs).toHaveLength(1);
-    expect(txs[0].source).toBe(TxSource.DAPP);
-
-    const signatures = await database.get<Signature>(TableName.Signature).query().fetch();
-    expect(signatures).toHaveLength(1);
-    expect(signatures[0].signType).toBe(SignType.TX);
-    expect(signatures[0].tx.id).toBe(txs[0].id);
-    expect((await txs[0].getApp())?.identity).toBe(app.identity);
-
-    const payload = await txs[0].txPayload.fetch();
-    expect(payload.from).toBe(address.hex);
-    expect(payload.to).toBe(request.to);
-    expect(payload.value).toBe(request.value);
-    expect(payload.gasLimit).toBe(request.gas);
-    expect(payload.nonce).toBe(1);
-
-    expect(createdEvents).toHaveLength(1);
-    expect(createdEvents[0]).toEqual({
-      key: { addressId: address.id, networkId: evmNetwork.id },
-      txId: result.id,
-    });
-  });
-
-  it('derives dapp tx method from calldata', async () => {
     const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
     const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
 
@@ -1153,23 +898,82 @@ describe('TransactionService', () => {
     });
     chainRegistry.register(provider);
 
+    const request: EvmRpcTransactionRequest = {
+      from: address.address,
+      to: '0x0000000000000000000000000000000000000001',
+      data: '0x',
+      value: '0x2',
+      gas: '0x7530',
+      gasPrice: '0x1',
+      nonce: '0x1',
+      type: '0x1',
+      accessList: [{ address: '0x0000000000000000000000000000000000000001', storageKeys: [`0x${'00'.repeat(32)}`] }],
+    };
+
+    const dapp = {
+      origin: 'https://example.app',
+      name: 'Example',
+      icon: null,
+    };
+    const signer: ISigner = { type: 'software', getPrivateKey: () => DEFAULT_PRIVATE_KEY };
+    jest.spyOn(provider, 'getNonce').mockRejectedValue(new Error('nonce unavailable'));
+    const result = await service.sendDappTransaction({ addressId: address.id, request, dapp, signer });
+    expect(result).toBe('0xhash');
+    expect(signingService.getSigner).not.toHaveBeenCalled();
+
+    const txs = await database.get<Tx>(TableName.Tx).query().fetch();
+    expect(txs).toHaveLength(1);
+    expect(txs[0]).toMatchObject({ source: TxSource.DAPP, status: DbTxStatus.PENDING, hash: result });
+
+    const signatures = await database.get<Signature>(TableName.Signature).query().fetch();
+    expect(signatures).toHaveLength(1);
+    expect(signatures[0].signType).toBe(SignType.TX);
+    expect(signatures[0].tx.id).toBe(txs[0].id);
+    expect(txs[0].dapp).toEqual(dapp);
+
+    const payload = await txs[0].txPayload.fetch();
+    expect(payload.from).toBe(address.address);
+    expect(payload.to).toBe(request.to);
+    expect(payload.value).toBe(request.value);
+    expect(payload.gasLimit).toBe(request.gas);
+    expect(payload.nonce).toBe(1);
+    expect(payload.type).toBe('1');
+    expect(payload.accessList).toEqual(request.accessList);
+
+    expect(createdEvents).toHaveLength(1);
+    expect(createdEvents[0]).toEqual({
+      key: { addressId: address.id, networkId: evmNetwork.id },
+      txId: txs[0].id,
+    });
+  });
+
+  it('shows the original DApp approval amount once the token is added', async () => {
+    const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
+    const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
+
+    chainRegistry.register(new StubChainProvider(evmNetwork));
+    const contract = '0x00000000000000000000000000000000000000aa';
     const approveData = iface777.encodeFunctionData('approve', ['0x0000000000000000000000000000000000000009', 42n]);
     await service.sendDappTransaction({
       addressId: address.id,
       request: {
-        from: address.hex,
-        to: '0x00000000000000000000000000000000000000aa',
-        data: approveData,
+        from: address.address,
+        to: contract,
+        data: approveData as Hex,
         value: '0x0',
         gas: '0x5208',
         gasPrice: '0x1',
         nonce: '0x1',
         type: '0x0',
-      } as any,
+      },
     });
 
-    const txs = await database.get<Tx>(TableName.Tx).query(Q.sortBy('created_at', Q.asc)).fetch();
-    expect(txs[0].method).toBe('approve');
+    const [before] = await service.listActivityTransactions({ addressId: address.id });
+    expect(before).toMatchObject({ method: 'approve', display: { amount: null } });
+
+    await container.get(AssetService).addCustomToken({ addressId: address.id, contractAddress: contract, decimals: 6 });
+    const [after] = await service.listActivityTransactions({ addressId: address.id });
+    expect(after).toMatchObject({ id: before.id, display: { amount: { value: '42', decimals: 6 } } });
   });
 
   it('keeps explicit 1559 dapp requests in 1559 fee mode when estimate returns both fee models', async () => {
@@ -1191,7 +995,7 @@ describe('TransactionService', () => {
     chainRegistry.register(provider);
 
     const request = {
-      from: address.hex,
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
       data: '0xdeadbeef',
       value: '0x2',
@@ -1238,7 +1042,7 @@ describe('TransactionService', () => {
     chainRegistry.register(provider);
 
     const request = {
-      from: address.hex,
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
       data: '0xdeadbeef',
       value: '0x2',
@@ -1264,51 +1068,33 @@ describe('TransactionService', () => {
     });
   });
 
-  it('throws TX_BROADCAST_FAILED, persists failed dapp tx, links app, and emits tx/created', async () => {
-    const createdEvents: CoreEventMap['tx/created'][] = [];
-    eventBus.on('tx/created', (payload) => createdEvents.push(payload));
-    const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet', selected: true });
-    const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
-
-    const provider = new StubChainProvider({
-      chainId: evmNetwork.chainId,
-      networkType: evmNetwork.networkType,
-    });
-    jest.spyOn(provider, 'broadcastTransaction').mockRejectedValue(new Error('boom'));
+  it('preserves a rejected DApp broadcast and links both signatures when the same raw transaction later succeeds', async () => {
+    const { network, assetRule } = await seedNetwork(database, { definitionKey: 'eSpace Testnet' });
+    const { address } = await createTestAccount(database, { network, assetRule });
+    const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
+    jest.spyOn(provider, 'broadcastTransaction').mockRejectedValueOnce(new Error('boom'));
     chainRegistry.register(provider);
 
-    const request = {
-      from: address.hex,
+    const request: EvmRpcTransactionRequest = {
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
-      data: '0x',
       value: '0x2',
       gas: '0x5208',
       gasPrice: '0x1',
-      nonce: '0x1',
-      type: '0x0',
-    } as any;
-
-    const app = {
-      identity: 'https://example.app',
-      origin: 'https://example.app',
-      name: 'Example',
+      nonce: '0x0',
     };
+    const dapp = { origin: 'https://example.app', name: 'Example', icon: null };
+    const send = () => service.sendDappTransaction({ addressId: address.id, request, dapp });
+    const transactions = database.get<Tx>(TableName.Tx);
 
-    await expect(service.sendDappTransaction({ addressId: address.id, request, app })).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
+    await expect(send()).rejects.toMatchObject({ code: TX_BROADCAST_FAILED });
+    const [failed] = await transactions.query().fetch();
+    expect(failed).toMatchObject({ source: TxSource.DAPP, status: DbTxStatus.SEND_FAILED, err: 'boom', dapp });
 
-    const [tx] = await database.get<Tx>(TableName.Tx).query().fetch();
-    expect(tx).toMatchObject({ source: TxSource.DAPP, status: DbTxStatus.SEND_FAILED, err: 'boom' });
-    expect((await tx.getApp())?.identity).toBe(app.identity);
-
+    const hash = await send();
+    expect(await transactions.query().fetch()).toMatchObject([{ id: failed.id, hash, status: DbTxStatus.PENDING, err: null, dapp }]);
     const signatures = await database.get<Signature>(TableName.Signature).query().fetch();
-    expect(signatures).toHaveLength(1);
-    expect(signatures[0].signType).toBe(SignType.TX);
-    expect(signatures[0].tx.id).toBe(tx.id);
-    expect(createdEvents).toHaveLength(1);
-    expect(createdEvents[0]).toEqual({
-      key: { addressId: address.id, networkId: evmNetwork.id },
-      txId: tx.id,
-    });
+    expect(signatures.map((signature) => signature.tx.id)).toEqual([failed.id, failed.id]);
   });
 
   it('throws CHAIN_PROVIDER_NOT_FOUND when dapp provider missing', async () => {
@@ -1316,7 +1102,7 @@ describe('TransactionService', () => {
     const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
 
     const request = {
-      from: address.hex,
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
       data: '0x',
       value: '0x2',
@@ -1324,40 +1110,6 @@ describe('TransactionService', () => {
     } as any;
 
     await expect(service.sendDappTransaction({ addressId: address.id, request })).rejects.toMatchObject({ code: CHAIN_PROVIDER_NOT_FOUND });
-  });
-
-  it('speeds up a pending tx and creates replacement records', async () => {
-    const { network: evmNetwork, assetRule } = await seedNetwork(database, { definitionKey: 'Conflux eSpace', selected: true });
-    const { address } = await createTestAccount(database, { network: evmNetwork, assetRule });
-
-    const provider = new StubChainProvider({ chainId: evmNetwork.chainId, networkType: evmNetwork.networkType });
-    chainRegistry.register(provider);
-
-    const origin = await createDbTx({
-      database,
-      address,
-      status: DbTxStatus.PENDING,
-      from: address.hex,
-      to: '0x0000000000000000000000000000000000000001',
-      hash: '0xorig',
-      sendAt: new Date(),
-      nonce: 0,
-      gasPrice: '0x1',
-    });
-
-    const result = await service.speedUpTx({
-      txId: origin.id,
-      action: 'SpeedUp',
-      feeOverrides: { gasPrice: '0x2' },
-      nonce: 0,
-    });
-
-    const created = await database.get<Tx>(TableName.Tx).find(result.id);
-    const payload = await created.txPayload.fetch();
-    const extra = await created.txExtra.fetch();
-
-    expect(payload.nonce).toBe(0);
-    expect(extra.sendAction).toBe('SpeedUp');
   });
 
   it('cancels a pending tx by sending a self-tx with same nonce', async () => {
@@ -1371,7 +1123,7 @@ describe('TransactionService', () => {
       database,
       address,
       status: DbTxStatus.PENDING,
-      from: address.hex,
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
       hash: '0xorig',
       sendAt: new Date(),
@@ -1379,21 +1131,22 @@ describe('TransactionService', () => {
       gasPrice: '0x1',
     });
 
-    const result = await service.speedUpTx({
+    const hash = await service.speedUpTx({
       txId: origin.id,
       action: 'Cancel',
       feeOverrides: { gasPrice: '0x2' },
       nonce: 0,
     });
 
-    const created = await database.get<Tx>(TableName.Tx).find(result.id);
+    const [created] = await database.get<Tx>(TableName.Tx).query(Q.where('hash', hash)).fetch();
     const payload = await created.txPayload.fetch();
     const extra = await created.txExtra.fetch();
 
     expect(extra.sendAction).toBe('Cancel');
     expect(created.source).toBe(TxSource.SELF);
     expect(created.method).toBe('transfer');
-    expect(payload.to).toBe(address.hex);
+    expect(payload.nonce).toBe(0);
+    expect(payload.to).toBe(address.address);
     expect(payload.value).toBe('0x0');
     expect(payload.data).toBe('0x');
   });
@@ -1409,8 +1162,8 @@ describe('TransactionService', () => {
       database,
       address,
       status: DbTxStatus.PENDING,
-      from: address.hex,
-      to: address.hex,
+      from: address.address,
+      to: address.address,
       hash: '0xorig',
       sendAt: new Date(),
       nonce: 0,
@@ -1418,14 +1171,14 @@ describe('TransactionService', () => {
       sendAction: 'Cancel',
     });
 
-    const result = await service.speedUpTx({
+    const hash = await service.speedUpTx({
       txId: origin.id,
       action: 'SpeedUp',
       feeOverrides: { gasPrice: '0x2' },
       nonce: 0,
     });
 
-    const created = await database.get<Tx>(TableName.Tx).find(result.id);
+    const [created] = await database.get<Tx>(TableName.Tx).query(Q.where('hash', hash)).fetch();
     const extra = await created.txExtra.fetch();
     expect(extra.sendAction).toBe('Cancel');
   });
@@ -1441,7 +1194,7 @@ describe('TransactionService', () => {
       database,
       address,
       status: DbTxStatus.PENDING,
-      from: address.hex,
+      from: address.address,
       to: '0x0000000000000000000000000000000000000001',
       hash: '0xorig',
       sendAt: new Date(),

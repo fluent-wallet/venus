@@ -4,9 +4,10 @@ import ESpaceWalletABI from '@core/contracts/ABI/ESpaceWallet';
 import { SoftwareSigner } from '@core/signers';
 import { createMockEthersProvider, DEFAULT_HEX_ADDRESS, DEFAULT_PRIVATE_KEY } from '@core/testUtils/mocks';
 import { AssetType, type EvmUnsignedTransaction, type Hex, NetworkType } from '@core/types';
-import { Interface, JsonRpcProvider, Transaction, toUtf8Bytes, Wallet } from 'ethers';
+import { Interface, JsonRpcProvider, SigningKey, Transaction, toUtf8Bytes, Wallet } from 'ethers';
 import { EndpointManager } from './EndpointManager';
 import { EthereumChainProvider, type EthereumChainProviderOptions } from './EthereumChainProvider';
+import { decodeTokenTransfer } from './ethereum/tokenTransfer';
 
 jest.mock('ethers', () => {
   const actual = jest.requireActual('ethers');
@@ -88,15 +89,16 @@ describe('EthereumChainProvider', () => {
     expect(() => createProvider({ chainId: 'abc' })).toThrow('Invalid chainId');
     expect(() => createProvider({ chainId: '0' })).toThrow('Invalid chainId');
   });
-  it('rejects invalid chainId formats', () => {
-    expect(() => createProvider({ chainId: '-1' })).toThrow('Invalid chainId');
-    expect(() => createProvider({ chainId: 'abc' })).toThrow('Invalid chainId');
-    expect(() => createProvider({ chainId: '0' })).toThrow('Invalid chainId');
-  });
   it('derives and validates checksum addresses', () => {
     const provider = createProvider();
 
-    expect(provider.deriveAddress(SAMPLE_PUBLIC_KEY)).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressFromPublicKey(SAMPLE_PUBLIC_KEY)).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressFromPrivateKey(SAMPLE_PRIVATE_KEY)).toBe(
+      provider.getAddressFromPublicKey(SigningKey.computePublicKey(SAMPLE_PRIVATE_KEY) as Hex),
+    );
+    expect(provider.getAddressForChain({ caip2ChainId: 'eip155:1030', address: EXPECTED_ADDRESS })).toBe(EXPECTED_ADDRESS);
+    expect(provider.getAddressForChain({ caip2ChainId: 'conflux:cfx', address: EXPECTED_ADDRESS })).toBeNull();
+    expect(provider.getAddressComparisonKey(EXPECTED_ADDRESS.toLowerCase())).toBe(provider.getAddressComparisonKey(EXPECTED_ADDRESS));
     expect(provider.validateAddress(EXPECTED_ADDRESS)).toBe(true);
     expect(provider.validateAddress('0x123')).toBe(false);
   });
@@ -248,10 +250,11 @@ describe('EthereumChainProvider', () => {
       maxFeePerGas: '0x2',
       maxPriorityFeePerGas: '0x1',
     });
+    unsigned.payload.accessList = [{ address: SAMPLE_ACCOUNT, storageKeys: [`0x${'00'.repeat(32)}`] }];
 
     const estimate = await provider.estimateFee(unsigned);
 
-    expect(mockProvider.estimateGas).toHaveBeenCalled();
+    expect(mockProvider.estimateGas).toHaveBeenCalledWith(expect.objectContaining({ accessList: unsigned.payload.accessList }));
     expect(estimate.gasLimit).toBe('0x5208');
     expect(estimate.maxFeePerGas).toBe('0x2');
     expect(estimate.maxPriorityFeePerGas).toBe('0x1');
@@ -333,8 +336,6 @@ describe('EthereumChainProvider', () => {
     const provider = createProvider();
     const hardwareSigner = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'typedSignature',
         chainType: NetworkType.Ethereum,
@@ -379,8 +380,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'signature',
         chainType: NetworkType.Ethereum,
@@ -405,13 +404,14 @@ describe('EthereumChainProvider', () => {
     await expect(provider.verifyMessage('venus', signature, '0x0000000000000000000000000000000000000000')).resolves.toBe(false);
   });
 
-  it('builds ERC721 transfers and keeps zero value', async () => {
+  it('recovers the ERC721 recipient and token ID from a zero-value transfer', async () => {
     const provider = createProvider();
     const contract = '0x4444444444444444444444444444444444444444';
+    const recipient = '0x5555555555555555555555555555555555555555';
 
     const tx = await provider.buildTransaction({
       from: SAMPLE_ACCOUNT,
-      to: '0x5555555555555555555555555555555555555555',
+      to: recipient,
       chainId: SAMPLE_CHAIN_ID,
       amount: '1',
       assetType: AssetType.ERC721,
@@ -422,7 +422,8 @@ describe('EthereumChainProvider', () => {
 
     expect(tx.payload.to).toBe(contract);
     expect(tx.payload.value).toBe('0x0');
-    expect(tx.payload.data.startsWith('0x23b872dd')).toBe(true);
+    const transfer = decodeTokenTransfer('transferFrom', tx.payload.data);
+    expect(transfer).toMatchObject({ to: recipient, tokenId: '123', value: '1' });
   });
 
   it('builds ERC1155 transfers with token id and amount', async () => {
@@ -575,8 +576,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'rawTransaction',
         chainType: NetworkType.Ethereum,
@@ -603,8 +602,6 @@ describe('EthereumChainProvider', () => {
 
     const signer = {
       type: 'hardware' as const,
-      getDerivationPath: () => "m/44'/60'/0'/0/0",
-      getChainType: () => NetworkType.Ethereum,
       signWithHardware: jest.fn().mockResolvedValue({
         resultType: 'signature',
         chainType: NetworkType.Ethereum,

@@ -48,27 +48,15 @@ export type AuthRuntimeConfig = {
   passwordRequestTtlMs?: number;
 };
 
-export type ExternalRequestsRuntimeConfig = {
-  requestTtlMs?: number;
-  sweepIntervalMs?: number;
-  maxActiveRequests?: number;
+export type NetworkRuntimeConfig = {
+  /** CAIP-2 identifiers exposed to product and protocol entry points. Defaults to eSpace mainnet; an empty list exposes none. */
+  availableCaip2ChainIds?: string[];
 };
 
 export type WalletConnectRuntimeConfig = {
   // Required when WalletConnectModule is enabled (validated at runtime).
   projectId?: string;
   metadata?: WalletKitTypes.Options['metadata'];
-
-  /**
-   * Optional allowlist for EVM chains supported by this wallet build (WalletConnect `eip155:<netId>` strings).
-   * When provided, proposals requiring chains outside this list will be rejected.
-   */
-  allowedEip155Chains?: string[];
-
-  // Optional; used by ExternalRequestsModule as a fallback.
-  requestTtlMs?: number;
-  sweepIntervalMs?: number;
-  maxActiveRequests?: number;
 };
 
 export type TxSyncRuntimeConfig = {
@@ -97,9 +85,9 @@ export type ChainStatusRuntimeConfig = {
 
 export type RuntimeConfig = {
   wallet?: WalletRuntimeConfig;
+  networks?: NetworkRuntimeConfig;
   eventBus?: EventBusRuntimeConfig;
   auth?: AuthRuntimeConfig;
-  externalRequests?: ExternalRequestsRuntimeConfig;
   walletConnect?: WalletConnectRuntimeConfig;
   sync?: SyncRuntimeConfig;
   nft?: NftRuntimeConfig;

@@ -1,12 +1,11 @@
 import { ASSET_SOURCE, AssetType, TX_EXECUTION_STATUS, TX_LIFECYCLE_STATUS } from '@core/types';
-import { VaultType } from '@core/types/vault';
+import { VaultSourceType, VaultType } from '@core/types/vault';
 import { ChainType, NetworkType } from '@core/utils/consts';
-import type { IAccount, IAsset, INetwork, ITransaction, IVault, RecentlyAddress } from '../core';
+import type { IAccount, IAddress, IAsset, INetwork, ITransaction, IVault, RecentlyAddress } from '../core';
 
 export const mockAccount: IAccount = {
   id: 'acc_1',
   nickname: 'Main',
-  address: '0xabc',
   balance: '0',
   formattedBalance: '0',
   isHardwareWallet: false,
@@ -15,7 +14,13 @@ export const mockAccount: IAccount = {
   index: 0,
   hidden: false,
   selected: true,
-  currentAddressId: 'addr_1',
+};
+
+export const mockAddress: IAddress = {
+  accountId: 'acc_1',
+  addressId: 'addr_1',
+  caip2ChainId: 'eip155:71',
+  address: '0xabc',
 };
 
 export const mockAsset: IAsset = {
@@ -37,13 +42,14 @@ export const mockAsset: IAsset = {
 
 export const mockNetwork: INetwork = {
   id: 'net_1',
-  name: 'Conflux eSpace',
+  name: 'eSpace Testnet',
   endpoint: 'https://rpc.test',
   endpointsList: [],
-  netId: 1,
-  chainId: '1030',
+  netId: 71,
+  chainId: '0x47',
+  caip2ChainId: 'eip155:71',
   gasBuffer: 1.1,
-  networkType: NetworkType.Conflux,
+  networkType: NetworkType.Ethereum,
   chainType: ChainType.Testnet,
   icon: null,
   scanUrl: null,
@@ -55,13 +61,15 @@ export const mockVault: IVault = {
   id: 'vault_1',
   type: VaultType.HierarchicalDeterministic,
   device: 'Device',
+  hardwareDeviceId: null,
   isBackup: true,
-  source: 'create' as never,
+  source: VaultSourceType.CREATE_BY_WALLET,
   isGroup: false,
   accountGroupId: 'group_1',
 };
 
 export const mockTransaction: ITransaction = {
+  dapp: null,
   id: 'tx_1',
   hash: '0xhash',
   from: '0xaaa',

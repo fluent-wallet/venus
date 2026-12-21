@@ -1,7 +1,8 @@
 import type { AssetSource, AssetTypeValue } from '@core/types';
 
 export interface IAsset {
-  id: string;
+  /** Discovered assets have no ID until saved locally. */
+  id: string | null;
   name: string | null;
   symbol: string | null;
   type: AssetTypeValue;
@@ -17,6 +18,8 @@ export interface IAsset {
   assetRuleId: string;
 }
 
+export type AssetMetadata = Pick<IAsset, 'type' | 'contractAddress' | 'name' | 'symbol' | 'decimals' | 'icon' | 'priceInUSDT'>;
+
 export interface AddCustomTokenInput {
   addressId: string;
   contractAddress: string;
@@ -29,7 +32,7 @@ export interface AddCustomTokenInput {
 export type Erc20TokenInfo = {
   name: string | null;
   symbol: string | null;
-  decimals: number;
+  decimals: number | null;
   /**
    * ERC20 `balanceOf` result in base units (decimal string).
    */

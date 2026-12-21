@@ -1,5 +1,6 @@
 import database from '@core/database';
 import type { Address } from '@core/database/models/Address';
+import { queryNetworkByCaip2ChainId } from '@core/database/models/Network/query';
 import type { Tx } from '@core/database/models/Tx';
 import { queryTxsWithAddress } from '@core/database/models/Tx/query';
 import type { TxStatus } from '@core/database/models/Tx/type';
@@ -40,7 +41,7 @@ interface PollingParams {
 
 export class Polling {
   private _currentAddress: Address | null = null;
-  private _pollingTimer: NodeJS.Timeout | false | null = null;
+  private _pollingTimer: ReturnType<typeof setTimeout> | false | null = null;
   private _txCountSubscription: Subscription | null = null;
   private _inStatuses: TxStatus[];
   private _pollingInterval: number;
@@ -128,7 +129,7 @@ export class Polling {
         queryTxsWithAddress(currentAddress.id, {
           inStatuses: this._inStatuses,
         }),
-        currentAddress.network,
+        queryNetworkByCaip2ChainId(currentAddress.caip2ChainId),
       ]);
       const tracker = txTrackerMap[currentNetwork.networkType];
       const minNonceTxs = await getMinNonceTxs(txs);

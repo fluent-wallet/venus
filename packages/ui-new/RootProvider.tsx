@@ -23,13 +23,21 @@ const WALLET_CONNECT_METADATA = {
   icons: ['https://download.bimwallet.io/assets/logo.png'],
 } satisfies WalletKitTypes.Options['metadata'];
 
-const WALLET_CONNECT_ALLOWED_EIP155_CHAINS = isProd
-  ? [`eip155:${Networks['Conflux eSpace'].netId}`]
+const AVAILABLE_NETWORK_CAIP2_CHAIN_IDS = isProd
+  ? [Networks['Conflux eSpace'].caip2ChainId]
   : isQA
-    ? [`eip155:${Networks['Conflux eSpace'].netId}`, `eip155:${Networks['eSpace Testnet'].netId}`]
-    : undefined;
+    ? [Networks['Conflux eSpace'].caip2ChainId, Networks['eSpace Testnet'].caip2ChainId]
+    : [
+        Networks['Conflux Mainnet'].caip2ChainId,
+        Networks['Conflux Testnet'].caip2ChainId,
+        Networks['Conflux eSpace'].caip2ChainId,
+        Networks['eSpace Testnet'].caip2ChainId,
+      ];
 
 const RUNTIME_CONFIG: RuntimeConfig = {
+  networks: {
+    availableCaip2ChainIds: AVAILABLE_NETWORK_CAIP2_CHAIN_IDS,
+  },
   wallet: {
     pendingCountLimit: 5,
     pendingTimeBeforeSpeedUpMs: 15_000,
@@ -52,15 +60,9 @@ const RUNTIME_CONFIG: RuntimeConfig = {
   auth: {
     passwordRequestTtlMs: 2 * 60 * 1000,
   },
-  externalRequests: {
-    requestTtlMs: 5 * 60 * 1000,
-    sweepIntervalMs: 60 * 1000,
-    maxActiveRequests: 1,
-  },
   walletConnect: {
     projectId: WALLET_CONNECT_PROJECT_ID,
     metadata: WALLET_CONNECT_METADATA,
-    allowedEip155Chains: WALLET_CONNECT_ALLOWED_EIP155_CHAINS,
   },
   sync: {
     assets: {

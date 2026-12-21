@@ -1,4 +1,5 @@
 import VaultSourceType from '@core/database/models/Vault/VaultSourceType';
+import type { HardwareAccount } from '@core/types';
 import { inject, injectable } from 'inversify';
 import database from '../../database';
 import type { Account } from '../../database/models/Account';
@@ -9,7 +10,7 @@ import { checkIsFirstVault, createVault, getVaultTypeCount } from '../../databas
 import VaultType from '../../database/models/Vault/VaultType';
 import { generateMnemonic } from '../../utils/hdkey';
 import { Plugins } from '../Plugins';
-import { AddAccountMethod, type Params as AddAccountParams } from './addAccount';
+import { AddAccountMethod } from './addAccount';
 
 const defaultGroupNameMap = {
   [VaultType.HierarchicalDeterministic]: 'Seed Phrase',
@@ -24,36 +25,45 @@ export class CreateVaultMethod {
   @inject(Plugins) plugins!: Plugins;
 
   @inject(AddAccountMethod) private AddAccountMethod!: AddAccountMethod;
-  private addAccount(params: AddAccountParams & { vault: Vault }, prepareCreate: true): Promise<(Account | Address)[]>;
-  private addAccount(params: AddAccountParams): Promise<Account>;
-  private addAccount(...args: Parameters<AddAccountMethod['addAccount']>) {
-    return this.AddAccountMethod.addAccount(...args) as any;
-  }
 
   private async createVaultOfType(params: {
-    type: VaultType.HierarchicalDeterministic;
+    type: typeof VaultType.HierarchicalDeterministic;
     mnemonic: string;
     password?: string;
     isImportByUser?: boolean;
   }): Promise<void>;
-  private async createVaultOfType(params: { type: VaultType.PrivateKey; privateKey: string; password?: string; isImportByUser?: boolean }): Promise<void>;
-  private async createVaultOfType(params: { type: VaultType.BSIM; accounts: Array<{ index: number; hexAddress: string }>; password?: string }): Promise<void>;
-  private async createVaultOfType(params: { type: VaultType.Hardware; accounts: Array<{ index: number; hexAddress: string }> }): Promise<void>;
-  private async createVaultOfType(params: { type: VaultType.PublicAddress; hexAddress: string }): Promise<void>;
+  private async createVaultOfType(params: {
+    type: typeof VaultType.PrivateKey;
+    privateKey: string;
+    password?: string;
+    isImportByUser?: boolean;
+  }): Promise<void>;
+  private async createVaultOfType(params: {
+    type: typeof VaultType.BSIM;
+    accounts: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>;
+    password?: string;
+  }): Promise<void>;
+  private async createVaultOfType(params: {
+    type: typeof VaultType.Hardware;
+    accounts: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>;
+  }): Promise<void>;
+  private async createVaultOfType(params: { type: typeof VaultType.PublicAddress; caip2ChainId: string; address: string }): Promise<void>;
   private async createVaultOfType({
     type,
     mnemonic,
     privateKey,
     accounts,
-    hexAddress,
+    address,
+    caip2ChainId,
     password,
     isImportByUser = false,
   }: {
     type: Vault['type'];
     mnemonic?: string;
     privateKey?: string;
-    accounts?: Array<{ index: number; hexAddress: string }>;
-    hexAddress?: string;
+    accounts?: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>;
+    address?: string;
+    caip2ChainId?: string;
     password?: string;
     isImportByUser?: boolean;
   }) {
@@ -64,7 +74,7 @@ export class CreateVaultMethod {
           : type === VaultType.PrivateKey
             ? await this.plugins.CryptoTool.encrypt(privateKey!, password)
             : type === VaultType.PublicAddress
-              ? hexAddress!
+              ? address!
               : type === VaultType.BSIM
                 ? await this.plugins.CryptoTool.encrypt('BSIM Wallet', password)
                 : null;
@@ -91,14 +101,15 @@ export class CreateVaultMethod {
       if (type === 'BSIM' || type === 'hardware') {
         if (!Array.isArray(accounts)) throw new Error(`Create vault Error: vault type-${type} accounts is not an array`);
         batches = await Promise.all(
-          accounts.map(({ index, hexAddress }, i) =>
-            this.addAccount(
+          accounts.map(({ index, publicKey, derivationPath }, i) =>
+            this.AddAccountMethod.addAccount(
               {
                 vault,
                 accountGroup,
-                selected: isFirstVault && i === 0 ? true : false,
+                selected: isFirstVault && i === 0,
                 hidden: false,
-                hexAddress,
+                publicKey,
+                derivationPath,
                 index,
               },
               true,
@@ -107,14 +118,14 @@ export class CreateVaultMethod {
         );
       } else {
         batches = [
-          await this.addAccount(
+          await this.AddAccountMethod.addAccount(
             {
               vault,
               accountGroup,
               nickname: type === VaultType.HierarchicalDeterministic ? undefined : `${convertToCamelCase(type)} Account - ${count + 1}`,
               hidden: false,
-              selected: isFirstVault ? true : false,
-              ...(hexAddress ? { hexAddress } : null),
+              selected: isFirstVault,
+              ...(caip2ChainId ? { caip2ChainId } : null),
               ...(type === VaultType.HierarchicalDeterministic || type === VaultType.PrivateKey
                 ? { vaultData: type === VaultType.HierarchicalDeterministic ? mnemonic : privateKey }
                 : null),
@@ -141,7 +152,7 @@ export class CreateVaultMethod {
     console.log(`create hd vault took ${end - start} ms.`);
   };
 
-  createBSIMVault = async (accounts: Array<{ index: number; hexAddress: string }>, password?: string) => {
+  createBSIMVault = async (accounts: Array<Pick<HardwareAccount, 'index' | 'publicKey' | 'derivationPath'>>, password?: string) => {
     const start = performance.now();
     console.log('create BSIM vault start');
     await this.createVaultOfType({ type: VaultType.BSIM, accounts, password });
@@ -157,10 +168,10 @@ export class CreateVaultMethod {
     console.log(`create privateKey vault a Wallet took ${end - start} ms.`);
   };
 
-  createPublicAddressVault = async (hexAddress: string) => {
+  createPublicAddressVault = async ({ caip2ChainId, address }: { caip2ChainId: string; address: string }) => {
     const start = performance.now();
     console.log('create publicAddress vault start');
-    await this.createVaultOfType({ type: VaultType.PublicAddress, hexAddress });
+    await this.createVaultOfType({ type: VaultType.PublicAddress, caip2ChainId, address });
     const end = performance.now();
     console.log(`create publicAddress vault a Wallet took ${end - start} ms.`);
   };

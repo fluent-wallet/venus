@@ -28,7 +28,7 @@ export const showNotFindBSIMCardMessage = () =>
   showMessage({
     message: i18n.t('welcome.error.BSIM.notFInd.title'),
     description: i18n.t('welcome.error.BSIM.notFInd.describe'),
-    type: 'failed',
+    type: 'danger',
   });
 
 const WayToInitWallet: React.FC<StackScreenProps<typeof WayToInitWalletStackName>> = ({ navigation }) => {

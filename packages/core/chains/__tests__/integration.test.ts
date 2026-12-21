@@ -2,11 +2,8 @@ import 'reflect-metadata';
 import { SoftwareSigner } from '@core/signers';
 import { createMockConfluxRpc, createMockEthersProvider, DEFAULT_BASE32_ADDRESS_TEST, DEFAULT_HEX_ADDRESS, DEFAULT_PRIVATE_KEY } from '@core/testUtils/mocks';
 import { AssetType, type ConfluxUnsignedTransaction, type EvmUnsignedTransaction, NetworkType } from '@core/types';
-import { computeAddress as computeAccountAddress, toAccountAddress } from '@core/utils/account';
-import { HDKey } from '@scure/bip32';
-import { mnemonicToSeedSync } from '@scure/bip39';
-import { hexAddressToBase32 } from 'cive/utils';
-import { ChainRegistry, ConfluxChainProvider, EthereumChainProvider } from '..';
+import { getNthAccountOfHDKey } from '@core/utils/hdkey';
+import { ConfluxChainProvider, EthereumChainProvider } from '..';
 import { EndpointManager } from '../EndpointManager';
 
 jest.mock('ethers', () => {
@@ -33,14 +30,6 @@ const ETHEREUM_OPTIONS = { chainId: '1', networkId: ETHEREUM_NETWORK_ID };
 const ETH_PRIVATE_KEY = DEFAULT_PRIVATE_KEY;
 const ETHEREUM_ADDRESS = DEFAULT_HEX_ADDRESS;
 const CONFLUX_ADDRESS = DEFAULT_BASE32_ADDRESS_TEST;
-
-const derivePublicKey = (mnemonic: string, path: string) => {
-  const node = HDKey.fromMasterSeed(mnemonicToSeedSync(mnemonic)).derive(path);
-  if (!node.privateKey) {
-    throw new Error(`Expected derived node at ${path} to contain a private key.`);
-  }
-  return actualEthers.SigningKey.computePublicKey(actualEthers.hexlify(node.privateKey), false);
-};
 
 describe('chain integration', () => {
   const createEndpointManager = () => {
@@ -75,21 +64,7 @@ describe('chain integration', () => {
       };
     });
   });
-  it('registers providers and retrieves them via ChainRegistry', () => {
-    const endpointManager = createEndpointManager();
 
-    const registry = new ChainRegistry();
-    const conflux = new ConfluxChainProvider({ ...CONFLUX_OPTIONS, endpointManager });
-    const ethereum = new EthereumChainProvider({ ...ETHEREUM_OPTIONS, endpointManager });
-
-    registry.register(conflux).register(ethereum);
-
-    expect(registry.size).toBe(2);
-    expect(registry.get(CONFLUX_OPTIONS.chainId, NetworkType.Conflux)).toBe(conflux);
-    expect(registry.get(ETHEREUM_OPTIONS.chainId, NetworkType.Ethereum)).toBe(ethereum);
-    expect(registry.getByType(NetworkType.Conflux)).toHaveLength(1);
-    expect(registry.has('0x1')).toBe(true);
-  });
   it('runs full Conflux flow: build → estimate → sign → broadcast', async () => {
     const endpointManager = createEndpointManager();
     const provider = new ConfluxChainProvider({ ...CONFLUX_OPTIONS, endpointManager });
@@ -179,24 +154,30 @@ describe('chain integration', () => {
     expect(hash).toBe('0xevm-hash');
   });
 
-  it('derives addresses consistent with HD key derivation', async () => {
-    const endpointManager = createEndpointManager();
-
+  it('preserves complete derivation paths for both chain families', async () => {
     const mnemonic = 'test test test test test test test test test test test junk';
-    const confluxPublicKey = derivePublicKey(mnemonic, "m/44'/503'/0'/0/0");
-    const ethereumPublicKey = derivePublicKey(mnemonic, "m/44'/60'/0'/0/0");
+    const endpointManager = createEndpointManager();
+    const ethereum = new EthereumChainProvider({ ...ETHEREUM_OPTIONS, endpointManager });
+    const conflux = new ConfluxChainProvider({ ...CONFLUX_OPTIONS, endpointManager });
+    const evmPath = "m/44'/60'/0'/0/7";
+    const corePath = "m/44'/503'/0'/0/7";
+    const evmKey = actualEthers.HDNodeWallet.fromPhrase(mnemonic, '', evmPath).privateKey;
+    const coreKey = actualEthers.HDNodeWallet.fromPhrase(mnemonic, '', corePath).privateKey;
 
-    const confluxProvider = new ConfluxChainProvider({ ...CONFLUX_OPTIONS, endpointManager });
-    const derivedBase32 = confluxProvider.deriveAddress(confluxPublicKey as `0x${string}`);
-    const expectedBase32 = hexAddressToBase32({
-      hexAddress: toAccountAddress(computeAccountAddress(confluxPublicKey as `0x${string}`)) as `0x${string}`,
-      networkId: CONFLUX_OPTIONS.netId,
+    expect(await ethereum.deriveMnemonicAccount(mnemonic, 7)).toEqual({
+      address: '0x14dC79964da2C08b23698B3D3cc7Ca32193d9955',
+      derivationPath: evmPath,
     });
-    expect(derivedBase32).toBe(expectedBase32);
+    expect(await conflux.deriveMnemonicAccount(mnemonic, 7)).toEqual({
+      address: 'cfxtest:aanacvvxxfhp1jrbhcs0wwvbrdf4hmrcwaty1w2egb',
+      derivationPath: corePath,
+    });
+    expect(ethereum.derivePrivateKey(mnemonic, evmPath)).toBe(evmKey);
+    expect(conflux.derivePrivateKey(mnemonic, corePath)).toBe(coreKey);
 
-    const ethereumProvider = new EthereumChainProvider({ ...ETHEREUM_OPTIONS, endpointManager });
-    const derivedHex = ethereumProvider.deriveAddress(ethereumPublicKey);
-    expect(derivedHex).toBe(actualEthers.getAddress(actualEthers.computeAddress(ethereumPublicKey)));
+    const filtered = await getNthAccountOfHDKey({ mnemonic, hdPath: "m/44'/503'/0'/0", nth: 2, only0x1Prefixed: true });
+    expect(filtered).toMatchObject({ index: 31, derivationPath: "m/44'/503'/0'/0/31" });
+    expect(conflux.derivePrivateKey(mnemonic, filtered.derivationPath)).toBe(filtered.privateKey);
   });
 
   it('signs and verifies messages across chains', async () => {

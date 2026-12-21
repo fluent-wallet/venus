@@ -12,7 +12,7 @@ type SheetProps = NativeSheetProps & {
 };
 
 export default function Sheet({ height, maxHeight, children, ...props }: SheetProps) {
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const availableHeight = Math.max(0, windowHeight - insets.top - insets.bottom);
   const dimensions = { windowHeight, availableHeight };
@@ -22,7 +22,7 @@ export default function Sheet({ height, maxHeight, children, ...props }: SheetPr
   return (
     <NativeSheet {...props}>
       <RNHostView matchContents={{ vertical: true }}>
-        <View style={{ height: contentHeight, maxHeight: contentMaxHeight }}>{children}</View>
+        <View style={{ height: contentHeight, maxHeight: contentMaxHeight, maxWidth: windowWidth }}>{children}</View>
       </RNHostView>
     </NativeSheet>
   );

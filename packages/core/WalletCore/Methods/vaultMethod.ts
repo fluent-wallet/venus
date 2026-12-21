@@ -16,7 +16,6 @@ export class VaultMethod {
     const accounts = await accountGroup.accounts;
     console.log(accounts, 'accounts');
     const addresses = (await Promise.all(accounts.map(async (account) => await account.addresses))).flat();
-    const permissions = (await Promise.all(accounts.map(async (account) => await account.permissions))).flat();
     const signatures = (await Promise.all(addresses.map(async (address) => await address.signatures))).flat();
     const addressBooks = (await Promise.all(addresses.map(async (address) => await address.addressBooks))).flat();
     const txs = (await Promise.all(addresses.map(async (address) => await address.txs))).flat();
@@ -32,7 +31,6 @@ export class VaultMethod {
         ...txs.map((tx) => tx.prepareDestroyPermanently()),
         ...addresses.map((address) => address.prepareDestroyPermanently()),
         ...accounts.map((account) => account.prepareDestroyPermanently()),
-        ...permissions.map((permission) => permission.prepareDestroyPermanently()),
         accountGroup.prepareDestroyPermanently(),
         vault.prepareDestroyPermanently(),
       ]);

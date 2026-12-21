@@ -10,9 +10,10 @@ import useInAsync from '@hooks/useInAsync';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useTheme } from '@react-navigation/native';
 import { type BackupStep2StackName, BackupStep3StackName, type StackScreenProps } from '@router/configs';
-import { useAccountById } from '@service/account';
+import { useAccountAddress, useAccountById } from '@service/account';
 import { useAccountGroup } from '@service/accountGroup';
 import { getAuthService, getVaultService, VaultSourceType, VaultType } from '@service/core';
+import { useCurrentNetwork } from '@service/network';
 import backToHome from '@utils/backToHome';
 import { isSmallDevice } from '@utils/deviceInfo';
 import { getErrorCode } from '@utils/error';
@@ -32,6 +33,8 @@ const BackupStep2ViewSecret: React.FC<StackScreenProps<typeof BackupStep2StackNa
   const backupText = useMemo(() => (backupType === VaultType.HierarchicalDeterministic ? t('common.seedPhrase') : t('common.privateKey')), [backupType, t]);
 
   const { data: account } = useAccountById(route.params.accountId);
+  const { data: network } = useCurrentNetwork();
+  const { data: address } = useAccountAddress(account?.id, network?.caip2ChainId);
   const { data: groupOfRoute } = useAccountGroup(route.params.groupId ?? null, true);
   const { data: groupOfAccount } = useAccountGroup(account?.accountGroupId, true);
 
@@ -52,8 +55,8 @@ const BackupStep2ViewSecret: React.FC<StackScreenProps<typeof BackupStep2StackNa
       if (backupType === VaultType.HierarchicalDeterministic) {
         setSecretData(await getVaultService().getMnemonic(group.vaultId, password));
       } else {
-        if (!account?.currentAddressId) return;
-        setSecretData(await getVaultService().getPrivateKey(group.vaultId, account.currentAddressId, password));
+        if (!address) return;
+        setSecretData(await getVaultService().getPrivateKey(group.vaultId, address.id, password));
       }
     } catch (err) {
       if (getErrorCode(err) === AUTH_PASSWORD_REQUEST_CANCELED) {
@@ -62,10 +65,10 @@ const BackupStep2ViewSecret: React.FC<StackScreenProps<typeof BackupStep2StackNa
       showMessage({
         message: t('backup.error.viewFailed', { backupText }),
         description: String(err ?? ''),
-        type: 'failed',
+        type: 'danger',
       });
     }
-  }, [group, account?.currentAddressId, backupType, backupText, t]);
+  }, [group, address, backupType, backupText, t]);
   const { inAsync, execAsync: handleClickView } = useInAsync(_handleClickView);
 
   return (

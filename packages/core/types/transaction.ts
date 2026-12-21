@@ -1,4 +1,5 @@
 import type { NetworkType } from '@core/utils/consts';
+import type { AccessList } from 'ethers';
 import type { AssetType } from './asset';
 import type { Address, ChainType, Hash, Hex } from './chain';
 
@@ -31,6 +32,7 @@ export interface EvmRpcTransactionRequest {
   from: Address;
   to?: Address;
   data?: Hex;
+  accessList?: AccessList;
 
   value?: Hex;
   gas?: Hex;
@@ -70,6 +72,7 @@ export interface EvmUnsignedTransactionPayload {
   chainId: string;
   value: Hex;
   data: Hex;
+  accessList?: AccessList;
   gasLimit?: string;
   gasPrice?: string;
   maxFeePerGas?: string;

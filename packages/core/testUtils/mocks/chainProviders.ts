@@ -1,3 +1,6 @@
+import 'reflect-metadata';
+
+import { createChainProvider } from '@core/chains/createChainProvider';
 import {
   AssetType,
   type ChainCallParams,
@@ -90,9 +93,10 @@ export const createMockEvmUnsignedTx = (overrides: Partial<EvmUnsignedTransactio
   },
 });
 
-const createThrowingRpc = (): IChainRpc => {
+const createStubRpc = (networkType: NetworkType): IChainRpc => {
   return {
-    request: async () => {
+    request: async <T>(method: string) => {
+      if (networkType === NetworkType.Conflux && method === 'cfx_epochNumber') return '0x0' as T;
       throw new Error('StubChainProvider.rpc.request not implemented');
     },
     batch: async () => {
@@ -103,8 +107,12 @@ const createThrowingRpc = (): IChainRpc => {
 
 export class StubChainProvider implements IChainProvider {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType: NetworkType;
+  readonly networkId: string;
   readonly rpc: IChainRpc;
+
+  private readonly accountChain: IChainProvider;
 
   private nativeBalances = new Map<string, Hex>();
   private tokenBalances = new Map<string, Hex>();
@@ -113,11 +121,21 @@ export class StubChainProvider implements IChainProvider {
   constructor(opts: {
     chainId: string;
     networkType: NetworkType;
+    networkId?: string;
+    netId?: number;
     rpc?: IChainRpc;
   }) {
     this.chainId = opts.chainId;
     this.networkType = opts.networkType;
-    this.rpc = opts.rpc ?? createThrowingRpc();
+    this.networkId = opts.networkId ?? 'test-network';
+    this.rpc = opts.rpc ?? createStubRpc(opts.networkType);
+    this.accountChain = createChainProvider({
+      id: this.networkId,
+      chainId: opts.chainId,
+      netId: opts.netId ?? Number(BigInt(opts.chainId)),
+      networkType: opts.networkType,
+    });
+    this.caip2ChainId = this.accountChain.caip2ChainId;
   }
 
   setNativeBalance(address: string, balanceHex: Hex) {
@@ -132,8 +150,32 @@ export class StubChainProvider implements IChainProvider {
     this.customCallResponses.set(`${contract.toLowerCase()}:${data.toLowerCase()}`, result);
   }
 
-  deriveAddress(): string {
-    throw new Error('StubChainProvider.deriveAddress not implemented');
+  getAddressFromPublicKey(publicKey: Hex): string {
+    return this.accountChain.getAddressFromPublicKey(publicKey);
+  }
+
+  deriveMnemonicAccount(mnemonic: string, index: number) {
+    return this.accountChain.deriveMnemonicAccount(mnemonic, index);
+  }
+
+  derivePrivateKey(mnemonic: string, derivationPath: string) {
+    return this.accountChain.derivePrivateKey(mnemonic, derivationPath);
+  }
+
+  getAddressFromPrivateKey(privateKey: string) {
+    return this.accountChain.getAddressFromPrivateKey(privateKey);
+  }
+
+  parseAddress(address: string) {
+    return this.accountChain.parseAddress(address);
+  }
+
+  getAddressForChain(source: { caip2ChainId: string; address: string }) {
+    return this.accountChain.getAddressForChain(source);
+  }
+
+  getAddressComparisonKey(address: string) {
+    return this.accountChain.getAddressComparisonKey(address);
   }
 
   validateAddress(): boolean {
@@ -217,12 +259,11 @@ export class StubChainProvider implements IChainProvider {
     };
   }
 
-  async signTransaction(tx: UnsignedTransaction, signer: ISigner): Promise<SignedTransaction> {
+  async signTransaction(tx: UnsignedTransaction, signer: ISigner, options?: { signal?: AbortSignal }): Promise<SignedTransaction> {
     if (signer.type === 'hardware') {
       const typedTx = tx as ConfluxUnsignedTransaction | EvmUnsignedTransaction;
       await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: this.networkType,
+        signal: options?.signal,
         payload: {
           payloadKind: 'transaction',
           chainType: this.networkType,

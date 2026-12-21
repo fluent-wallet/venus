@@ -1,11 +1,10 @@
 import Checkbox from '@components/Checkbox';
+import NetworkIcon from '@components/NetworkIcon';
 import { sheetLayoutStyles } from '@components/Sheet';
 import Text from '@components/Text';
 import { useTheme } from '@react-navigation/native';
 import type { INetwork } from '@service/core';
 import { FlashList, type ListRenderItem } from '@shopify/flash-list';
-import { toDataUrl } from '@utils/blockies';
-import { Image } from 'expo-image';
 import { useCallback } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -46,7 +45,9 @@ function NetworkItem({ network, isCurrent, onSelectNetwork }: Pick<Props, 'onSel
       disabled={isCurrent}
       onPress={() => onSelectNetwork(network.id)}
     >
-      <Image style={styles.networkImage} source={{ uri: toDataUrl(network.chainId) }} recyclingKey={network.chainId} />
+      <View style={styles.networkIcon}>
+        <NetworkIcon network={network} size={32} />
+      </View>
       <View>
         <Text style={[styles.networkName, { color: colors.textPrimary, opacity: network.name ? 1 : 0 }]}>{network.name || 'placeholder'}</Text>
         <Text style={[styles.networkNetId, { color: colors.textSecondary }]}>
@@ -67,10 +68,9 @@ const styles = StyleSheet.create({
     height: 80,
     paddingHorizontal: 16,
   },
-  networkImage: {
+  networkIcon: {
     width: 32,
     height: 32,
-    borderRadius: 32,
     marginRight: 6,
   },
   networkName: {

@@ -1,27 +1,20 @@
 import type { SignType } from '@core/database/models/Signature/type';
+import type { DappInfo } from '@core/types/dapp';
 
 export { SignatureFilterOption, SignType } from '@core/database/models/Signature/type';
 
-export type SignatureRecordAppSnapshot = {
-  id: string;
-  origin: string;
-  icon: string | null;
-};
-
-export type SignatureRecordTxSnapshot = {
+export type SigningHistoryTransaction = {
   id: string;
   method: string;
 };
 
-export type ISignatureRecord = {
+export type ISigningHistoryEntry = {
   id: string;
   addressId: string;
-  appId: string | null;
   txId: string | null;
-  app: SignatureRecordAppSnapshot | null;
-  tx: SignatureRecordTxSnapshot | null;
+  dapp: DappInfo | null;
+  tx: SigningHistoryTransaction | null;
   signType: SignType;
   message: string | null;
-  blockNumber: string;
   createdAt: number;
 };

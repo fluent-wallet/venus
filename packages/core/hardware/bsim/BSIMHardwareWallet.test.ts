@@ -1,10 +1,11 @@
 import 'reflect-metadata';
+import { MOCK_HARDWARE_PUBLIC_KEY } from '@core/testUtils/mocks/hardware';
 import type { HardwareSignResult, SigningPayload } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
-import { Wallet as EthersWallet, hashMessage, hexlify, keccak256, Signature, SigningKey, Transaction, TypedDataEncoder, toUtf8Bytes } from 'ethers';
+import { Wallet as EthersWallet, hexlify, keccak256, Signature, SigningKey, Transaction, TypedDataEncoder, toUtf8Bytes } from 'ethers';
 import type { Hex } from 'ox/Hex';
 import type { Wallet as NativeWallet, PubkeyRecord } from 'react-native-bsim';
-import { BSIM_ACCOUNT_LIMIT, BSIM_ERROR_CANCEL } from './constants';
+import { BSIM_ERROR_CANCEL } from './constants';
 import { BSIMHardwareError } from './errors';
 import { BSIMHardwareWallet } from './index';
 
@@ -23,9 +24,8 @@ const buildPubkeyRecord = (index = 1): PubkeyRecord => ({
   key: TEST_PUBLIC_KEY.slice(2),
 });
 
-const createStubWallet = (overrides: Partial<MockWallet> = {}): MockWallet => {
-  const base: Partial<MockWallet> = {
-    runSession: jest.fn(),
+const createStubWallet = (): MockWallet => {
+  const wallet: Partial<MockWallet> = {
     verifyBpin: jest.fn().mockResolvedValue(undefined),
     exportPubkeys: jest.fn().mockResolvedValue([buildPubkeyRecord()]),
     signMessage: jest.fn().mockImplementation(async ({ hash }: { hash: Hex }) => {
@@ -36,17 +36,13 @@ const createStubWallet = (overrides: Partial<MockWallet> = {}): MockWallet => {
       };
     }),
     deriveKey: jest.fn().mockResolvedValue(undefined),
-    updateBpin: jest.fn().mockResolvedValue('ok'),
     getVersion: jest.fn().mockResolvedValue('0001'),
-    getIccid: jest.fn().mockResolvedValue('iccid'),
-    backupSeed: jest.fn().mockResolvedValue('0x1234'),
-    restoreSeed: jest.fn().mockResolvedValue('ok'),
   };
-  return { ...base, ...overrides } as MockWallet;
+  return wallet as MockWallet;
 };
 
-const createAdapter = (walletOverrides: Partial<MockWallet> = {}) => {
-  const wallet = createStubWallet(walletOverrides);
+const createAdapter = () => {
+  const wallet = createStubWallet();
   const factory = jest.fn(() => wallet);
   const adapter = new BSIMHardwareWallet({ walletFactory: factory });
   return { adapter, wallet, factory };
@@ -67,49 +63,28 @@ const buildTransactionPayload = (): Extract<SigningPayload, { payloadKind: 'tran
   },
 });
 
-const connectAndResolveAccount = async (adapter: BSIMHardwareWallet) => {
+const connectSigner = async (adapter: BSIMHardwareWallet) => {
   await adapter.connect();
-  const accounts = await adapter.listAccounts(NetworkType.Ethereum);
-  const account = accounts[0];
-  if (!account) throw new Error('Missing test account');
-  return account;
+  const signer = await adapter.getSigner(TEST_ADDRESS.toLowerCase(), NetworkType.Ethereum);
+  if (!signer) throw new Error('Missing test account');
+  return signer;
 };
 
 const signWithAdapter = async (adapter: BSIMHardwareWallet, payload: SigningPayload): Promise<HardwareSignResult> => {
-  const account = await connectAndResolveAccount(adapter);
-  return adapter.sign({
-    derivationPath: account.derivationPath ?? "m/44'/503'/0'/0/0",
-    chainType: NetworkType.Ethereum,
-    payload,
-  });
+  const signer = await connectSigner(adapter);
+  return signer.signWithHardware({ payload });
 };
 
 describe('BSIMHardwareWallet', () => {
-  it('connects and enumerates hardware accounts', async () => {
-    const { adapter, wallet } = createAdapter();
-    await adapter.connect();
-    expect(await adapter.isConnected()).toBe(true);
-
-    const accounts = await adapter.listAccounts(NetworkType.Ethereum);
-    expect(accounts).toHaveLength(1);
-    expect(accounts[0].address).toEqual(TEST_ADDRESS);
-    expect(wallet.exportPubkeys).toHaveBeenCalledTimes(1);
-  });
-
-  it('throws when using unsupported chain', async () => {
-    const { adapter } = createAdapter();
-    await adapter.connect();
-    await expect(adapter.listAccounts(NetworkType.Conflux)).rejects.toThrow('BSIM adapter only supports Ethereum-compatible chains');
-  });
-
-  it('prevents access before calling connect', async () => {
-    const { adapter } = createAdapter();
-    await expect(adapter.listAccounts(NetworkType.Ethereum)).rejects.toThrow('BSIM wallet has not been connected.');
-  });
-
   it('signs Ethereum transactions identical to software wallet', async () => {
     const { adapter } = createAdapter();
     const payload = buildTransactionPayload();
+    payload.unsignedTx = {
+      ...payload.unsignedTx,
+      type: 1,
+      gasLimit: '0x7530',
+      accessList: [{ address: TEST_ADDRESS, storageKeys: [`0x${'00'.repeat(32)}`] }],
+    };
     const hardwareResult = await signWithAdapter(adapter, payload);
     assertRawTransaction(hardwareResult);
     const unsignedTx = Transaction.from({ ...payload.unsignedTx, from: undefined });
@@ -139,6 +114,7 @@ describe('BSIMHardwareWallet', () => {
     const expected = await new EthersWallet(TEST_PRIVATE_KEY).signMessage(message);
     expect(serialized).toEqual(expected);
   });
+
   it('signs typed data using EIP-712 flow', async () => {
     const { adapter } = createAdapter();
     const domain = { name: 'Mail', version: '1', chainId: 1, verifyingContract: TEST_ADDRESS };
@@ -150,6 +126,7 @@ describe('BSIMHardwareWallet', () => {
         { name: 'verifyingContract', type: 'address' },
       ],
       Mail: [{ name: 'contents', type: 'string' }],
+      Group: [{ name: 'name', type: 'string' }],
     };
     const message = { contents: 'Hello World' };
     const digest = TypedDataEncoder.hash(domain, { Mail: types.Mail }, message);
@@ -157,6 +134,7 @@ describe('BSIMHardwareWallet', () => {
       payloadKind: 'message',
       messageKind: 'typedData',
       chainType: NetworkType.Ethereum,
+      primaryType: 'Mail',
       domain,
       types,
       message,
@@ -166,60 +144,69 @@ describe('BSIMHardwareWallet', () => {
     expect(result.signature).toEqual(expected);
   });
 
-  it('normalizes hardware indexes while preserving derivation paths', async () => {
-    const exportPubkeys = jest.fn().mockResolvedValue([buildPubkeyRecord(0), buildPubkeyRecord(2), buildPubkeyRecord(5)]);
-    const { adapter } = createAdapter({ exportPubkeys });
-    await adapter.connect();
+  it('signs with the card slot matching the address, independent of the account list index', async () => {
+    const { adapter, wallet } = createAdapter();
+    wallet.exportPubkeys.mockResolvedValue([
+      buildPubkeyRecord(7),
+      buildPubkeyRecord(0),
+      { ...buildPubkeyRecord(3), coinType: 503 },
+      { ...buildPubkeyRecord(2), key: MOCK_HARDWARE_PUBLIC_KEY.slice(2) },
+    ]);
+    const signer = await connectSigner(adapter);
     const accounts = await adapter.listAccounts(NetworkType.Ethereum);
-    expect(accounts).toHaveLength(2);
     expect(accounts.map((account) => account.index)).toEqual([0, 1]);
-    expect(accounts[0]?.derivationPath?.endsWith('/2')).toBe(true);
-    expect(accounts[1]?.derivationPath?.endsWith('/5')).toBe(true);
+    expect(accounts[1].address).toBe(TEST_ADDRESS);
+    expect(await adapter.deriveAccount(1, NetworkType.Ethereum)).toEqual(accounts[1]);
+    expect(wallet.deriveKey).not.toHaveBeenCalled();
+
+    await signer.signWithHardware({ payload: buildTransactionPayload() });
+    expect(wallet.signMessage).toHaveBeenCalledWith(expect.objectContaining({ coinType: EVM_COIN_TYPE, index: 7 }));
   });
 
-  it('uses real hardware slot index when signing', async () => {
-    const targetIndex = 7;
-    const exportPubkeys = jest.fn().mockResolvedValue([buildPubkeyRecord(targetIndex)]);
-    const signMessage = jest.fn().mockImplementation(async ({ index, hash }: { index: number; hash: Hex }) => {
-      const signature = TEST_SIGNING_KEY.sign(hash);
-      expect(index).toBe(targetIndex);
-      return { r: signature.r.slice(2).toUpperCase(), s: signature.s.slice(2).toUpperCase() };
-    });
-    const { adapter, wallet } = createAdapter({ exportPubkeys, signMessage });
-    await signWithAdapter(adapter, buildTransactionPayload());
-    expect(wallet.signMessage).toHaveBeenCalled();
-  });
-
-  it('aborts signing when signal is cancelled', async () => {
-    const signMessage = jest.fn<ReturnType<MockWallet['signMessage']>, Parameters<MockWallet['signMessage']>>(() => new Promise(() => {}));
-    const { adapter } = createAdapter({ signMessage });
+  it('refuses missing or ambiguous keys without deriving a new account', async () => {
+    const { adapter, wallet } = createAdapter();
     await adapter.connect();
-    const accounts = await adapter.listAccounts(NetworkType.Ethereum);
-    const account = accounts[0];
-    if (!account) throw new Error('Missing account');
-    const controller = new AbortController();
-    const signing = adapter.sign({
-      derivationPath: account.derivationPath ?? "m/44'/60'/0'/0/1",
-      chainType: NetworkType.Ethereum,
-      payload: buildTransactionPayload(),
-      signal: controller.signal,
+    wallet.exportPubkeys.mockResolvedValueOnce([{ ...buildPubkeyRecord(1), key: MOCK_HARDWARE_PUBLIC_KEY.slice(2) }]);
+    expect(await adapter.getSigner(TEST_ADDRESS, NetworkType.Ethereum)).toBeNull();
+
+    wallet.exportPubkeys.mockResolvedValueOnce([buildPubkeyRecord(2), buildPubkeyRecord(7)]);
+    expect(await adapter.getSigner(TEST_ADDRESS, NetworkType.Ethereum)).toBeNull();
+    expect(wallet.deriveKey).not.toHaveBeenCalled();
+    expect(wallet.verifyBpin).not.toHaveBeenCalled();
+  });
+
+  it('cancels signing before BPIN if the card changes during the readiness check', async () => {
+    const { adapter, wallet, factory } = createAdapter();
+    const signer = await connectSigner(adapter);
+    const otherCard = createStubWallet();
+    factory.mockReturnValueOnce(otherCard);
+    wallet.getVersion.mockImplementationOnce(async () => {
+      await adapter.connect({ transport: 'ble', deviceIdentifier: 'another-card' });
+      return '0001';
     });
-    controller.abort();
-    await expect(signing).rejects.toMatchObject({ code: BSIM_ERROR_CANCEL });
+
+    await expect(signer.signWithHardware({ payload: buildTransactionPayload() })).rejects.toMatchObject({ code: BSIM_ERROR_CANCEL });
+    expect(otherCard.verifyBpin).not.toHaveBeenCalled();
+    expect(otherCard.signMessage).not.toHaveBeenCalled();
+  });
+
+  it('ignores a signature returned after cancellation', async () => {
+    const { adapter, wallet } = createAdapter();
+    const signer = await connectSigner(adapter);
+    const controller = new AbortController();
+    wallet.signMessage.mockImplementationOnce(async ({ hash }) => {
+      controller.abort();
+      return TEST_SIGNING_KEY.sign(hash);
+    });
+
+    await expect(signer.signWithHardware({ payload: buildTransactionPayload(), signal: controller.signal })).rejects.toMatchObject({ code: BSIM_ERROR_CANCEL });
   });
 
   it('propagates cancel errors without retrying signMessage', async () => {
-    const cancelError = new BSIMHardwareError(BSIM_ERROR_CANCEL, 'User cancelled');
-    const signMessage = jest.fn().mockRejectedValue(cancelError);
-    const { adapter, wallet } = createAdapter({ signMessage });
+    const { adapter, wallet } = createAdapter();
+    wallet.signMessage.mockRejectedValue(new BSIMHardwareError(BSIM_ERROR_CANCEL, 'User cancelled'));
     await expect(signWithAdapter(adapter, buildTransactionPayload())).rejects.toMatchObject({ code: BSIM_ERROR_CANCEL });
     expect(wallet.signMessage).toHaveBeenCalledTimes(1);
-  });
-
-  it('throws when deriving accounts beyond the hardware limit', async () => {
-    const { adapter } = createAdapter();
-    await adapter.connect();
-    await expect(adapter.deriveAccount(BSIM_ACCOUNT_LIMIT, NetworkType.Ethereum)).rejects.toMatchObject({ code: 'ACCOUNT_LIMIT' });
   });
 });
 

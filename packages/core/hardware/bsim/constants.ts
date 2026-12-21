@@ -1,15 +1,6 @@
 import { CARD_ERROR_MESSAGES, COIN_TYPE_CONFIG, CoinTypes } from 'react-native-bsim';
 
-/**
- * EVM coin type constant for BIP-44 derivation path (coin type 60)
- */
 export const EVM_COIN_TYPE = COIN_TYPE_CONFIG[CoinTypes.ETHEREUM].index;
-
-/**
- * Default BIP-44 derivation path prefix for Ethereum accounts
- * Format: m/44'/60'/0'/0
- */
-export const DEFAULT_DERIVATION_PREFIX = `m/44'/${COIN_TYPE_CONFIG[CoinTypes.ETHEREUM].index}'/0'/0`;
 
 /**
  * Regex pattern to validate hexadecimal strings

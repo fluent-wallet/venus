@@ -8,7 +8,7 @@ export const CORE_IDENTIFIERS = {
   CRYPTO_TOOL: Symbol.for('CORE_IDENTIFIERS.CRYPTO_TOOL'),
 
   AUTH: Symbol.for('CORE_IDENTIFIERS.AUTH'),
-  EXTERNAL_REQUESTS: Symbol.for('CORE_IDENTIFIERS.EXTERNAL_REQUESTS'),
+  APPROVALS: Symbol.for('CORE_IDENTIFIERS.APPROVALS'),
 } as const;
 
 export type CoreIdentifier = (typeof CORE_IDENTIFIERS)[keyof typeof CORE_IDENTIFIERS];

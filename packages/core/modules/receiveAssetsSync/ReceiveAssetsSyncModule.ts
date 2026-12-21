@@ -3,6 +3,7 @@ import type { Database } from '@core/database';
 import { CORE_IDENTIFIERS } from '@core/di';
 import type { RuntimeModule } from '@core/runtime/types';
 import { AccountService } from '@core/services/account';
+import { AddressService } from '@core/services/address';
 import { NetworkService } from '@core/services/network';
 import type { CoreEventMap, EventBus } from '../eventBus';
 import { EVENT_BUS_MODULE_ID, RECEIVE_ASSETS_SYNC_MODULE_ID, SERVICES_MODULE_ID } from '../ids';
@@ -27,6 +28,7 @@ export const ReceiveAssetsSyncModule: RuntimeModule = {
         db,
         chainRegistry,
         accountService,
+        addressService: container.get(AddressService),
         networkService,
         eventBus,
         now: context.now,

@@ -2,17 +2,9 @@ import type { IAccount } from '@core/services/account/types';
 import type { IAsset } from '@core/services/asset/types';
 import type { INetwork } from '@core/services/network/types';
 import type { HardwareOperationError } from '@core/types';
+import type { ActiveApproval } from '../approvals/types';
+import type { AssetsSyncErrorSnapshot, AssetsSyncKey, AssetsSyncReason } from '../assetsSync/types';
 import type { AuthReason } from '../auth/reasons';
-import type { ExternalRequestSnapshot } from '../externalRequests/types';
-
-type AssetsSyncKey = { addressId: string; networkId: string };
-type AssetsSyncReason = 'manual' | 'poll' | 'start';
-
-type AssetsSyncErrorSnapshot = {
-  code: string;
-  message: string;
-  context?: Record<string, unknown>;
-};
 
 type AssetsSyncEventBase = {
   key: AssetsSyncKey;
@@ -26,7 +18,19 @@ type AssetsSyncSnapshot = {
 
 export type CoreEventMap = {
   'account/current-changed': { account: IAccount };
+  'account/removed': { accountIds: string[]; connectionKeys: string[] };
   'network/current-changed': { network: INetwork };
+  'network/endpoint-changed': { network: INetwork };
+  'site-connection/changed': { origin: string | null } & (
+    | { disconnected: true }
+    | {
+        disconnected: false;
+        accountChanged: boolean;
+        networkChanged: boolean;
+        addressChanged: boolean;
+        network: Pick<INetwork, 'networkType' | 'caip2ChainId'>;
+      }
+  );
 
   'signature/changed': {
     addressId: string;
@@ -47,6 +51,7 @@ export type CoreEventMap = {
     timestampMs: number;
   };
 
+  'assets/added': null;
   'assets-sync/started': AssetsSyncEventBase;
   'assets-sync/updated': AssetsSyncEventBase & {
     updatedCount: number;
@@ -62,10 +67,10 @@ export type CoreEventMap = {
   };
 
   'auth/credential-requested': { requestId: string; kind: 'password' | 'biometrics'; reason?: AuthReason };
-  'external-requests/requested': { requestId: string; request: ExternalRequestSnapshot };
+  'approvals/changed': { current: ActiveApproval | null };
 
   'wallet-connect/sessions-changed': {
-    reason: 'init' | 'session_delete' | 'disconnect' | 'approve';
+    reason: 'init' | 'session_delete' | 'disconnect' | 'approve' | 'update';
     topic?: string;
   };
 

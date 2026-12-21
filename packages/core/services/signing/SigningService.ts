@@ -1,6 +1,9 @@
+import { ChainRegistry } from '@core/chains';
+import { hashTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { Address } from '@core/database/models/Address';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
@@ -12,10 +15,10 @@ import { AUTH_REASON, type AuthReason } from '@core/modules/auth/reasons';
 import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { EvmSignMessageParameters, EvmSignTypedDataParameters } from '@core/services/transaction/dappTypes';
 import { VaultService } from '@core/services/vault';
-import { HardwareSigner, SoftwareSigner } from '@core/signers';
-import type { HardwareOperationError, ISigner } from '@core/types';
+import { SoftwareSigner } from '@core/signers';
+import type { HardwareOperationError, IHardwareSigner, ISigner } from '@core/types';
 import { NetworkType } from '@core/utils/consts';
-import { getBytes, hexlify, Signature, toUtf8Bytes, Wallet } from 'ethers';
+import { getBytes, hexlify, Signature, SigningKey, toUtf8Bytes, Wallet } from 'ethers';
 import { inject, injectable, optional } from 'inversify';
 
 const isHardwareErrorWithCode = (error: unknown): error is { code: string } => {
@@ -33,6 +36,9 @@ export class SigningService {
   @inject(HardwareWalletRegistry)
   private readonly hardwareRegistry!: HardwareWalletRegistry;
 
+  @inject(ChainRegistry)
+  private readonly chainRegistry!: ChainRegistry;
+
   @inject(CORE_IDENTIFIERS.AUTH)
   private readonly auth!: AuthService;
 
@@ -40,7 +46,7 @@ export class SigningService {
   @optional()
   private readonly eventBus?: EventBus<CoreEventMap>;
 
-  async getSigner(accountId: string, addressId: string, options: { reason?: AuthReason; signal?: AbortSignal } = {}): Promise<ISigner> {
+  async getSigner(accountId: string, addressId: string, options: { reason?: AuthReason } = {}): Promise<ISigner> {
     const account = await this.findAccount(accountId);
     const address = await this.findAddress(addressId);
     this.assertOwnership(account, address);
@@ -49,7 +55,7 @@ export class SigningService {
     const vault = await accountGroup.vault.fetch();
 
     if (vault.type === VaultType.BSIM) {
-      return this.resolveHardwareSigner(account, address, vault.hardwareDeviceId ?? undefined, options.signal);
+      return this.resolveHardwareSigner(address, vault.hardwareDeviceId ?? undefined);
     }
     if (vault.type === VaultType.HierarchicalDeterministic || vault.type === VaultType.PrivateKey) {
       const password = await this.auth.getPassword({ reason: options.reason ?? AUTH_REASON.SIGN_TX });
@@ -60,12 +66,12 @@ export class SigningService {
     throw new Error(`Vault type ${vault.type} does not support signing via SigningService.`);
   }
 
-  async signPersonalMessage(params: { accountId: string; addressId: string; request: EvmSignMessageParameters; signal?: AbortSignal }): Promise<string> {
+  async signPersonalMessage(params: { accountId: string; addressId: string; request: EvmSignMessageParameters; signer?: ISigner }): Promise<string> {
     const address = await this.findAddress(params.addressId);
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
 
     if (!network) {
-      throw new Error('Address has no associated network.');
+      throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
     }
 
     if (network.networkType !== NetworkType.Ethereum) {
@@ -76,7 +82,7 @@ export class SigningService {
       });
     }
 
-    const expectedFrom = address.hex.toLowerCase();
+    const expectedFrom = address.address.toLowerCase();
     if (params.request.from.toLowerCase() !== expectedFrom) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -85,22 +91,20 @@ export class SigningService {
       });
     }
 
-    const signer = await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_PERSONAL_MESSAGE, signal: params.signal });
+    const signer = params.signer ?? (await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_PERSONAL_MESSAGE }));
 
-    const input = typeof params.request.message === 'string' ? params.request.message : params.request.message.raw;
-    const isHexBytes = input.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(input);
-
-    const messageBytes = isHexBytes ? getBytes(input) : toUtf8Bytes(input);
+    const { message } = params.request;
+    const messageBytes = typeof message === 'string' ? toUtf8Bytes(message) : getBytes(message.raw);
     const messageHex = hexlify(messageBytes);
 
-    if (signer.type === 'software') {
-      const wallet = new Wallet(signer.getPrivateKey());
-      return wallet.signMessage(messageBytes);
-    }
-
-    const requestId = this.createRequestId();
-
+    let requestId: string | undefined;
     try {
+      if (signer.type === 'software') {
+        const wallet = new Wallet(signer.getPrivateKey());
+        return await wallet.signMessage(messageBytes);
+      }
+
+      requestId = this.createRequestId();
       this.eventBus?.emit('hardware-sign/started', {
         requestId,
         accountId: params.accountId,
@@ -109,15 +113,12 @@ export class SigningService {
       });
 
       const result = await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: signer.getChainType(),
         payload: {
           payloadKind: 'message',
           messageKind: 'personal',
-          chainType: signer.getChainType(),
+          chainType: network.networkType,
           message: messageHex,
         },
-        signal: params.signal,
       });
 
       if (result.resultType === 'typedSignature') {
@@ -129,14 +130,7 @@ export class SigningService {
 
       throw new Error(`Unsupported hardware resultType: ${String(result.resultType)}`);
     } catch (error) {
-      if (params.signal?.aborted) {
-        this.eventBus?.emit('hardware-sign/aborted', {
-          requestId,
-          accountId: params.accountId,
-          addressId: params.addressId,
-          networkId: network.id,
-        });
-      } else {
+      if (requestId) {
         this.eventBus?.emit('hardware-sign/failed', {
           requestId,
           accountId: params.accountId,
@@ -146,7 +140,7 @@ export class SigningService {
         });
       }
 
-      if (isHardwareErrorWithCode(error)) {
+      if (signer.type === 'hardware' && isHardwareErrorWithCode(error)) {
         throw error;
       }
       if (error instanceof CoreError) throw error;
@@ -159,12 +153,12 @@ export class SigningService {
     }
   }
 
-  async signTypedDataV4(params: { accountId: string; addressId: string; request: EvmSignTypedDataParameters; signal?: AbortSignal }): Promise<string> {
+  async signTypedDataV4(params: { accountId: string; addressId: string; request: EvmSignTypedDataParameters; signer?: ISigner }): Promise<string> {
     const address = await this.findAddress(params.addressId);
-    const network = await address.network.fetch();
+    const network = await findNetworkByCaip2ChainId(this.database, address.caip2ChainId);
 
     if (!network) {
-      throw new Error('Address has no associated network.');
+      throw new Error(`Chain ${address.caip2ChainId} is not configured.`);
     }
 
     if (network.networkType !== NetworkType.Ethereum) {
@@ -175,7 +169,7 @@ export class SigningService {
       });
     }
 
-    const expectedFrom = address.hex.toLowerCase();
+    const expectedFrom = address.address.toLowerCase();
     if (params.request.from.toLowerCase() !== expectedFrom) {
       throw new CoreError({
         code: TX_SIGN_ADDRESS_MISMATCH,
@@ -184,18 +178,16 @@ export class SigningService {
       });
     }
 
-    const signer = await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_TYPED_DATA_V4, signal: params.signal });
-    // ethers signTypedData expects "types" WITHOUT EIP712Domain (it is derived from domain internally).
-    const { EIP712Domain: _ignored, ...types } = params.request.typedData.types;
+    const digest = hashTypedDataV4(params.request.typedData);
+    const signer = params.signer ?? (await this.getSigner(params.accountId, params.addressId, { reason: AUTH_REASON.SIGN_TYPED_DATA_V4 }));
 
-    if (signer.type === 'software') {
-      const wallet = new Wallet(signer.getPrivateKey());
-      return wallet.signTypedData(params.request.typedData.domain, types, params.request.typedData.message);
-    }
-
-    const requestId = this.createRequestId();
-
+    let requestId: string | undefined;
     try {
+      if (signer.type === 'software') {
+        return new SigningKey(signer.getPrivateKey()).sign(digest).serialized;
+      }
+
+      requestId = this.createRequestId();
       this.eventBus?.emit('hardware-sign/started', {
         requestId,
         accountId: params.accountId,
@@ -204,17 +196,12 @@ export class SigningService {
       });
 
       const result = await signer.signWithHardware({
-        derivationPath: signer.getDerivationPath(),
-        chainType: signer.getChainType(),
         payload: {
+          ...params.request.typedData,
           payloadKind: 'message',
           messageKind: 'typedData',
-          chainType: signer.getChainType(),
-          domain: params.request.typedData.domain,
-          types,
-          message: params.request.typedData.message,
+          chainType: network.networkType,
         },
-        signal: params.signal,
       });
 
       if (result.resultType === 'typedSignature') {
@@ -226,14 +213,7 @@ export class SigningService {
 
       throw new Error(`Unsupported hardware resultType: ${String(result.resultType)}`);
     } catch (error) {
-      if (params.signal?.aborted) {
-        this.eventBus?.emit('hardware-sign/aborted', {
-          requestId,
-          accountId: params.accountId,
-          addressId: params.addressId,
-          networkId: network.id,
-        });
-      } else {
+      if (requestId) {
         this.eventBus?.emit('hardware-sign/failed', {
           requestId,
           accountId: params.accountId,
@@ -244,7 +224,7 @@ export class SigningService {
       }
 
       // Preserve legacy BSIM UX: bubble up hardware errors (with error code) so UI can route/handle them (e.g. hardware unavailable / cancel).
-      if (isHardwareErrorWithCode(error)) {
+      if (signer.type === 'hardware' && isHardwareErrorWithCode(error)) {
         throw error;
       }
       if (error instanceof CoreError) throw error;
@@ -278,33 +258,26 @@ export class SigningService {
     }
   }
 
-  private async resolveHardwareSigner(account: Account, address: Address, hardwareId: string | undefined, signal?: AbortSignal): Promise<HardwareSigner> {
+  private async resolveHardwareSigner(address: Address, hardwareId: string | undefined): Promise<IHardwareSigner> {
     const adapter = this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM, hardwareId) ?? this.hardwareRegistry.get(HARDWARE_WALLET_TYPES.BSIM);
     if (!adapter) {
       throw new Error('No BSIM hardware wallet adapter is registered.');
     }
 
-    const network = await address.network.fetch();
-    if (!network) {
-      throw new Error('Address has no associated network.');
+    const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
+    if (!chain) throw new Error(`Chain ${address.caip2ChainId} is not registered.`);
+
+    await adapter.connect({ deviceIdentifier: hardwareId });
+    const signer = await adapter.getSigner(address.address, chain.networkType);
+    if (!signer) {
+      throw new CoreError({
+        code: TX_SIGN_ADDRESS_MISMATCH,
+        message: 'Hardware key does not control the selected address.',
+        context: { addressId: address.id, caip2ChainId: address.caip2ChainId },
+      });
     }
 
-    await adapter.connect({ deviceIdentifier: hardwareId, signal });
-
-    const hardwareAccount = await adapter.deriveAccount(account.index, network.networkType);
-    if (!hardwareAccount.derivationPath) {
-      throw new Error('Hardware account derivation path is missing.');
-    }
-
-    if (hardwareAccount.chainType !== network.networkType) {
-      throw new Error('Hardware account chain mismatch.');
-    }
-
-    return new HardwareSigner({
-      wallet: adapter,
-      derivationPath: hardwareAccount.derivationPath,
-      chainType: hardwareAccount.chainType,
-    });
+    return signer;
   }
 
   private createRequestId(): string {

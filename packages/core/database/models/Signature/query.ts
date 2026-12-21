@@ -4,7 +4,7 @@ import database from '../..';
 import { createModel, type ModelFields } from '../../helper/modelHelper';
 import TableName from '../../TableName';
 import type { Signature } from '.';
-import { SignatureFilterOption } from './type';
+import { SignatureFilterOption, SignType } from './type';
 
 export type SignatureParams = Omit<ModelFields<Signature>, 'createdAt'>;
 export function createSignature(params: SignatureParams, prepareCreate?: true) {
@@ -41,8 +41,10 @@ export const querySignatureRecords = (
   if (skip) {
     query.push(Q.skip(skip));
   }
-  if (filter !== SignatureFilterOption.All) {
-    query.push(Q.where('tx_id', filter === SignatureFilterOption.Transactions ? Q.notEq(null) : Q.eq(null)));
+  if (filter === SignatureFilterOption.Transactions) {
+    query.push(Q.where('sign_type', SignType.TX));
+  } else if (filter === SignatureFilterOption.Message) {
+    query.push(Q.where('sign_type', Q.notEq(SignType.TX)));
   }
   return database.get<Signature>(TableName.Signature).query(...query);
 };
@@ -56,8 +58,8 @@ export const observeSignatureRecords = (
 ) =>
   querySignatureRecords(addressId, {
     ...params,
-    sortBy: ['block_number', 'created_at'],
-  }).observeWithColumns(['block_number']);
+    sortBy: ['created_at', 'id'],
+  }).observeWithColumns(['tx_id']);
 
 export const observeSignatureRecordsCount = (addressId: string, filter?: SignatureFilterOption) =>
   querySignatureRecords(addressId, {

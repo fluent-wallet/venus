@@ -3,7 +3,7 @@ import Text from '@components/Text';
 import { AccountItemView } from '@modules/AccountsList';
 import { styles as noneStyles } from '@modules/AssetsList/TokensList/ReceiveFunds';
 import { useTheme } from '@react-navigation/native';
-import { useAccounts } from '@service/account';
+import { useAccountsWithAddresses } from '@service/account';
 import { useRecentlyAddressesOfCurrentAddress } from '@service/transaction';
 import { Image } from 'expo-image';
 import type React from 'react';
@@ -17,7 +17,7 @@ const RecentlyList: React.FC<{
   const { colors } = useTheme();
   const { t } = useTranslation();
 
-  const { data: accounts = [] } = useAccounts();
+  const { data: accounts = [] } = useAccountsWithAddresses();
   const { data: recentlyAddresses = [] } = useRecentlyAddressesOfCurrentAddress();
 
   const nicknameByAddress = useMemo(() => {

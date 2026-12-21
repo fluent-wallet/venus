@@ -39,6 +39,7 @@ export const Networks = {
     endpoint: 'https://main.confluxrpc.com/1BvViQet4km8KPALkc6Pa9',
     networkType: NetworkType.Conflux,
     chainId: '0x405',
+    caip2ChainId: 'conflux:cfx',
     netId: 1029,
     selected: false,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Conflux.svg',
@@ -46,7 +47,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Mainnet,
     gasBuffer: 1,
-    hdPathIndex: 0,
     nativeAsset: {
       name: 'Conflux',
       symbol: 'CFX',
@@ -60,6 +60,7 @@ export const Networks = {
     endpoint: 'https://evm.confluxrpc.com/1BvViQet4km8KPALkc6Pa9',
     networkType: NetworkType.Ethereum,
     chainId: '0x406',
+    caip2ChainId: 'eip155:1030',
     netId: 1030,
     selected: true,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Conflux.svg',
@@ -67,7 +68,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Mainnet,
     gasBuffer: 1,
-    hdPathIndex: 1,
     multicallContractAddress: '0x9f208d7226f05b4f43d0d36eb21d8545c3143685',
     nativeAsset: {
       name: 'Conflux',
@@ -82,6 +82,7 @@ export const Networks = {
     endpoint: 'https://test.confluxrpc.com/1BvViQet4km8KPALkc6Pa9',
     networkType: NetworkType.Conflux,
     chainId: '0x1',
+    caip2ChainId: 'conflux:cfxtest',
     netId: 1,
     selected: false,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Conflux.svg',
@@ -89,7 +90,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Testnet,
     gasBuffer: 1,
-    hdPathIndex: 0,
     nativeAsset: {
       name: 'Conflux',
       symbol: 'CFX',
@@ -103,6 +103,7 @@ export const Networks = {
     endpoint: 'https://evmtestnet.confluxrpc.com/1BvViQet4km8KPALkc6Pa9',
     networkType: NetworkType.Ethereum,
     chainId: '0x47',
+    caip2ChainId: 'eip155:71',
     netId: 71,
     selected: false,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Conflux.svg',
@@ -110,7 +111,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Testnet,
     gasBuffer: 1,
-    hdPathIndex: 1,
     multicallContractAddress: '0xd59149a01f910c3c448e41718134baeae55fa784',
     configContractAddress: '0xda7b3890a4196330216a749a410e14a316c87489',
     nativeAsset: {
@@ -126,6 +126,7 @@ export const Networks = {
     endpoint: 'https://mainnet.infura.io/v3/b6bf7d3508c941499b10025c0776eaf8',
     networkType: NetworkType.Ethereum,
     chainId: '0x1',
+    caip2ChainId: 'eip155:1',
     netId: 1,
     selected: false,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Ethereum.svg',
@@ -133,7 +134,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Mainnet,
     gasBuffer: 1.5,
-    hdPathIndex: 1,
     multicallContractAddress: '0x5ba1e12693dc8f9c48aad8770482f4739beed696',
     nativeAsset: {
       name: 'Ether',
@@ -147,6 +147,7 @@ export const Networks = {
     endpoint: 'https://sepolia.infura.io/v3/b6bf7d3508c941499b10025c0776eaf8',
     networkType: NetworkType.Ethereum,
     chainId: '0xaa36a7',
+    caip2ChainId: 'eip155:11155111',
     netId: 11155111,
     selected: false,
     icon: 'https://cdn.jsdelivr.net/gh/Conflux-Chain/helios@dev/packages/built-in-network-icons/Ethereum.svg',
@@ -154,7 +155,6 @@ export const Networks = {
     builtin: true,
     chainType: ChainType.Testnet,
     gasBuffer: 1.5,
-    hdPathIndex: 1,
     multicallContractAddress: '0x25Eef291876194AeFAd0D60Dff89e268b90754Bb',
     nativeAsset: {
       name: 'Ether',
@@ -175,7 +175,6 @@ export const Networks = {
   //   builtin: false,
   //   chainType: ChainType.Testnet,
   //   gasBuffer: 1,
-  //   hdPathIndex: 1,
   //   nativeAsset: {
   //     name: 'Conflux',
   //     symbol: 'CFX',
@@ -195,7 +194,6 @@ export const Networks = {
   //   builtin: false,
   //   chainType: ChainType.Testnet,
   //   gasBuffer: 1,
-  //   hdPathIndex: 0,
   //   nativeAsset: {
   //     name: 'Conflux',
   //     symbol: 'CFX',

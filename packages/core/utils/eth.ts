@@ -1,4 +1,4 @@
-import { CHAIN_RPC_ERROR_RESPONSE, CoreError } from '@core/errors';
+import { NodeRpcError } from '@core/rpc/NodeRpcError';
 
 // shouldDiscard means should stop tracking this tx
 // error from geth txpool error
@@ -44,8 +44,8 @@ export enum ProcessErrorType {
 }
 
 export const processError = (err: unknown): { errorType: ProcessErrorType; shouldDiscard: boolean } => {
-  if (err instanceof CoreError && err.code === CHAIN_RPC_ERROR_RESPONSE) {
-    err = err.context?.rpcError ?? err;
+  if (err instanceof NodeRpcError) {
+    err = err.rpcError;
   }
   if (typeof (err as any)?.data === 'string' || typeof (err as any)?.message === 'string') {
     const errStr = (err as any).data || (err as any).message || '';

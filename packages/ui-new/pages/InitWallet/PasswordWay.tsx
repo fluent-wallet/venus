@@ -76,7 +76,7 @@ const PasswordWay: React.FC<StackScreenProps<typeof PasswordWayStackName>> = ({ 
             // Best-effort rollback; preserve the original init failure.
           }
         }
-        showMessage({ type: 'failed', message: t('initWallet.msg.failed'), description: String(err) ?? '' });
+        showMessage({ type: 'danger', message: t('initWallet.msg.failed'), description: String(err) ?? '' });
         navigation.navigate(HomeStackName);
         navigation.dispatch(CommonActions.reset({ index: 0, routes: [{ name: HomeStackName }] }));
       } finally {

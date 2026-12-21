@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { ChainRegistry } from '@core/chains';
 import { CHAIN_PROVIDER_NOT_FOUND, type CoreError } from '@core/errors';
+import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { type ChainRpcRequestOptions, type IChainRpc, NetworkType } from '@core/types';
 import { Container } from 'inversify';
 import { ChainStatusService } from './ChainStatusService';
@@ -23,24 +24,7 @@ describe('ChainStatusService', () => {
     return { rpc, requestMock };
   };
 
-  const createEvmProviderStub = (rpc: IChainRpc) => {
-    return {
-      chainId: CHAIN_ID,
-      networkType: NetworkType.Ethereum,
-      rpc,
-      deriveAddress: jest.fn(),
-      validateAddress: jest.fn(),
-      buildTransaction: jest.fn(),
-      estimateFee: jest.fn(),
-      signTransaction: jest.fn(),
-      broadcastTransaction: jest.fn(),
-      getBalance: jest.fn(),
-      call: jest.fn(),
-      getNonce: jest.fn(),
-      signMessage: jest.fn(),
-      verifyMessage: jest.fn(),
-    } as any;
-  };
+  const createProvider = (rpc: IChainRpc, networkType = NetworkType.Ethereum) => new StubChainProvider({ chainId: CHAIN_ID, networkType, rpc });
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -66,29 +50,6 @@ describe('ChainStatusService', () => {
     });
   });
 
-  it('caches within TTL and does not call rpc twice', async () => {
-    const container = new Container({ defaultScope: 'Transient' });
-    const registry = new ChainRegistry();
-
-    const { rpc } = createRpcStub(async (method) => {
-      if (method === 'eth_blockNumber') return '0x10';
-      throw new Error('unexpected method');
-    });
-
-    registry.register(createEvmProviderStub(rpc));
-
-    container.bind(ChainRegistry).toConstantValue(registry);
-    container.bind(ChainStatusService).toSelf();
-
-    const service = container.get(ChainStatusService);
-
-    await expect(service.getBlockNumber({ chainId: CHAIN_ID, networkType: NetworkType.Ethereum })).resolves.toBe(16n);
-    await expect(service.getBlockNumber({ chainId: CHAIN_ID, networkType: NetworkType.Ethereum })).resolves.toBe(16n);
-
-    expect(rpc.request).toHaveBeenCalledTimes(1);
-    expect(rpc.request).toHaveBeenCalledWith('eth_blockNumber', undefined, undefined);
-  });
-
   it('refreshes after TTL expires', async () => {
     const container = new Container({ defaultScope: 'Transient' });
     const registry = new ChainRegistry();
@@ -98,7 +59,7 @@ describe('ChainStatusService', () => {
       if (method === 'eth_blockNumber') return `0x${value.toString(16)}`;
       throw new Error('unexpected method');
     });
-    registry.register(createEvmProviderStub(rpc));
+    registry.register(createProvider(rpc));
 
     container.bind(ChainRegistry).toConstantValue(registry);
     container.bind(ChainStatusService).toSelf();
@@ -112,6 +73,7 @@ describe('ChainStatusService', () => {
     jest.advanceTimersByTime(999);
     await expect(service.getBlockNumber({ chainId: CHAIN_ID, networkType: NetworkType.Ethereum })).resolves.toBe(16n);
     expect(rpc.request).toHaveBeenCalledTimes(1);
+    expect(rpc.request).toHaveBeenCalledWith('eth_blockNumber', undefined, undefined);
 
     // after TTL
     jest.advanceTimersByTime(2);
@@ -133,7 +95,7 @@ describe('ChainStatusService', () => {
         }),
     );
 
-    registry.register(createEvmProviderStub(rpc));
+    registry.register(createProvider(rpc));
 
     container.bind(ChainRegistry).toConstantValue(registry);
     container.bind(ChainStatusService).toSelf();
@@ -150,30 +112,6 @@ describe('ChainStatusService', () => {
     await expect(p1).resolves.toBe(32n);
     await expect(p2).resolves.toBe(32n);
   });
-  it('getEpochHeight(): passes latest_state by default', async () => {
-    const container = new Container({ defaultScope: 'Transient' });
-    const registry = new ChainRegistry();
-
-    const { rpc, requestMock } = createRpcStub(async (method) => {
-      if (method === 'cfx_epochNumber') return '0x10';
-      throw new Error('unexpected method');
-    });
-
-    registry.register({
-      chainId: CHAIN_ID,
-      networkType: NetworkType.Conflux,
-      rpc,
-    } as any);
-
-    container.bind(ChainRegistry).toConstantValue(registry);
-    container.bind(ChainStatusService).toSelf();
-
-    const service = container.get(ChainStatusService);
-
-    await expect(service.getEpochHeight({ chainId: CHAIN_ID, networkType: NetworkType.Conflux })).resolves.toBe(16n);
-    expect(requestMock).toHaveBeenCalledWith('cfx_epochNumber', ['latest_state'], undefined);
-  });
-
   it('getEpochHeight(): supports custom epochTag and caches per tag', async () => {
     const container = new Container({ defaultScope: 'Transient' });
     const registry = new ChainRegistry();
@@ -185,11 +123,7 @@ describe('ChainStatusService', () => {
       throw new Error('unexpected params');
     });
 
-    registry.register({
-      chainId: CHAIN_ID,
-      networkType: NetworkType.Conflux,
-      rpc,
-    } as any);
+    registry.register(createProvider(rpc, NetworkType.Conflux));
 
     container.bind(ChainRegistry).toConstantValue(registry);
     container.bind(ChainStatusService).toSelf();
@@ -197,6 +131,7 @@ describe('ChainStatusService', () => {
     const service = container.get(ChainStatusService);
 
     await expect(service.getEpochHeight({ chainId: CHAIN_ID, networkType: NetworkType.Conflux })).resolves.toBe(16n);
+    expect(requestMock).toHaveBeenCalledWith('cfx_epochNumber', ['latest_state'], undefined);
     await expect(service.getEpochHeight({ chainId: CHAIN_ID, networkType: NetworkType.Conflux }, { epochTag: 'latest_confirmed' })).resolves.toBe(17n);
 
     // same tag hits cache

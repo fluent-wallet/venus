@@ -10,11 +10,7 @@ export type AssetsQuery = UseQueryResult<IAsset[]>;
 export type AssetsSummary = { totalValue: string; hasTokens: boolean; hasNFTs: boolean };
 export type AssetsSummaryQuery = UseQueryResult<AssetsSummary>;
 
-const tokenTypes = new Set([ASSET_TYPE.Native, ASSET_TYPE.ERC20]);
-const nftTypes = new Set([ASSET_TYPE.ERC721, ASSET_TYPE.ERC1155]);
-
 export const getAssetRootKey = () => ['asset'] as const;
-export const getAssetsByAddressRootKey = () => ['asset', 'byAddress'] as const;
 export const getAssetsByAddressKey = (addressId: string) => ['asset', 'byAddress', addressId] as const;
 
 /**
@@ -38,14 +34,7 @@ export function useAssetsOfAddress(addressId: string): AssetsQuery {
  */
 export function useAssetsOfCurrentAddress(): AssetsQuery {
   const currentAddress = useCurrentAddress();
-  const service = getAssetService();
-  const addressId = currentAddress.data?.id ?? '';
-
-  return useQuery({
-    queryKey: getAssetsByAddressKey(addressId || 'none'),
-    queryFn: () => (addressId ? service.getAssetsByAddress(addressId) : []),
-    enabled: !!addressId,
-  });
+  return useAssetsOfAddress(currentAddress.data?.id ?? '');
 }
 
 /**
@@ -70,15 +59,7 @@ export function useAssetsSummaryOfAddress(addressId: string): AssetsSummaryQuery
  */
 export function useAssetsSummaryOfCurrentAddress(): AssetsSummaryQuery {
   const currentAddress = useCurrentAddress();
-  const service = getAssetService();
-  const addressId = currentAddress.data?.id ?? '';
-
-  return useQuery({
-    queryKey: getAssetsByAddressKey(addressId || 'none'),
-    queryFn: () => (addressId ? service.getAssetsByAddress(addressId) : []),
-    enabled: !!addressId,
-    select: (assets) => summarizeAssets(assets),
-  });
+  return useAssetsSummaryOfAddress(currentAddress.data?.id ?? '');
 }
 
 /**
@@ -94,7 +75,6 @@ export function useAddCustomToken() {
     async (input: AddCustomTokenInput) => {
       const asset = await service.addCustomToken(input);
       await queryClient.invalidateQueries({ queryKey: getAssetRootKey() });
-      await queryClient.invalidateQueries({ queryKey: getAssetsByAddressKey(input.addressId) });
       return asset;
     },
     [service, queryClient],
@@ -107,9 +87,8 @@ function summarizeAssets(assets: IAsset[]): AssetsSummary {
   let hasNFTs = false;
 
   for (const asset of assets) {
-    const type = String(asset.type);
-    if (tokenTypes.has(type)) hasTokens = true;
-    if (nftTypes.has(type)) hasNFTs = true;
+    if (asset.type === ASSET_TYPE.Native || asset.type === ASSET_TYPE.ERC20) hasTokens = true;
+    if (asset.type === ASSET_TYPE.ERC721 || asset.type === ASSET_TYPE.ERC1155) hasNFTs = true;
   }
 
   return { totalValue: total.toString(), hasTokens, hasNFTs };

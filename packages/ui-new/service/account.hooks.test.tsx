@@ -2,8 +2,11 @@ import type { QueryClient } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type React from 'react';
 import {
+  getAccountAddressKey,
   getAccountRootKey,
+  getAccountsWithAddressesKey,
   getCurrentAccountKey,
+  useAccountsWithAddresses,
   useCurrentAccount,
   useCurrentAddress,
   useRemoveAccount,
@@ -11,25 +14,29 @@ import {
   useUpdateAccountNickname,
 } from './account';
 import { getAccountGroupRootKey } from './accountGroup';
-import { getAccountGroupService, getAccountService, getAuthService, getVaultService } from './core';
-import { mockAccount } from './mocks/fixtures';
+import { getAccountGroupService, getAccountService, getAddressService, getAuthService, getNetworkService, getVaultService } from './core';
+import { mockAccount, mockAddress, mockNetwork } from './mocks/fixtures';
 import { createTestQueryClient, createWrapper } from './mocks/reactQuery';
+import { getCurrentNetworkKey } from './network';
 
-const mockDisconnectByAddresses = jest.fn();
+const mockRevokeWalletConnectAccountPermissions = jest.fn();
 
 jest.mock('./core', () => ({
   getAccountService: jest.fn(),
+  getAddressService: jest.fn(),
+  getNetworkService: jest.fn(),
   getAccountGroupService: jest.fn(),
   getAuthService: jest.fn(),
   getVaultService: jest.fn(),
 }));
 
 jest.mock('./walletConnect', () => ({
-  useDisconnectWalletConnectSessionsByAddresses: () => mockDisconnectByAddresses,
+  useRevokeWalletConnectAccountPermissions: () => mockRevokeWalletConnectAccountPermissions,
 }));
 
 type AccountServiceMock = {
   getCurrentAccount: jest.Mock;
+  listAccounts: jest.Mock;
   getAccountById: jest.Mock;
   switchAccount: jest.Mock;
   updateAccountNickName: jest.Mock;
@@ -47,12 +54,14 @@ describe('account service hooks', () => {
   let accountGroupService: AccountGroupServiceMock;
   let authService: { getPassword: jest.Mock };
   let vaultService: { deleteVault: jest.Mock };
+  let addressService: { getAddressByAccountAndChain: jest.Mock; getAddressesByAccountsAndChain: jest.Mock };
 
   beforeEach(() => {
     queryClient = createTestQueryClient();
     wrapper = createWrapper(queryClient);
     service = {
       getCurrentAccount: jest.fn(),
+      listAccounts: jest.fn().mockResolvedValue([mockAccount]),
       getAccountById: jest.fn(),
       switchAccount: jest.fn().mockResolvedValue(undefined),
       updateAccountNickName: jest.fn().mockResolvedValue(undefined),
@@ -67,9 +76,15 @@ describe('account service hooks', () => {
     vaultService = {
       deleteVault: jest.fn().mockResolvedValue(undefined),
     };
-    mockDisconnectByAddresses.mockReset();
-    mockDisconnectByAddresses.mockResolvedValue(undefined);
+    addressService = {
+      getAddressByAccountAndChain: jest.fn().mockResolvedValue(mockAddress),
+      getAddressesByAccountsAndChain: jest.fn().mockResolvedValue([mockAddress]),
+    };
+    mockRevokeWalletConnectAccountPermissions.mockReset();
+    mockRevokeWalletConnectAccountPermissions.mockResolvedValue(undefined);
     (getAccountService as jest.Mock).mockReturnValue(service);
+    (getAddressService as jest.Mock).mockReturnValue(addressService);
+    (getNetworkService as jest.Mock).mockReturnValue({ getCurrentNetwork: jest.fn().mockResolvedValue(mockNetwork) });
     (getAccountGroupService as jest.Mock).mockReturnValue(accountGroupService);
     (getAuthService as jest.Mock).mockReturnValue(authService);
     (getVaultService as jest.Mock).mockReturnValue(vaultService);
@@ -83,35 +98,52 @@ describe('account service hooks', () => {
   it('useCurrentAccount caches data under getCurrentAccountKey', async () => {
     service.getCurrentAccount.mockResolvedValue(mockAccount);
 
-    const { result } = renderHook(() => useCurrentAccount(), { wrapper });
+    const { result } = renderHook(() => ({ account: useCurrentAccount(), list: useAccountsWithAddresses() }), { wrapper });
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(mockAccount);
+    await waitFor(() => expect(result.current.account.isSuccess && result.current.list.isSuccess).toBe(true));
+    expect(result.current.account.data).toEqual(mockAccount);
+    expect(result.current.list.data).toEqual([{ ...mockAccount, address: mockAddress.address, addressId: mockAddress.addressId }]);
+    expect(addressService.getAddressesByAccountsAndChain).toHaveBeenCalledWith({ accountIds: [mockAccount.id], caip2ChainId: mockNetwork.caip2ChainId });
     expect(queryClient.getQueryData(getCurrentAccountKey())).toEqual(mockAccount);
+
+    addressService.getAddressesByAccountsAndChain.mockResolvedValue([{ ...mockAddress, caip2ChainId: 'eip155:1', addressId: 'addr_eth', address: '0xdef' }]);
+    act(() => queryClient.setQueryData(getCurrentNetworkKey(), { ...mockNetwork, caip2ChainId: 'eip155:1' }));
+
+    await waitFor(() => expect(result.current.list.data?.[0].addressId).toBe('addr_eth'));
+    expect(service.listAccounts).toHaveBeenCalledTimes(1);
   });
 
-  it('useCurrentAddress derives id/value from current account', async () => {
+  it('useCurrentAddress reads the explicit account and chain and keeps their caches separate', async () => {
     service.getCurrentAccount.mockResolvedValue(mockAccount);
 
     const { result } = renderHook(() => useCurrentAddress(), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual({ id: 'addr_1', value: '0xabc' });
-  });
+    expect(addressService.getAddressByAccountAndChain).toHaveBeenCalledWith({ accountId: 'acc_1', caip2ChainId: mockNetwork.caip2ChainId });
 
-  it('useCurrentAddress returns null when account has no current address', async () => {
-    service.getCurrentAccount.mockResolvedValue({ ...mockAccount, currentAddressId: null });
+    addressService.getAddressByAccountAndChain.mockResolvedValue({ ...mockAddress, addressId: 'addr_other_chain', caip2ChainId: 'eip155:1', address: '0xdef' });
+    act(() => queryClient.setQueryData(getCurrentNetworkKey(), { ...mockNetwork, caip2ChainId: 'eip155:1' }));
 
-    const { result } = renderHook(() => useCurrentAddress(), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual({ id: 'addr_other_chain', value: '0xdef' }));
+    expect(queryClient.getQueryData(getAccountAddressKey('acc_1', mockNetwork.caip2ChainId))).toEqual(mockAddress);
+    expect(queryClient.getQueryData(getCurrentAccountKey())).toEqual(mockAccount);
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toBeNull();
+    addressService.getAddressByAccountAndChain.mockResolvedValue(null);
+    act(() => queryClient.setQueryData(getCurrentNetworkKey(), { ...mockNetwork, caip2ChainId: 'eip155:999' }));
+
+    await waitFor(() => expect(result.current.data).toBeNull());
+    expect(queryClient.getQueryData(getAccountAddressKey('acc_1', mockNetwork.caip2ChainId))).toEqual(mockAddress);
   });
 
   it('useSwitchAccount updates current account cache and only refetches inactive account queries', async () => {
-    const targetAccount = { ...mockAccount, id: 'acc_2', nickname: 'Secondary', address: '0xdef', currentAddressId: 'addr_2', selected: false };
+    const targetAccount = { ...mockAccount, id: 'acc_2', nickname: 'Secondary', selected: false };
     const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
     service.getAccountById.mockResolvedValue(targetAccount);
+    queryClient.setQueryData(getAccountsWithAddressesKey(false, mockNetwork.caip2ChainId), [
+      { ...mockAccount, address: '0xabc', addressId: 'addr_1' },
+      { ...targetAccount, address: '0xdef', addressId: 'addr_2' },
+    ]);
     const { result } = renderHook(() => useSwitchAccount(), { wrapper });
 
     await act(async () => {
@@ -121,6 +153,10 @@ describe('account service hooks', () => {
     expect(service.getAccountById).toHaveBeenCalledWith('acc_2');
     expect(service.switchAccount).toHaveBeenCalledWith('acc_2');
     expect(queryClient.getQueryData(getCurrentAccountKey())).toEqual({ ...targetAccount, selected: true });
+    expect(queryClient.getQueryData(getAccountsWithAddressesKey(false, mockNetwork.caip2ChainId))).toEqual([
+      { ...mockAccount, address: '0xabc', addressId: 'addr_1', selected: false },
+      { ...targetAccount, address: '0xdef', addressId: 'addr_2', selected: true },
+    ]);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountRootKey(), refetchType: 'inactive' });
   });
 
@@ -153,7 +189,7 @@ describe('account service hooks', () => {
     expect(service.getAccountById).toHaveBeenCalledWith('acc_1');
     expect(accountGroupService.getGroup).toHaveBeenCalledWith('group_1', { includeHidden: true });
     expect(service.setAccountHidden).toHaveBeenCalledWith('acc_1', true);
-    expect(mockDisconnectByAddresses).toHaveBeenCalledWith(['0xabc']);
+    expect(mockRevokeWalletConnectAccountPermissions).toHaveBeenCalledWith(['acc_1']);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountRootKey() });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAccountGroupRootKey() });
     expect(vaultService.deleteVault).not.toHaveBeenCalled();
@@ -186,7 +222,7 @@ describe('account service hooks', () => {
       vaultId: 'vault_1',
       isGroup: true,
     });
-    mockDisconnectByAddresses.mockRejectedValue(new Error('disconnect failed'));
+    mockRevokeWalletConnectAccountPermissions.mockRejectedValue(new Error('disconnect failed'));
     const { result } = renderHook(() => useRemoveAccount(), { wrapper });
 
     await act(async () => {

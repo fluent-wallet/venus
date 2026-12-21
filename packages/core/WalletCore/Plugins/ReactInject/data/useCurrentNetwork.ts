@@ -29,6 +29,7 @@ const currentNetworkAtomObservable = selectedNetworkObservable.pipe(
             'endpointsList',
             'netId',
             'chainId',
+            'caip2ChainId',
             'gasBuffer',
             'networkType',
             'chainType',

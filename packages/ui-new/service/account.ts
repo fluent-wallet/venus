@@ -1,12 +1,15 @@
-import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { getAccountGroupRootKey } from './accountGroupKeys';
-import { getAccountGroupService, getAccountService, getAuthService, getVaultService, type IAccount } from './core';
+import { getAccountGroupService, getAccountService, getAddressService, getAuthService, getVaultService, type IAccount, type IAddress } from './core';
+import { useCurrentNetwork } from './network';
 import { getVaultRootKey } from './vaultKeys';
-import { useDisconnectWalletConnectSessionsByAddresses } from './walletConnect';
+import { useRevokeWalletConnectAccountPermissions } from './walletConnect';
 
 export type AccountQuery = UseQueryResult<IAccount | null>;
 export type AccountsQuery = UseQueryResult<IAccount[]>;
+
+export type AccountListItem = IAccount & { address: string; addressId: string | null };
 
 export interface ICurrentAddress {
   id: string;
@@ -19,27 +22,35 @@ export const getCurrentAccountKey = () => ['account', 'current'] as const;
 export const getAccountListKey = (includeHidden = false) => ['account', 'list', includeHidden] as const;
 export const getAccountGroupKey = (groupId: string, includeHidden = false) => ['account', 'group', groupId, includeHidden] as const;
 export const getAccountByIdKey = (accountId: string) => ['account', 'byId', accountId] as const;
+export const getAddressRootKey = () => ['address'] as const;
+export const getAccountAddressKey = (accountId: string, caip2ChainId: string) => ['address', 'account', accountId, caip2ChainId] as const;
+export const getAccountsWithAddressesKey = (includeHidden: boolean, caip2ChainId: string) =>
+  ['account', 'listWithAddresses', includeHidden, caip2ChainId] as const;
+export const getGroupAccountsWithAddressesKey = (groupId: string, includeHidden: boolean, caip2ChainId: string) =>
+  ['account', 'groupWithAddresses', groupId, includeHidden, caip2ChainId] as const;
+
+async function getAccountListItems(accounts: IAccount[], caip2ChainId: string): Promise<AccountListItem[]> {
+  const addresses = await getAddressService().getAddressesByAccountsAndChain({ accountIds: accounts.map((account) => account.id), caip2ChainId });
+  const addressesByAccount = new Map<string, IAddress>();
+
+  for (const address of addresses) {
+    if (addressesByAccount.has(address.accountId)) {
+      throw new Error(`An explicit address is required for account ${address.accountId} on ${caip2ChainId}.`);
+    }
+
+    addressesByAccount.set(address.accountId, address);
+  }
+
+  return accounts.map((account) => {
+    const address = addressesByAccount.get(account.id);
+    return { ...account, address: address?.address ?? '', addressId: address?.addressId ?? null };
+  });
+}
 
 type RemoveAccountMutationResult = {
-  disconnectAddresses: string[];
+  removedAccountIds: string[];
   shouldInvalidateVault: boolean;
 };
-
-function getUniqueAddresses(addresses: Array<string | null | undefined>): string[] {
-  return Array.from(new Set(addresses.filter((address): address is string => typeof address === 'string' && address.length > 0)));
-}
-
-async function tryDisconnectSessions(disconnectByAddresses: (addresses: string[]) => Promise<unknown>, addresses: string[]): Promise<void> {
-  if (!addresses.length) {
-    return;
-  }
-
-  try {
-    await disconnectByAddresses(addresses);
-  } catch (error) {
-    console.warn('[service/account] Failed to disconnect WalletConnect sessions after account removal.', error);
-  }
-}
 
 function updateSelectedAccountSnapshot(data: IAccount | IAccount[] | null | undefined, accountId: string): IAccount | IAccount[] | null | undefined {
   if (Array.isArray(data)) {
@@ -57,6 +68,11 @@ function updateSelectedAccountSnapshot(data: IAccount | IAccount[] | null | unde
     ...data,
     selected: data.id === accountId,
   };
+}
+
+export function updateAccountSelectionCache(queryClient: QueryClient, account: IAccount): void {
+  queryClient.setQueryData(getCurrentAccountKey(), account);
+  queryClient.setQueriesData<IAccount | IAccount[] | null>({ queryKey: getAccountRootKey() }, (data) => updateSelectedAccountSnapshot(data, account.id));
 }
 
 /**
@@ -85,6 +101,27 @@ export function useAccounts(includeHidden = false): AccountsQuery {
   });
 }
 
+export function useAccountsWithAddresses(includeHidden = false): UseQueryResult<AccountListItem[]> {
+  const service = getAccountService();
+  const queryClient = useQueryClient();
+  const { data: network } = useCurrentNetwork();
+  const caip2ChainId = network?.caip2ChainId ?? '';
+
+  return useQuery({
+    queryKey: getAccountsWithAddressesKey(includeHidden, caip2ChainId),
+    enabled: !!caip2ChainId,
+    queryFn: async () => {
+      const accounts = await queryClient.fetchQuery({
+        queryKey: getAccountListKey(includeHidden),
+        queryFn: () => service.listAccounts({ includeHidden }),
+        staleTime: Infinity,
+      });
+
+      return getAccountListItems(accounts, caip2ChainId);
+    },
+  });
+}
+
 /**
  * Fetch accounts of a specific group.
  * @example
@@ -96,6 +133,27 @@ export function useAccountsOfGroup(accountGroupId: string, includeHidden = false
     queryKey: getAccountGroupKey(accountGroupId, includeHidden),
     queryFn: () => service.getAccountsByGroup(accountGroupId, { includeHidden }),
     enabled: !!accountGroupId,
+  });
+}
+
+export function useGroupAccountsWithAddresses(accountGroupId: string, includeHidden = false): UseQueryResult<AccountListItem[]> {
+  const service = getAccountService();
+  const queryClient = useQueryClient();
+  const { data: network } = useCurrentNetwork();
+  const caip2ChainId = network?.caip2ChainId ?? '';
+
+  return useQuery({
+    queryKey: getGroupAccountsWithAddressesKey(accountGroupId, includeHidden, caip2ChainId),
+    enabled: !!accountGroupId && !!caip2ChainId,
+    queryFn: async () => {
+      const accounts = await queryClient.fetchQuery({
+        queryKey: getAccountGroupKey(accountGroupId, includeHidden),
+        queryFn: () => service.getAccountsByGroup(accountGroupId, { includeHidden }),
+        staleTime: Infinity,
+      });
+
+      return getAccountListItems(accounts, caip2ChainId);
+    },
   });
 }
 
@@ -112,16 +170,23 @@ export function useAccountById(accountId: string | null | undefined): AccountQue
 }
 
 /**
- * Derive current address id/value from the current account.
+ * Read the address for the homepage account and chain.
  * @example
  * const { data: currentAddress } = useCurrentAddress();
  */
 export function useCurrentAddress(): CurrentAddressQuery {
-  const service = getAccountService();
+  const account = useCurrentAccount();
+  const network = useCurrentNetwork();
+  return useAccountAddress(account.data?.id, network.data?.caip2ChainId);
+}
+
+export function useAccountAddress(accountId: string | null | undefined, caip2ChainId: string | null | undefined): CurrentAddressQuery {
+  const service = getAddressService();
   return useQuery({
-    queryKey: getCurrentAccountKey(),
-    queryFn: () => service.getCurrentAccount(),
-    select: (account) => (account?.currentAddressId ? { id: account.currentAddressId, value: account.address } : null),
+    queryKey: getAccountAddressKey(accountId ?? '', caip2ChainId ?? ''),
+    enabled: !!accountId && !!caip2ChainId,
+    queryFn: () => (accountId && caip2ChainId ? service.getAddressByAccountAndChain({ accountId, caip2ChainId }) : null),
+    select: (address) => (address ? { id: address.addressId, value: address.address } : null),
   });
 }
 
@@ -141,24 +206,7 @@ export function useSwitchAccount() {
       await service.switchAccount(accountId);
 
       if (targetAccount) {
-        const selectedAccount = { ...targetAccount, selected: true };
-        queryClient.setQueryData(getCurrentAccountKey(), selectedAccount);
-        queryClient.setQueriesData<IAccount[] | null>(
-          { queryKey: getAccountListKey(false) },
-          (data) => updateSelectedAccountSnapshot(data, accountId) as IAccount[] | null,
-        );
-        queryClient.setQueriesData<IAccount[] | null>(
-          { queryKey: getAccountListKey(true) },
-          (data) => updateSelectedAccountSnapshot(data, accountId) as IAccount[] | null,
-        );
-        queryClient.setQueriesData<IAccount[] | null>(
-          { queryKey: ['account', 'group'] },
-          (data) => updateSelectedAccountSnapshot(data, accountId) as IAccount[] | null,
-        );
-        queryClient.setQueriesData<IAccount | null>(
-          { queryKey: ['account', 'byId'] },
-          (data) => updateSelectedAccountSnapshot(data, accountId) as IAccount | null,
-        );
+        updateAccountSelectionCache(queryClient, { ...targetAccount, selected: true });
       }
 
       await queryClient.invalidateQueries({ queryKey: getAccountRootKey(), refetchType: 'inactive' });
@@ -194,7 +242,7 @@ export function useRemoveAccount() {
   const accountService = getAccountService();
   const accountGroupService = getAccountGroupService();
   const vaultService = getVaultService();
-  const disconnectByAddresses = useDisconnectWalletConnectSessionsByAddresses();
+  const revokeWalletConnectAccountPermissions = useRevokeWalletConnectAccountPermissions();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (accountId: string): Promise<RemoveAccountMutationResult> => {
@@ -214,7 +262,7 @@ export function useRemoveAccount() {
       if (accountGroup.isGroup) {
         await accountService.setAccountHidden(account.id, true);
         return {
-          disconnectAddresses: getUniqueAddresses([account.address]),
+          removedAccountIds: [account.id],
           shouldInvalidateVault: false,
         };
       }
@@ -222,13 +270,14 @@ export function useRemoveAccount() {
       await getAuthService().getPassword();
       await vaultService.deleteVault(accountGroup.vaultId);
       return {
-        disconnectAddresses: getUniqueAddresses([account.address]),
+        removedAccountIds: [],
         shouldInvalidateVault: true,
       };
     },
     onSuccess: async (result) => {
       const invalidations = [
         queryClient.invalidateQueries({ queryKey: getAccountRootKey() }),
+        queryClient.invalidateQueries({ queryKey: getAddressRootKey() }),
         queryClient.invalidateQueries({ queryKey: getAccountGroupRootKey() }),
       ];
 
@@ -237,7 +286,13 @@ export function useRemoveAccount() {
       }
 
       await Promise.all(invalidations);
-      await tryDisconnectSessions(disconnectByAddresses, result.disconnectAddresses);
+      if (result.removedAccountIds.length) {
+        try {
+          await revokeWalletConnectAccountPermissions(result.removedAccountIds);
+        } catch (error) {
+          console.warn('[service/account] Failed to remove WalletConnect account authorization.', error);
+        }
+      }
     },
   });
 }
@@ -253,6 +308,7 @@ export function useApplyGroupVisibleIndexes() {
       const result = await service.applyGroupVisibleIndexes(params);
       await queryClient.invalidateQueries({ queryKey: getAccountRootKey() });
       await queryClient.invalidateQueries({ queryKey: getAccountGroupRootKey() });
+      await queryClient.invalidateQueries({ queryKey: getAddressRootKey() });
       return result;
     },
     [service, queryClient],

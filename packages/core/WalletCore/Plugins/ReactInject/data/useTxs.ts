@@ -1,9 +1,13 @@
 import type { Asset } from '@core/database/models/Asset';
+import type { Network } from '@core/database/models/Network';
 import type { Tx } from '@core/database/models/Tx';
 import { EXECUTED_TX_STATUSES, FINISHED_IN_ACTIVITY_TX_STATUSES, PENDING_COUNT_STATUSES, PENDING_TX_STATUSES, TxStatus } from '@core/database/models/Tx/type';
+import TableName from '@core/database/TableName';
+import { Q } from '@nozbe/watermelondb';
 import { atom, useAtomValue } from 'jotai';
 import { atomFamily, atomWithObservable } from 'jotai/utils';
-import { combineLatest, filter, map, of, switchMap, tap } from 'rxjs';
+import { combineLatest, filter, map, of, switchMap } from 'rxjs';
+import database from '../../../../database';
 import { observeTxById, observeTxsWithAddress } from '../../../../database/models/Tx/query';
 import type { TxPayload } from '../../../../database/models/TxPayload';
 import { formatTxData } from '../../../../utils/tx';
@@ -31,7 +35,6 @@ const uniqSortByNonce = async (_txs: Tx[] | null) => {
       payloadMap.delete(prevTx.id);
       payloadMap.set(tx.id, payloads[i]);
     }
-    return true;
   });
   const txs = Array.from(nonceMap.values());
   // sort by nonce
@@ -134,7 +137,10 @@ const networkAtomFamilyOfTx = atomFamily((txId: string) =>
       observeTxById(txId).pipe(
         filter((txs) => txs && txs.length > 0),
         switchMap((txs) => txs[0].address.observe()),
-        switchMap((address) => address.network.observe()),
+        switchMap((address) =>
+          database.get<Network>(TableName.Network).query(Q.where('caip2_chain_id', address.caip2ChainId)).observeWithColumns(['endpoint']),
+        ),
+        map((networks) => networks[0] ?? null),
       ),
     { initialValue: null },
   ),

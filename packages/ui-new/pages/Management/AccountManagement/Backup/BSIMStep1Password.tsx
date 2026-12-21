@@ -79,7 +79,7 @@ export const BSIMStep1Password: React.FC<StackScreenProps<typeof BackupBSIM1Pass
         if (handleBSIMHardwareUnavailable(error, rootNavigation)) {
           return;
         }
-        showMessage({ type: 'failed', message: error.message });
+        showMessage({ type: 'danger', message: error.message });
       } finally {
         setLoading(false);
         abortRef.current = null;

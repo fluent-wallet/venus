@@ -1,6 +1,6 @@
 import Spinner from '@components/Spinner';
 import Text from '@components/Text';
-import { ASSET_TYPE, SPEED_UP_ACTION } from '@core/types';
+import { SPEED_UP_ACTION } from '@core/types';
 import { maxUint256 } from '@core/utils/number';
 import useFormatBalance from '@hooks/useFormatBalance';
 import { useShowSpeedUp } from '@hooks/useShowSpeedUp';
@@ -48,52 +48,44 @@ interface Props extends Omit<ComponentProps<typeof Pressable>, 'onPress'> {
   tx: IActivityTransaction;
 }
 
-const AssetInfo: React.FC<{
-  asset?: IActivityTransaction['asset'];
-  value: string | null | undefined;
-  tokenId: string;
-  method: string;
-  txStatus: TxStatusValue;
-  sign?: '+' | '-';
-}> = ({ asset, value, tokenId, txStatus, sign, method }) => {
+const AssetInfo: React.FC<{ tx: IActivityTransaction; status: TxStatusValue }> = ({ tx, status }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const decimals = asset?.decimals ?? 0;
-  const formatBalance = useFormatBalance(value, decimals);
-  const isUnlimited = useMemo(() => {
-    if (method !== 'approve') return false;
-    try {
-      return BigInt(value ?? '0') === maxUint256;
-    } catch {
-      return false;
-    }
-  }, [method, value]);
-  const symbolSuffix = useMemo(() => {
-    if (asset || tokenId) {
-      return (
-        <Text style={[styles.assetText, { color: txStatus === TX_STATUS.Failed ? colors.textSecondary : colors.textPrimary }]} numberOfLines={1}>
-          {asset?.symbol}
-          {tokenId && <>&nbsp;#{tokenId}</>}
-        </Text>
-      );
-    }
-  }, [colors.textSecondary, colors.textPrimary, asset, tokenId, txStatus]);
+  const { amount, tokenId } = tx.display;
+  const formattedAmount = useFormatBalance(amount?.value, amount?.decimals);
+  const isApproval = tx.method === 'approve';
+  const isUnlimited = isApproval && amount?.value === maxUint256.toString();
+  const color = status === TX_STATUS.Failed ? colors.textSecondary : colors.textPrimary;
+  const symbolSuffix = useMemo(
+    () => (
+      <Text style={[styles.assetText, { color }]} numberOfLines={1}>
+        {tx.asset?.symbol}
+        {tokenId && <>&nbsp;#{tokenId}</>}
+      </Text>
+    ),
+    [color, tx.asset?.symbol, tokenId],
+  );
+
   return (
     <View style={styles.assetWrapper}>
-      {asset?.type === ASSET_TYPE.ERC20 || asset?.type === ASSET_TYPE.Native ? (
-        <TokenIcon source={asset?.icon} style={[styles.assetIcon, { borderRadius: 40 }]} />
+      {tokenId ? (
+        <NFTIcon source={tx.asset?.icon} style={[styles.assetIcon, { borderRadius: 2 }]} />
       ) : (
-        <NFTIcon source={asset?.icon} style={[styles.assetIcon, { borderRadius: 2 }]} />
+        <TokenIcon source={tx.asset?.icon} style={[styles.assetIcon, { borderRadius: 40 }]} />
       )}
-      <TextEllipsisWithSuffix
-        text={
-          <Text style={[styles.assetText, { color: txStatus === TX_STATUS.Failed ? colors.textSecondary : colors.textPrimary }]} numberOfLines={1}>
-            {sign}&nbsp;{isUnlimited ? t('common.approve.unlimited') : formatBalance}
-          </Text>
-        }
-        suffix={symbolSuffix}
-        defaultSuffixWidth={50}
-      />
+      {amount ? (
+        <TextEllipsisWithSuffix
+          text={
+            <Text style={[styles.assetText, { color }]} numberOfLines={1}>
+              {!isApproval && '-'}&nbsp;{isUnlimited ? t('common.approve.unlimited') : formattedAmount}
+            </Text>
+          }
+          suffix={symbolSuffix}
+          defaultSuffixWidth={50}
+        />
+      ) : (
+        symbolSuffix
+      )}
     </View>
   );
 };
@@ -108,8 +100,7 @@ const ActivityItem: React.FC<Props> = ({ onPress, tx }) => {
   const { t } = useTranslation();
 
   const status = getTransactionSummaryStatus(tx.state);
-  const display = tx.display;
-  const method = useMemo(() => (tx.source === 'self' ? t('common.send') : tx.method), [t, tx.method, tx.source]);
+  const { display } = tx;
 
   const isPending = isTransactionPendingState(tx.state);
   const isCanceling = isPending && tx.sendAction === SPEED_UP_ACTION.Cancel;
@@ -139,7 +130,7 @@ const ActivityItem: React.FC<Props> = ({ onPress, tx }) => {
           <TextEllipsisWithSuffix
             text={
               <Text style={[styles.typeText, { color: colors.textPrimary }]} numberOfLines={1}>
-                {method}
+                {tx.source === 'self' ? t('common.send') : tx.method}
               </Text>
             }
             suffix={statusSuffix}
@@ -147,8 +138,7 @@ const ActivityItem: React.FC<Props> = ({ onPress, tx }) => {
           />
           {display.to && <Text style={[styles.address, { color: colors.textSecondary }]}>To {shortenAddress(display.to)}</Text>}
         </View>
-        {tx.source === 'self' && <AssetInfo asset={tx.asset} value={display.value} tokenId={display.tokenId} txStatus={status} sign="-" method={method} />}
-        {method === 'approve' && <AssetInfo asset={tx.asset} value={display.value} tokenId={display.tokenId} txStatus={status} method={method} />}
+        {(display.amount || !!display.tokenId) && <AssetInfo tx={tx} status={status} />}
 
         {showSpeedUp && <SpeedUpButton txId={tx.id} containerStyle={styles.speedUp} cancelDisabled={isCanceling} />}
       </View>
