@@ -8,6 +8,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: build-prod
+  cancel-in-progress: true
+
 jobs:
   versions:
     uses: ./.github/workflows/versions.yml
@@ -23,11 +27,7 @@ jobs:
   android-build:
     needs: [versions, createTag]
     uses: ./.github/workflows/build-android-and-upload.yml
-    secrets:
-      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
-      UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}
-      SIGN_ALIAS: ${{ secrets.SIGN_ALIAS }}
-      SIGN_KEY: ${{ secrets.SIGN_KEY }}
+    secrets: inherit
     with:
       environment: prod
       buildNumber: ${{ needs.versions.outputs.buildNumber }}
@@ -78,15 +78,7 @@ jobs:
     name: IOS Build
     needs: [versions, createTag]
     uses: ./.github/workflows/build-ios-and-upload.yml
-    secrets:
-      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
-      IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
-      IOS_MOBILE_PROVISION_BASE64: ${{ secrets.IOS_MOBILE_PROVISION_BASE64 }}
-      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
-      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-      APPSTORE_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
-      APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-      APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+    secrets: inherit
     with:
       environment: prod
       buildNumber: ${{ needs.versions.outputs.buildNumber }}

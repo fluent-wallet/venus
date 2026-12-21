@@ -15,23 +15,6 @@ on:
         required: true
         type: string
         description: "Version label displayed in the app"
-    secrets:
-      PASSWORD_CRYPTO_KEY:
-        required: true
-      IOS_P12_BASE64:
-        required: true
-      IOS_MOBILE_PROVISION_BASE64:
-        required: true
-      IOS_TEAM_ID:
-        required: true
-      IOS_CERTIFICATE_PASSWORD:
-        required: true
-      APPSTORE_API_PRIVATE_KEY_BASE64:
-        required: true
-      APPSTORE_API_KEY_ID:
-        required: true
-      APPSTORE_API_ISSUER_ID:
-        required: true
 
 jobs:
   ios-build:
@@ -117,6 +100,6 @@ jobs:
       - name: "Upload app to TestFlight"
         env:
           API_KEY: ${{ secrets.APPSTORE_API_KEY_ID }}
-          API_ISSUER: ${{ secrets.APPSTORE_ISSUER_ID  }}
+          API_ISSUER: ${{ secrets.APPSTORE_ISSUER_ID }}
         run: |
-          xcrun altool --output-format xml --upload-app -f ./bimwallet.ipa -t ios --apiKey $API_KEY --apiIssuer $API_ISSUER
+          xcrun altool --output-format xml --upload-app -f ./bimwallet.ipa -t ios --apiKey "$API_KEY" --apiIssuer "$API_ISSUER"

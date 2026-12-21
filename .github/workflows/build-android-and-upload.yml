@@ -14,15 +14,6 @@ on:
         required: true
         type: string
         description: "Version label displayed in the app"
-    secrets:
-      PASSWORD_CRYPTO_KEY:
-        required: true
-      UPLOAD_KEYSTORE:
-        required: false
-      SIGN_ALIAS:
-        required: false
-      SIGN_KEY:
-        required: false
 
 jobs:
   android-build:
@@ -73,22 +64,26 @@ jobs:
         if: inputs.environment == 'prod'
         env:
           UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}
+          SIGN_ALIAS: ${{ secrets.SIGN_ALIAS }}
+          SIGN_KEY: ${{ secrets.SIGN_KEY }}
         run: |
           : "${UPLOAD_KEYSTORE:?Missing production keystore}"
           umask 077
           printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/bimwallet-release.keystore"
+          {
+            printf 'SIGNING_KEYSTORE=%s\n' "$RUNNER_TEMP/bimwallet-release.keystore"
+            printf 'SIGNING_KEY_ALIAS=%s\n' "$SIGN_ALIAS"
+            printf 'SIGNING_STORE_PASSWORD=%s\n' "$SIGN_KEY"
+          } >> "$GITHUB_ENV"
 
       - name: Build Android Release
         working-directory: android
         shell: bash
         env:
           PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGN_ALIAS }}
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGN_KEY }}
         run: |
           gradle_args=(:app:assembleRelease)
           if [ "$APP_ENV" = prod ]; then
-            export SIGNING_KEYSTORE="$RUNNER_TEMP/bimwallet-release.keystore"
             gradle_args+=(:app:bundleRelease)
           fi
 
