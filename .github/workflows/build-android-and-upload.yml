@@ -6,22 +6,23 @@ on:
         required: true
         type: string
         description: "Environment to build (qa/prod)"
-      commitSha:
+      buildNumber:
         required: true
         type: string
-        description: "Git commit to build"
+        description: "Android version code"
       displayVersion:
         required: true
         type: string
         description: "Version label displayed in the app"
-      artifactName:
+    secrets:
+      PASSWORD_CRYPTO_KEY:
         required: true
-        type: string
-        description: "The artifact name"
-      buildAAB:
-        required: true
-        type: boolean
-        description: "To build the aab"
+      UPLOAD_KEYSTORE:
+        required: false
+      SIGN_ALIAS:
+        required: false
+      SIGN_KEY:
+        required: false
 
 jobs:
   android-build:
@@ -29,20 +30,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       APP_ENV: ${{ inputs.environment }}
+      APP_BUILD_NUMBER: ${{ inputs.buildNumber }}
       APP_DISPLAY_VERSION: ${{ inputs.displayVersion }}
-      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
       CI: '1'
     steps:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commitSha }}
-          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
+          cache: yarn
 
       - name: install dependencies
         run: yarn install --immutable
@@ -50,67 +49,71 @@ jobs:
       - name: Build providers
         run: yarn providers:build
 
-      - name: Update versions
-        run: |
-          BUILD_NUMBER=$(git rev-list --count HEAD)
-          MARKETING_VERSION=$(node -p "require('./package.json').version")
-          ./.github/scripts/update-versions.sh "$MARKETING_VERSION" "$BUILD_NUMBER"
-
       - name: Set up JDK environment
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: "zulu"
           java-version: "17"
-          cache: "gradle"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
       - name: Generate Android project
+        env:
+          PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
         run: yarn expo prebuild --platform android --no-install
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          # Release builds run on qa and main, outside the default branch.
+          cache-read-only: false
 
       - name: Prepare production signing
         if: inputs.environment == 'prod'
         env:
           UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}
-          SIGN_ALIAS: ${{ secrets.SIGN_ALIAS }}
-          SIGN_KEY: ${{ secrets.SIGN_KEY }}
         run: |
           : "${UPLOAD_KEYSTORE:?Missing production keystore}"
-          : "${SIGN_ALIAS:?Missing signing alias}"
-          : "${SIGN_KEY:?Missing signing password}"
           umask 077
           printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/bimwallet-release.keystore"
-          {
-            printf 'SIGNING_KEYSTORE=%s\n' "$RUNNER_TEMP/bimwallet-release.keystore"
-            printf 'SIGNING_KEY_ALIAS=%s\n' "$SIGN_ALIAS"
-            printf 'SIGNING_STORE_PASSWORD=%s\n' "$SIGN_KEY"
-            printf 'SIGNING_KEY_PASSWORD=%s\n' "$SIGN_KEY"
-          } >> "$GITHUB_ENV"
 
       - name: Build Android Release
+        working-directory: android
+        shell: bash
         env:
-          BUILD_AAB: ${{ inputs.buildAAB }}
-          ARTIFACT_NAME: ${{ inputs.artifactName }}
+          PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGN_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGN_KEY }}
         run: |
-          mkdir -p artifact
-          if [ "$BUILD_AAB" = true ]; then
-            if [ "$APP_ENV" != prod ]; then
-              echo "AAB publishing requires the production environment" >&2
-              exit 1
-            fi
-            (cd android && ./gradlew :app:bundleRelease --console=plain)
-            cp android/app/build/outputs/bundle/release/app-release.aab "artifact/$ARTIFACT_NAME"
-          else
-            (cd android && ./gradlew :app:assembleRelease --console=plain)
-            cp android/app/build/outputs/apk/release/app-release.apk "artifact/$ARTIFACT_NAME"
+          gradle_args=(:app:assembleRelease)
+          if [ "$APP_ENV" = prod ]; then
+            export SIGNING_KEYSTORE="$RUNNER_TEMP/bimwallet-release.keystore"
+            gradle_args+=(:app:bundleRelease)
           fi
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{inputs.artifactName}}
-          path: ./artifact/${{ inputs.artifactName }}
+          ./gradlew "${gradle_args[@]}" \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            -Pkotlin.daemon.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=1g" \
+            --build-cache --console=plain
 
       - name: Remove signing credentials
-        if: always()
+        if: always() && inputs.environment == 'prod'
         run: rm -f "$RUNNER_TEMP/bimwallet-release.keystore"
+
+      - name: Collect Android release files
+        run: |
+          mkdir -p artifact
+          cp android/app/build/outputs/apk/release/app-release.apk "artifact/app-$APP_ENV-release.apk"
+          if [ "$APP_ENV" = prod ]; then
+            cp android/app/build/outputs/bundle/release/app-release.aab artifact/app-prod-release.aab
+            cp version.json artifact/
+          fi
+
+      - name: Upload Android release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release
+          path: artifact/
+          compression-level: 0
+          if-no-files-found: error

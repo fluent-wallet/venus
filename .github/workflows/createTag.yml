@@ -15,7 +15,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         with:
           script: |
-            github.rest.git.createRef({
+            await github.rest.git.createRef({
               owner: context.repo.owner,
               repo: context.repo.repo,
               ref: `refs/tags/${process.env.TAG}`,

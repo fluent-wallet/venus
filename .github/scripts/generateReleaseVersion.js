@@ -1,24 +1,20 @@
-module.exports = async ({github, context}) => {
-    const {
-      repo: {owner, repo},
-    } = context
-    const version = process.env.PACKAGE_VERSION
-    let tags = await github.rest.repos.listTags({owner, repo})
-    tags = (tags && tags.data) || []
-    const prefix = `v${version}-qa.`
-  
-    const next_sub_version =
-      tags.reduce((version, {name}) => {
-        if (!name.startsWith(prefix)) return version
-        const sub_version = parseInt(name.slice(prefix.length), 10)
-        if (!sub_version) return version
-        return Math.max(version, sub_version)
-      }, 0) + 1
-  
-    return {
-      version: `${version}-qa.${next_sub_version}`,
-      tag: `v${version}-qa.${next_sub_version}`,
-      prod_version: `${version}`,
-      prod_tag: `v${version}`,
-    }
+const { execFileSync } = require('node:child_process');
+const { appendFileSync } = require('node:fs');
+const { version } = require('../../package.json');
+
+function nextQaVersion() {
+  const prefix = `v${version}-qa.`;
+  const tags = execFileSync('git', ['tag', '--list', `${prefix}*`], { encoding: 'utf8' });
+  let latest = 0;
+  for (const tag of tags.trim().split('\n')) {
+    const number = Number(tag.slice(prefix.length));
+    if (Number.isInteger(number)) latest = Math.max(latest, number);
   }
+  return `${version}-qa.${latest + 1}`;
+}
+
+const displayVersion = process.env.GITHUB_REF_NAME === 'qa' ? nextQaVersion() : version;
+const buildNumber = execFileSync('git', ['rev-list', '--count', 'HEAD'], { encoding: 'utf8' }).trim();
+
+appendFileSync(process.env.GITHUB_OUTPUT, `displayVersion=${displayVersion}\nbuildNumber=${buildNumber}\ntag=v${displayVersion}\n`);
+appendFileSync(process.env.GITHUB_STEP_SUMMARY, `| Version | Build number |\n| --- | --- |\n| ${displayVersion} | ${buildNumber} |\n`);

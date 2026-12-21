@@ -7,35 +7,55 @@ on:
         required: true
         type: string
         description: "Environment to build (qa/prod)"
-      commitSha:
+      buildNumber:
         required: true
         type: string
-        description: "Git commit to build"
+        description: "iOS build number"
       displayVersion:
         required: true
         type: string
         description: "Version label displayed in the app"
+    secrets:
+      PASSWORD_CRYPTO_KEY:
+        required: true
+      IOS_P12_BASE64:
+        required: true
+      IOS_MOBILE_PROVISION_BASE64:
+        required: true
+      IOS_TEAM_ID:
+        required: true
+      IOS_CERTIFICATE_PASSWORD:
+        required: true
+      APPSTORE_API_PRIVATE_KEY_BASE64:
+        required: true
+      APPSTORE_API_KEY_ID:
+        required: true
+      APPSTORE_API_ISSUER_ID:
+        required: true
 
 jobs:
   ios-build:
     name: IOS Build
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
       APP_ENV: ${{ inputs.environment }}
+      APP_BUILD_NUMBER: ${{ inputs.buildNumber }}
       APP_DISPLAY_VERSION: ${{ inputs.displayVersion }}
-      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
       CI: '1'
     steps:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commitSha }}
-          fetch-depth: 0
+
+      - name: Show Xcode and iOS SDK versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
+          cache: yarn
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
@@ -49,13 +69,9 @@ jobs:
       - name: Build providers
         run: yarn providers:build
 
-      - name: Update versions
-        run: |
-          BUILD_NUMBER=$(git rev-list --count HEAD)
-          MARKETING_VERSION=$(node -p "require('./package.json').version")
-          ./.github/scripts/update-versions.sh "$MARKETING_VERSION" "$BUILD_NUMBER"
-
       - name: Generate iOS project
+        env:
+          PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
         run: yarn prebuild --platform ios
 
       - name: Locate generated Xcode project
@@ -76,6 +92,8 @@ jobs:
 
       - name: Build IOS App
         uses: yukiarrr/ios-build-action@48c93c1dc2f7c88440784d5da980dac286741ac4 # v1.13.0
+        env:
+          PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
         with:
           project-path: ${{ steps.native.outputs.project }}
           p12-base64: ${{ secrets.IOS_P12_BASE64 }}
@@ -92,8 +110,9 @@ jobs:
           PRIVATE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
           API_KEY: ${{ secrets.APPSTORE_API_KEY_ID }}
         run: |
+          umask 077
           mkdir -p ~/private_keys
-          echo -n "$PRIVATE_API_KEY_BASE64" | base64 --decode --output ~/private_keys/AuthKey_$API_KEY.p8
+          printf '%s' "$PRIVATE_API_KEY_BASE64" | base64 --decode --output "$HOME/private_keys/AuthKey_$API_KEY.p8"
 
       - name: "Upload app to TestFlight"
         env:

@@ -1,93 +1,68 @@
-name: Android build prod by release
+name: Production build
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
     branches:
       - main
+
 jobs:
   versions:
     uses: ./.github/workflows/versions.yml
-    with:
-      commitSha: ${{ github.sha }}
 
   createTag:
     needs: [versions]
+    permissions:
+      contents: write
     uses: ./.github/workflows/createTag.yml
     with:
-      tag: ${{ needs.versions.outputs.PROD_TAG }}
+      tag: ${{ needs.versions.outputs.tag }}
 
   android-build:
     needs: [versions, createTag]
     uses: ./.github/workflows/build-android-and-upload.yml
-    secrets: inherit
+    secrets:
+      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
+      UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}
+      SIGN_ALIAS: ${{ secrets.SIGN_ALIAS }}
+      SIGN_KEY: ${{ secrets.SIGN_KEY }}
     with:
       environment: prod
-      commitSha: ${{ github.sha }}
-      displayVersion: ${{ needs.versions.outputs.PROD_VERSION }}
-      artifactName: app-prod-release.apk
-      buildAAB: false
+      buildNumber: ${{ needs.versions.outputs.buildNumber }}
+      displayVersion: ${{ needs.versions.outputs.displayVersion }}
 
   upload-to-release:
-    name: upload to release
+    name: Publish Android release
     runs-on: ubuntu-latest
-    needs: [versions,android-build]
+    needs: [versions, android-build]
+    permissions:
+      contents: write
     steps:
-      - name: Download artifacts
+      - name: Download Android release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-prod-release.apk
-          path: .
-      - name: Release
+          name: android-release
+
+      - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ needs.versions.outputs.PROD_TAG }}
-          name: ${{ needs.versions.outputs.PROD_TAG }}
-          files: |
-            ./app-prod-release.apk
+          tag_name: ${{ needs.versions.outputs.tag }}
+          name: ${{ needs.versions.outputs.tag }}
+          files: ./app-prod-release.apk
 
-      - name: install OSSUTIL
-        run: |
-          sudo -v ; curl https://gosspublic.alicdn.com/ossutil/install.sh | sudo bash
-      - name: Configure OSS
+      - name: Install ossutil
+        shell: bash
+        run: curl -fsSL https://gosspublic.alicdn.com/ossutil/install.sh | sudo bash
+
+      - name: Publish Android packages and update notice to OSS
         env:
           OSS_KEY: ${{ secrets.OSS_KEY }}
           OSS_ID: ${{ secrets.OSS_ID }}
         run: |
-          touch ~/.ossutilconfig
-          chmod 644 ~/.ossutilconfig
-          cat >>~/.ossutilconfig <<END
-          [Credentials]
-          language=EN
-          endpoint=oss-cn-hongkong.aliyuncs.com
-          accessKeyID=$OSS_ID
-          accessKeySecret=$OSS_KEY
-          END
-      - name: Upload to OSS
-        run: yes | ossutil64 cp ./app-prod-release.apk oss://blockvenus-hk/apks/BIMWallet.apk
-
-  uploadUpdateNote:
-    needs: [android-build]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: install OSSUTIL
-        run: |
-          sudo -v ; curl https://gosspublic.alicdn.com/ossutil/install.sh | sudo bash
-      - name: Configure OSS
-        env:
-          OSS_KEY: ${{ secrets.OSS_KEY }}
-          OSS_ID: ${{ secrets.OSS_ID }}
-        run: |
-          touch ~/.ossutilconfig
-          chmod 644 ~/.ossutilconfig
-          cat >>~/.ossutilconfig <<END
+          umask 077
+          cat > ~/.ossutilconfig <<END
           [Credentials]
           language=EN
           endpoint=oss-cn-hongkong.aliyuncs.com
@@ -95,15 +70,24 @@ jobs:
           accessKeySecret=$OSS_KEY
           END
 
-      - name: Upload Update Note
-        run: yes | ossutil64 cp ./version.json oss://blockvenus-hk/version.json
+          ossutil64 cp -f ./app-prod-release.aab oss://blockvenus-hk/aabs/BIMWallet.aab
+          ossutil64 cp -f ./app-prod-release.apk oss://blockvenus-hk/apks/BIMWallet.apk
+          ossutil64 cp -f ./version.json oss://blockvenus-hk/version.json
 
   ios-build:
     name: IOS Build
     needs: [versions, createTag]
     uses: ./.github/workflows/build-ios-and-upload.yml
-    secrets: inherit
+    secrets:
+      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
+      IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+      IOS_MOBILE_PROVISION_BASE64: ${{ secrets.IOS_MOBILE_PROVISION_BASE64 }}
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      APPSTORE_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
+      APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+      APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
     with:
       environment: prod
-      commitSha: ${{ github.sha }}
-      displayVersion: ${{ needs.versions.outputs.PROD_VERSION }}
+      buildNumber: ${{ needs.versions.outputs.buildNumber }}
+      displayVersion: ${{ needs.versions.outputs.displayVersion }}

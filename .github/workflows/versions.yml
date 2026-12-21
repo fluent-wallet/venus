@@ -1,52 +1,30 @@
+name: Release version
+
 on:
   workflow_call:
-    inputs:
-      commitSha:
-        required: true
-        type: string
     outputs:
-      PACKAGE_VERSION:
-        description: "The package version"
-        value: ${{ jobs.version.outputs.PACKAGE_VERSION}}
-      PROD_VERSION:
-        description: "The production version"
-        value: ${{ jobs.version.outputs.PROD_VERSION}}
-      PROD_TAG:
-        description: "The production tag"
-        value: ${{ jobs.version.outputs.PROD_TAG}}
-      QA_VERSION:
-        description: "The version"
-        value: ${{ jobs.version.outputs.QA_VERSION}}
-      QA_TAG:
-        description: "The tag"
-        value: ${{ jobs.version.outputs.QA_TAG}}
+      displayVersion:
+        description: Version displayed in the app
+        value: ${{ jobs.version.outputs.displayVersion }}
+      buildNumber:
+        description: Shared Android and iOS build number
+        value: ${{ jobs.version.outputs.buildNumber }}
+      tag:
+        description: Git tag for this release
+        value: ${{ jobs.version.outputs.tag }}
 
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      PACKAGE_VERSION: ${{ steps.get-package-version.outputs.PACKAGE_VERSION }}
-      PROD_VERSION: ${{ fromJson(steps.generate-version.outputs.result).prod_version }}
-      PROD_TAG: ${{ fromJson(steps.generate-version.outputs.result).prod_tag }}
-      QA_VERSION: ${{ fromJson(steps.generate-version.outputs.result).version }}
-      QA_TAG: ${{ fromJson(steps.generate-version.outputs.result).tag }}
+      displayVersion: ${{ steps.version.outputs.displayVersion }}
+      buildNumber: ${{ steps.version.outputs.buildNumber }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commitSha }}
+          fetch-depth: 0
 
-      - name: get package.json version
-        id: get-package-version
-        run: |
-          echo "PACKAGE_VERSION=$(cat package.json | jq -r '.version')" >> "$GITHUB_OUTPUT"
-
-      - name: generate release version
-        id: generate-version
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          PACKAGE_VERSION: ${{ steps.get-package-version.outputs.PACKAGE_VERSION }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            return await require('./.github/scripts/generateReleaseVersion.js')({github, context, core})
+      - name: Calculate release version
+        id: version
+        run: node .github/scripts/generateReleaseVersion.js

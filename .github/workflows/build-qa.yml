@@ -1,7 +1,7 @@
 name: build QA
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -11,41 +11,42 @@ on:
 jobs:
   versions:
     uses: ./.github/workflows/versions.yml
-    with:
-      commitSha: ${{ github.sha }}
 
   create-qa-tag:
     needs: [versions]
+    permissions:
+      contents: write
     uses: ./.github/workflows/createTag.yml
     with:
-      tag: ${{ needs.versions.outputs.QA_TAG }}
+      tag: ${{ needs.versions.outputs.tag }}
 
   android-build:
     needs: [versions, create-qa-tag]
     uses: ./.github/workflows/build-android-and-upload.yml
-    secrets: inherit
+    secrets:
+      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
     with:
       environment: qa
-      commitSha: ${{ github.sha }}
-      displayVersion: ${{ needs.versions.outputs.QA_VERSION }}
-      artifactName: app-qa-release.apk
-      buildAAB: false
+      buildNumber: ${{ needs.versions.outputs.buildNumber }}
+      displayVersion: ${{ needs.versions.outputs.displayVersion }}
 
   upload-to-release:
     name: upload-to-release
     needs: [versions, android-build]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-qa-release.apk
+          name: android-release
           path: .
       - name: push to github
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ needs.versions.outputs.QA_TAG}}
-          name: ${{ needs.versions.outputs.QA_TAG }}
+          tag_name: ${{ needs.versions.outputs.tag }}
+          name: ${{ needs.versions.outputs.tag }}
           prerelease: true
           files: |
             ./app-qa-release.apk
@@ -54,8 +55,16 @@ jobs:
     name: IOS Build
     needs: [versions, create-qa-tag]
     uses: ./.github/workflows/build-ios-and-upload.yml
-    secrets: inherit
+    secrets:
+      PASSWORD_CRYPTO_KEY: ${{ secrets.PASSWORD_CRYPTO_KEY }}
+      IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+      IOS_MOBILE_PROVISION_BASE64: ${{ secrets.IOS_MOBILE_PROVISION_BASE64 }}
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      APPSTORE_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
+      APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+      APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
     with:
       environment: qa
-      commitSha: ${{ github.sha }}
-      displayVersion: ${{ needs.versions.outputs.QA_VERSION }}
+      buildNumber: ${{ needs.versions.outputs.buildNumber }}
+      displayVersion: ${{ needs.versions.outputs.displayVersion }}
