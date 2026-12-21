@@ -1,5 +1,6 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb';
 import TableName from '../TableName';
+import * as v5 from './v5';
 
 const dappColumns = [
   { name: 'dapp_origin', type: 'string', isOptional: true },
@@ -7,64 +8,11 @@ const dappColumns = [
   { name: 'dapp_icon', type: 'string', isOptional: true },
 ] as const;
 
-// WatermelonDB can not define a unique column.
-// We will should do some prevent duplicates manually.
-// see: https://github.com/Nozbe/WatermelonDB/issues/198. https://github.com/Nozbe/WatermelonDB/issues/36
-// isIndexed: true. Indexing makes querying by a column faster.Should add later
 const schema = appSchema({
-  // Rebuild local development databases until the final production migration is implemented.
-  version: 4,
+  version: 5,
   tables: [
-    tableSchema({
-      name: TableName.SiteConnection,
-      columns: [
-        { name: 'origin', type: 'string', isIndexed: true },
-        { name: 'account_id', type: 'string', isIndexed: true, isOptional: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.SiteNetwork,
-      columns: [
-        { name: 'site_id', type: 'string', isIndexed: true },
-        { name: 'network_type', type: 'string' },
-        { name: 'caip2_chain_id', type: 'string' },
-        { name: 'address_id', type: 'string', isOptional: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.DappAccountPermission,
-      columns: [
-        { name: 'connection_key', type: 'string', isIndexed: true },
-        { name: 'account_id', type: 'string', isIndexed: true },
-        { name: 'address_id', type: 'string', isIndexed: true },
-        { name: 'network_type', type: 'string' },
-      ],
-    }),
-    tableSchema({
-      name: TableName.SiteChainPermission,
-      columns: [
-        { name: 'site_id', type: 'string', isIndexed: true },
-        { name: 'caip2_chain_id', type: 'string' },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Network,
-      columns: [
-        { name: 'name', type: 'string' },
-        { name: 'icon', type: 'string', isOptional: true },
-        { name: 'endpoint', type: 'string' },
-        { name: 'net_identification', type: 'number' },
-        { name: 'gas_buffer', type: 'number' },
-        { name: 'chain_identification', type: 'string' },
-        { name: 'caip2_chain_id', type: 'string', isIndexed: true },
-        { name: 'network_type', type: 'string' },
-        { name: 'chain_type', type: 'string' },
-        { name: 'builtin', type: 'boolean', isOptional: true },
-        { name: 'scan_url', type: 'string', isOptional: true },
-        { name: 'selected', type: 'boolean' },
-        { name: 'endpoints_list', type: 'string' },
-      ],
-    }),
+    ...v5.siteTables.map(tableSchema),
+    tableSchema(v5.network),
     tableSchema({
       name: TableName.Asset,
       columns: [
@@ -203,16 +151,7 @@ const schema = appSchema({
         { name: 'account_group_id', type: 'string', isIndexed: true },
       ],
     }),
-    tableSchema({
-      name: TableName.Address,
-      columns: [
-        { name: 'account_id', type: 'string', isIndexed: true },
-        { name: 'caip2_chain_id', type: 'string', isIndexed: true },
-        { name: 'address', type: 'string' },
-        { name: 'asset_rule_id', type: 'string', isIndexed: true },
-        { name: 'derivation_path', type: 'string', isOptional: true },
-      ],
-    }),
+    tableSchema(v5.address),
     tableSchema({
       name: TableName.AddressBook,
       columns: [
