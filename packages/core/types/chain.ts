@@ -38,10 +38,18 @@ export type FungibleAssetBalanceRequest =
 
 export interface IChainProvider<TUnsignedTransaction extends UnsignedTransaction = UnsignedTransaction, TFeeEstimate extends FeeEstimate = FeeEstimate> {
   readonly chainId: string;
+  readonly caip2ChainId: string;
   readonly networkType: ChainType;
+  readonly networkId: string;
   readonly rpc: IChainRpc;
 
-  deriveAddress(publicKey: Hex, params?: unknown): string;
+  getAddressFromPublicKey(publicKey: Hex): string;
+  deriveMnemonicAccount(mnemonic: string, index: number): Promise<{ address: string; derivationPath: string }>;
+  derivePrivateKey(mnemonic: string, derivationPath: string): string;
+  getAddressFromPrivateKey(privateKey: string): string;
+  parseAddress(address: Address): Address;
+  getAddressForChain(source: { caip2ChainId: string; address: Address }): Address | null;
+  getAddressComparisonKey(address: Address): string;
   validateAddress(address: Address): boolean;
 
   prepareUnsignedTransaction(tx: TUnsignedTransaction): Promise<TUnsignedTransaction>;
@@ -57,7 +65,7 @@ export interface IChainProvider<TUnsignedTransaction extends UnsignedTransaction
   getNonce(address: Address): Promise<number>;
 
   signMessage(message: string, signer: ISigner): Promise<string>;
-  verifyMessage(message: string, signature: string, address: Address): boolean;
+  verifyMessage(message: string, signature: string, address: Address): Promise<boolean>;
 }
 
 export type AnyChainProvider = IChainProvider<any, any>;
@@ -69,9 +77,10 @@ export type ConfluxChainProviderLike = IChainProvider<ConfluxUnsignedTransaction
  */
 export interface IChainRegistry {
   register(provider: AnyChainProvider): void;
-  get<TProvider extends AnyChainProvider = AnyChainProvider>(chainId: string, networkType?: ChainType): TProvider | undefined;
+  get<TProvider extends AnyChainProvider = AnyChainProvider>(chainId: string, networkType: ChainType): TProvider | undefined;
+  getByCaip2ChainId(caip2ChainId: string): AnyChainProvider | undefined;
   getByType<TProvider extends AnyChainProvider = AnyChainProvider>(chainType: ChainType): TProvider[];
-  has(chainId: string, networkType?: ChainType): boolean;
+  has(chainId: string, networkType: ChainType): boolean;
   getAll(): AnyChainProvider[];
 }
 

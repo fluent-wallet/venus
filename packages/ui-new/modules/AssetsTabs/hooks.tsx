@@ -19,7 +19,7 @@ export const useTabs = (type: TabsType, onlyToken?: boolean): TabsArrayType => {
     }
 
     if (type === 'Home') {
-      tabs.push('Activity');
+      tabs.push('Activity', 'DApp');
     }
     return tabs;
   }, [currentNetwork, type, onlyToken]);

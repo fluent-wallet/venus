@@ -2,27 +2,30 @@ import { useTheme } from '@react-navigation/native';
 import type React from 'react';
 import { useEffect, useMemo } from 'react';
 import { type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
-import type { Message as _Message, MessageOptions } from 'react-native-flash-message';
+import type { MessageOptions, MessageType } from 'react-native-flash-message';
 import Animated, { Easing, useSharedValue, withTiming } from 'react-native-reanimated';
 import Fail from '../../assets/icons/message-fail.svg';
 import Success from '../../assets/icons/message-success.svg';
 import Warning from '../../assets/icons/message-warning.svg';
 import { screenWidth } from '../../utils/deviceInfo';
 
-const iconSourceMap = {
+const iconSourceMap: Partial<Record<MessageType, typeof Success>> = {
   success: Success,
-  failed: Fail,
+  danger: Fail,
   warning: Warning,
 };
 
-type Message = Omit<_Message, 'type'> & { type: keyof typeof iconSourceMap; width?: number | 'full' };
-
 declare module 'react-native-flash-message' {
-  export function showMessage(params: Omit<MessageOptions, 'type'> & { type: keyof typeof iconSourceMap; width?: number | 'full' }): void;
+  interface MessageOptions {
+    width?: number | 'full';
+  }
 }
 
 const fullMessageWidth = screenWidth - 32;
-const CustomMessage: React.FC<{ message: Message; style?: StyleProp<ViewStyle> }> = ({ style, message: { type, message, description, duration, width } }) => {
+const CustomMessage: React.FC<{ message: MessageOptions; style?: StyleProp<ViewStyle> }> = ({
+  style,
+  message: { type, message, description, duration, width },
+}) => {
   const { reverseColors } = useTheme();
   const messageWidth = !width || width === 'full' ? fullMessageWidth : width;
   const translateX = useSharedValue(-messageWidth);
@@ -37,7 +40,7 @@ const CustomMessage: React.FC<{ message: Message; style?: StyleProp<ViewStyle> }
 
   const progressBg = useMemo(() => (type === 'success' ? '#01C2E1' : '#FD6464'), [type]);
 
-  const Icon = useMemo(() => iconSourceMap[type], [type]);
+  const Icon = type ? iconSourceMap[type] : undefined;
   return (
     <View
       style={[
@@ -51,7 +54,7 @@ const CustomMessage: React.FC<{ message: Message; style?: StyleProp<ViewStyle> }
         style,
       ]}
     >
-      {type && <Icon style={styles.icon} color={reverseColors.textPrimary} />}
+      {Icon && <Icon style={styles.icon} color={reverseColors.textPrimary} />}
       <View style={styles.textArea}>
         {message && <Text style={[styles.title, { color: reverseColors.textPrimary }]}>{message}</Text>}
 

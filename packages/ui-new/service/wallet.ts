@@ -1,8 +1,6 @@
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
 import { useCurrentAccount } from './account';
 import { getVaultService } from './core';
-import { getVaultRootKey } from './vault';
 
 export const getHasVaultKey = () => ['vault', 'hasAny'] as const;
 
@@ -20,7 +18,7 @@ export function useHasVault(): UseQueryResult<boolean> {
 }
 
 /**
- * Composite ready state based on vault presence and current account.
+ * App readiness depends on wallet records, not a selected chain's address.
  * @example
  * const { data: ready } = useWalletReady();
  */
@@ -29,13 +27,8 @@ export function useWalletReady(): { data: boolean; isLoading: boolean; error: Er
   const accountQuery = useCurrentAccount();
 
   const isLoading = hasVaultQuery.isLoading || accountQuery.isLoading;
-  const error = (hasVaultQuery.error as Error | null) || (accountQuery.error as Error | null);
+  const error = hasVaultQuery.error || accountQuery.error;
 
-  const data = useMemo(() => {
-    if (isLoading || error) return false;
-    if (!hasVaultQuery.data) return true; // onboarding ready when no vaults
-    return accountQuery.data?.currentAddressId != null;
-  }, [hasVaultQuery.data, accountQuery.data, isLoading, error]);
-
+  const data = !isLoading && !error && (!hasVaultQuery.data || accountQuery.data != null);
   return { data, isLoading, error };
 }

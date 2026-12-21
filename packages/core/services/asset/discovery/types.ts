@@ -3,10 +3,7 @@ import type { AssetTypeValue } from '@core/types/asset';
 import type { NetworkType } from '@core/utils/consts';
 
 export type AssetDiscoveryInput = {
-  address: {
-    value: string;
-    hex: string;
-  };
+  address: string;
   network: {
     chainId: string;
     networkType: NetworkType;

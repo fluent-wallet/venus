@@ -7,6 +7,7 @@ export type UiLanguage = 'en' | 'zh-Hant' | 'system';
 const MODE_KEY = 'mode';
 const TOTAL_PRICE_VISIBLE_KEY = 'totalPriceVisible';
 const I18N_LANG_KEY = 'i18n-lang';
+const EXTERNAL_WEBSITE_WARNING_KEY = 'externalWebsiteWarningEnabled';
 
 @injectable()
 export class UiPreferencesService {
@@ -41,5 +42,13 @@ export class UiPreferencesService {
 
   async setLanguage(language: UiLanguage): Promise<void> {
     await this.storage.set(I18N_LANG_KEY, language);
+  }
+
+  async getExternalWebsiteWarningEnabled(): Promise<boolean> {
+    return (await this.storage.get<boolean>(EXTERNAL_WEBSITE_WARNING_KEY)) ?? true;
+  }
+
+  async setExternalWebsiteWarningEnabled(enabled: boolean): Promise<void> {
+    await this.storage.set(EXTERNAL_WEBSITE_WARNING_KEY, enabled);
   }
 }

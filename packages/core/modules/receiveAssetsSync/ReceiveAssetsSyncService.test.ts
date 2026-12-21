@@ -6,13 +6,14 @@ import type { Asset } from '@core/database/models/Asset';
 import { AssetSource, AssetType } from '@core/database/models/Asset';
 import TableName from '@core/database/TableName';
 import { type CoreEventMap, InMemoryEventBus } from '@core/modules/eventBus';
+import type { AddressService } from '@core/services/address';
 import type { INetwork } from '@core/services/network/types';
 import { createTestAccount, seedNetwork } from '@core/testUtils/fixtures';
 import { createSilentLogger, mockDatabase } from '@core/testUtils/mocks';
 import { StubChainProvider } from '@core/testUtils/mocks/chainProviders';
 import { convertToChecksum } from '@core/utils/account';
-import { Interface } from '@ethersproject/abi';
 import { Q } from '@nozbe/watermelondb';
+import { Interface } from 'ethers';
 import { ReceiveAssetsSyncService } from './ReceiveAssetsSyncService';
 
 const tokenListIface = new Interface(ESpaceTokenList);
@@ -24,32 +25,38 @@ const flushPromises = async (): Promise<void> => {
 const waitForFirst = async (params: {
   eventBus: InMemoryEventBus<CoreEventMap>;
   timeoutMs?: number;
+  count?: number;
 }): Promise<
   { kind: 'succeeded'; payload: CoreEventMap['receive-assets-sync/succeeded'] } | { kind: 'failed'; payload: CoreEventMap['receive-assets-sync/failed'] }
 > => {
-  const { eventBus, timeoutMs = 2000 } = params;
+  const { eventBus, timeoutMs = 2000, count = 1 } = params;
 
-  return (await Promise.race([
-    new Promise((resolve) => {
-      const s1 = eventBus.on('receive-assets-sync/succeeded', (payload) => {
-        s1.unsubscribe();
-        s2.unsubscribe();
-        resolve({ kind: 'succeeded', payload });
-      });
-      const s2 = eventBus.on('receive-assets-sync/failed', (payload) => {
-        s1.unsubscribe();
-        s2.unsubscribe();
-        resolve({ kind: 'failed', payload });
-      });
-    }),
-    new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('timeout waiting receive-assets-sync event')), timeoutMs);
-    }),
-  ])) as any;
+  return new Promise((resolve, reject) => {
+    let received = 0;
+    const timeout = setTimeout(() => {
+      succeeded.unsubscribe();
+      failed.unsubscribe();
+      reject(new Error('timeout waiting receive-assets-sync event'));
+    }, timeoutMs);
+    const succeeded = eventBus.on('receive-assets-sync/succeeded', (payload) => {
+      received += 1;
+      if (received < count) return;
+      clearTimeout(timeout);
+      succeeded.unsubscribe();
+      failed.unsubscribe();
+      resolve({ kind: 'succeeded', payload });
+    });
+    const failed = eventBus.on('receive-assets-sync/failed', (payload) => {
+      clearTimeout(timeout);
+      succeeded.unsubscribe();
+      failed.unsubscribe();
+      resolve({ kind: 'failed', payload });
+    });
+  });
 };
 
 describe('ReceiveAssetsSyncService', () => {
-  it('creates Official ERC20 into current address assetRule', async () => {
+  it('creates one Official ERC20 when sync writers run concurrently', async () => {
     const db = mockDatabase();
     const logger = createSilentLogger();
 
@@ -57,11 +64,16 @@ describe('ReceiveAssetsSyncService', () => {
     const { address } = await createTestAccount(db, { network, assetRule, selected: true });
 
     const accountService: any = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId: address.id })),
+      getCurrentAccount: jest.fn(async () => ({ id: address.account.id })),
     };
 
     const networkService: any = {
-      getCurrentNetwork: jest.fn(async () => ({ id: network.id, chainId: network.chainId, networkType: network.networkType })),
+      getCurrentNetwork: jest.fn(async () => ({
+        id: network.id,
+        chainId: network.chainId,
+        caip2ChainId: network.caip2ChainId,
+        networkType: network.networkType,
+      })),
     };
     const chainRegistry = new ChainRegistry();
     const provider = new StubChainProvider({ chainId: network.chainId, networkType: network.networkType });
@@ -89,18 +101,29 @@ describe('ReceiveAssetsSyncService', () => {
       } as unknown as Response;
     });
 
-    const service = new ReceiveAssetsSyncService({
-      db: db,
+    const options = {
+      db,
       chainRegistry,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async () => ({
+          accountId: address.account.id,
+          addressId: address.id,
+          caip2ChainId: network.caip2ChainId,
+          address: address.address,
+        })),
+      } as unknown as AddressService,
       networkService,
       eventBus,
       now: () => 1700000000000,
       logger,
       fetchFn,
-    });
-    const p = waitForFirst({ eventBus });
+    };
+    const service = new ReceiveAssetsSyncService(options);
+    const concurrentService = new ReceiveAssetsSyncService(options);
+    const p = waitForFirst({ eventBus, count: 2 });
     service.start();
+    concurrentService.start();
 
     try {
       const first = await p;
@@ -114,6 +137,7 @@ describe('ReceiveAssetsSyncService', () => {
       expect(assets[0].source).toBe(AssetSource.Official);
     } finally {
       service.stop();
+      concurrentService.stop();
     }
   });
 
@@ -124,11 +148,16 @@ describe('ReceiveAssetsSyncService', () => {
     const { address } = await createTestAccount(db, { network, assetRule, selected: true });
 
     const accountService: any = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId: address.id })),
+      getCurrentAccount: jest.fn(async () => ({ id: address.account.id })),
     };
 
     const networkService: any = {
-      getCurrentNetwork: jest.fn(async () => ({ id: network.id, chainId: network.chainId, networkType: network.networkType })),
+      getCurrentNetwork: jest.fn(async () => ({
+        id: network.id,
+        chainId: network.chainId,
+        caip2ChainId: network.caip2ChainId,
+        networkType: network.networkType,
+      })),
     };
 
     const token = '0x0000000000000000000000000000000000000002';
@@ -176,6 +205,14 @@ describe('ReceiveAssetsSyncService', () => {
       db: db,
       chainRegistry,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async () => ({
+          accountId: address.account.id,
+          addressId: address.id,
+          caip2ChainId: network.caip2ChainId,
+          address: address.address,
+        })),
+      } as unknown as AddressService,
       networkService,
       eventBus,
       now: () => 1700000000000,
@@ -213,11 +250,16 @@ describe('ReceiveAssetsSyncService', () => {
     const { address } = await createTestAccount(db, { network, assetRule, selected: true });
 
     const accountService: any = {
-      getCurrentAccount: jest.fn(async () => ({ currentAddressId: address.id })),
+      getCurrentAccount: jest.fn(async () => ({ id: address.account.id })),
     };
 
     const networkService: any = {
-      getCurrentNetwork: jest.fn(async () => ({ id: network.id, chainId: network.chainId, networkType: network.networkType })),
+      getCurrentNetwork: jest.fn(async () => ({
+        id: network.id,
+        chainId: network.chainId,
+        caip2ChainId: network.caip2ChainId,
+        networkType: network.networkType,
+      })),
     };
 
     const chainRegistry = new ChainRegistry();
@@ -250,6 +292,14 @@ describe('ReceiveAssetsSyncService', () => {
       db,
       chainRegistry,
       accountService,
+      addressService: {
+        getAddressByAccountAndChain: jest.fn(async () => ({
+          accountId: address.account.id,
+          addressId: address.id,
+          caip2ChainId: network.caip2ChainId,
+          address: address.address,
+        })),
+      } as unknown as AddressService,
       networkService,
       eventBus,
       now: () => 1700000000000,
@@ -273,6 +323,7 @@ describe('ReceiveAssetsSyncService', () => {
       endpointsList: network.endpointsList,
       netId: network.netId,
       chainId: network.chainId,
+      caip2ChainId: network.caip2ChainId,
       gasBuffer: network.gasBuffer,
       networkType: network.networkType,
       chainType: network.chainType,

@@ -1,2 +1,9 @@
+export type {
+  WalletConnectProposalAccount,
+  WalletConnectProposalApprovalInput,
+  WalletConnectProposalNetworks,
+  WalletConnectProposalRequest,
+  WalletConnectSession,
+} from './types';
 export { WalletConnectModule } from './WalletConnectModule';
-export { WalletConnectService, type WalletConnectSessionSnapshot } from './WalletConnectService';
+export { WalletConnectService } from './WalletConnectService';

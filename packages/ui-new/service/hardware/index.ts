@@ -7,7 +7,7 @@ export function useConnectHardware() {
   const service = getHardwareWalletService();
   return useMutation({
     mutationFn: async (input: { type: string; options?: HardwareConnectOptions }) => {
-      return service.connectAndSync(input.type, input.options);
+      return service.connectAndList(input.type, input.options);
     },
   });
 }

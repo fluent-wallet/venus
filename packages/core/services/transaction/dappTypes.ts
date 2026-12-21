@@ -1,14 +1,9 @@
-import type { Address, EvmRpcTransactionRequest, Hex } from '@core/types';
-import type { TypedDataDomain, TypedDataField } from 'ethers';
+import type { Address, EvmRpcTransactionRequest, EvmTypedDataV4, Hex } from '@core/types';
 
+export type { EvmTypedDataV4 } from '@core/types';
+
+// Text is UTF-8; raw contains message bytes.
 export type EvmSignableMessage = string | { raw: Hex };
-
-export type EvmTypedDataV4 = {
-  domain: TypedDataDomain;
-  types: Record<string, TypedDataField[]>;
-  message: Record<string, unknown>;
-  primaryType?: string;
-};
 
 export type EvmSignMessageParameters = {
   from: Address;

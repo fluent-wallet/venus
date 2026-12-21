@@ -1,10 +1,11 @@
+import { ChainRegistry } from '@core/chains';
 import type { Database } from '@core/database';
 import type { Account } from '@core/database/models/Account';
 import type { AccountGroup } from '@core/database/models/AccountGroup';
 import type { Address } from '@core/database/models/Address';
 import type { AddressBook } from '@core/database/models/AddressBook';
 import type { Network } from '@core/database/models/Network';
-import type { Permission } from '@core/database/models/Permission';
+import { findNetworkByCaip2ChainId } from '@core/database/models/Network/find';
 import type { Signature } from '@core/database/models/Signature';
 import type { Tx } from '@core/database/models/Tx';
 import type { TxExtra } from '@core/database/models/TxExtra';
@@ -15,16 +16,17 @@ import { VaultType } from '@core/database/models/Vault/VaultType';
 import TableName from '@core/database/TableName';
 import { CORE_IDENTIFIERS } from '@core/di';
 import { HARDWARE_WALLET_TYPES } from '@core/hardware/bsim/constants';
-import { NetworkType } from '@core/types';
+import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
 import type { CryptoTool } from '@core/types/crypto';
-import { fromPrivate, toChecksum } from '@core/utils/account';
-import { convertHexToBase32 } from '@core/utils/address';
 import { addHexPrefix, stripHexPrefix } from '@core/utils/base';
-import { generateMnemonic, getNthAccountOfHDKey } from '@core/utils/hdkey';
+import { generateMnemonic } from '@core/utils/hdkey';
 import { type Model, Q } from '@nozbe/watermelondb';
 import { Mnemonic } from 'ethers';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import { getGroupedAccountNickname } from '../account/naming';
+import { AddressService } from '../address/AddressService';
+import { AccountPermissionService } from '../connection/AccountPermissionService';
+import { SiteConnectionService } from '../connection/SiteConnectionService';
 import { HardwareWalletService } from '../hardware/HardwareWalletService';
 import { VAULT_ACCOUNT_PREFIX, VAULT_DEFAULTS, VAULT_GROUP_LABEL } from './constants';
 import type { CreateBSIMVaultInput, CreateHDVaultInput, CreatePrivateKeyVaultInput, CreatePublicAddressVaultInput, DeleteVaultPlan, IVault } from './types';
@@ -40,6 +42,16 @@ export class VaultService {
 
   @inject(HardwareWalletService)
   private readonly hardwareWalletService!: HardwareWalletService;
+
+  @inject(AddressService)
+  private readonly addressService!: AddressService;
+
+  @inject(ChainRegistry)
+  private readonly chainRegistry!: ChainRegistry;
+
+  @inject(SiteConnectionService) private readonly siteConnections!: SiteConnectionService;
+  @inject(AccountPermissionService) private readonly accountPermissions!: AccountPermissionService;
+  @inject(CORE_IDENTIFIERS.EVENT_BUS) @optional() private readonly eventBus?: EventBus<CoreEventMap>;
 
   private async toInterface(vault: Vault, accountGroupId?: string): Promise<IVault> {
     const group = accountGroupId ? await this.database.get<AccountGroup>(TableName.AccountGroup).find(accountGroupId) : await vault.getAccountGroup();
@@ -90,25 +102,6 @@ export class VaultService {
       record.selected = selected;
       record.accountGroup.set(accountGroup);
     });
-  }
-
-  private async prepareAddresses(account: Account, networks: Network[], resolveHex: (network: Network) => Promise<string>): Promise<Address[]> {
-    return Promise.all(
-      networks.map(async (network) => {
-        const assetRule = await network.defaultAssetRule;
-        if (!assetRule) {
-          throw new Error(`Missing default asset rule for network ${network.id}`);
-        }
-        const checksum = toChecksum(await resolveHex(network));
-        return this.database.get<Address>(TableName.Address).prepareCreate((record) => {
-          record.account.set(account);
-          record.network.set(network);
-          record.assetRule.set(assetRule);
-          record.hex = checksum;
-          record.base32 = network.networkType === NetworkType.Conflux ? convertHexToBase32(checksum, network.netId) : checksum;
-        });
-      }),
-    );
   }
 
   // Future direction:
@@ -177,42 +170,44 @@ export class VaultService {
     const mnemonic = input.mnemonic ?? generateMnemonic();
     const isImport = Boolean(input.mnemonic);
 
-    const [encryptedMnemonic, isFirstVault, sameTypeCount] = await Promise.all([
+    const [encryptedMnemonic, addressEntries] = await Promise.all([
       this.cryptoTool.encrypt(mnemonic, input.password),
-      this.isFirstVault(),
-      this.countVaultsOfType(VaultType.HierarchicalDeterministic),
+      Promise.all(
+        networks.map(async (network) => {
+          const chain = this.chainRegistry.getByCaip2ChainId(network.caip2ChainId);
+          if (!chain) throw new Error(`Chain ${network.caip2ChainId} is not registered.`);
+          return [network.caip2ChainId, await chain.deriveMnemonicAccount(mnemonic, 0)] as const;
+        }),
+      ),
     ]);
+    const addressesByChain = new Map(addressEntries);
 
-    const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
-      record.type = VaultType.HierarchicalDeterministic;
-      record.device = VAULT_DEFAULTS.DEVICE;
-      record.hardwareDeviceId = null;
-      record.data = encryptedMnemonic;
-      record.cfxOnly = false;
-      record.isBackup = isImport;
-      record.source = isImport ? VaultSourceType.IMPORT_BY_USER : VaultSourceType.CREATE_BY_WALLET;
-    });
+    const { vaultRecord, accountGroup } = await this.database.write(async () => {
+      const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.HierarchicalDeterministic)]);
 
-    const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.HierarchicalDeterministic, sameTypeCount);
-
-    const defaultNickname = getGroupedAccountNickname(0);
-    const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
-      index: 0,
-      selected: isFirstVault,
-    });
-
-    const addresses = await this.prepareAddresses(account, networks, async (network) => {
-      const hdPath = await network.hdPath.fetch();
-      const { hexAddress } = await getNthAccountOfHDKey({
-        mnemonic,
-        hdPath: hdPath.value,
-        nth: 0,
+      const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
+        record.type = VaultType.HierarchicalDeterministic;
+        record.device = VAULT_DEFAULTS.DEVICE;
+        record.hardwareDeviceId = null;
+        record.data = encryptedMnemonic;
+        record.cfxOnly = false;
+        record.isBackup = isImport;
+        record.source = isImport ? VaultSourceType.IMPORT_BY_USER : VaultSourceType.CREATE_BY_WALLET;
       });
-      return hexAddress;
-    });
 
-    await this.database.write(async () => {
+      const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.HierarchicalDeterministic, sameTypeCount);
+
+      const defaultNickname = getGroupedAccountNickname(0);
+      const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
+        index: 0,
+        selected: isFirstVault,
+      });
+
+      const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => addressesByChain.get(chain.caip2ChainId)!);
+
       await this.database.batch(vaultRecord, accountGroup, account, ...addresses);
+
+      return { vaultRecord, accountGroup };
     });
 
     return this.toInterface(vaultRecord, accountGroup.id);
@@ -224,33 +219,36 @@ export class VaultService {
   async createPrivateKeyVault(input: CreatePrivateKeyVaultInput): Promise<IVault> {
     const networks = await this.fetchNetworks();
 
-    const [encryptedKey, isFirstVault, sameTypeCount] = await Promise.all([
-      this.cryptoTool.encrypt(input.privateKey, input.password),
-      this.isFirstVault(),
-      this.countVaultsOfType(VaultType.PrivateKey),
-    ]);
+    const encryptedKey = await this.cryptoTool.encrypt(input.privateKey, input.password);
 
-    const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
-      record.type = VaultType.PrivateKey;
-      record.device = VAULT_DEFAULTS.DEVICE;
-      record.data = encryptedKey;
-      record.cfxOnly = false;
-      record.isBackup = true;
-      record.source = VaultSourceType.IMPORT_BY_USER;
-    });
+    const { vaultRecord, accountGroup } = await this.database.write(async () => {
+      const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.PrivateKey)]);
 
-    const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.PrivateKey, sameTypeCount);
+      const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
+        record.type = VaultType.PrivateKey;
+        record.device = VAULT_DEFAULTS.DEVICE;
+        record.data = encryptedKey;
+        record.cfxOnly = false;
+        record.isBackup = true;
+        record.source = VaultSourceType.IMPORT_BY_USER;
+      });
 
-    const defaultNickname = `${VAULT_ACCOUNT_PREFIX[VaultType.PrivateKey]} - ${sameTypeCount + 1}`;
-    const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
-      index: 0,
-      selected: isFirstVault,
-    });
+      const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.PrivateKey, sameTypeCount);
 
-    const addresses = await this.prepareAddresses(account, networks, async () => fromPrivate(input.privateKey).address);
+      const defaultNickname = `${VAULT_ACCOUNT_PREFIX[VaultType.PrivateKey]} - ${sameTypeCount + 1}`;
+      const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
+        index: 0,
+        selected: isFirstVault,
+      });
 
-    await this.database.write(async () => {
+      const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => ({
+        address: chain.getAddressFromPrivateKey(input.privateKey),
+        derivationPath: null,
+      }));
+
       await this.database.batch(vaultRecord, accountGroup, account, ...addresses);
+
+      return { vaultRecord, accountGroup };
     });
 
     return this.toInterface(vaultRecord, accountGroup.id);
@@ -264,15 +262,8 @@ export class VaultService {
     let resolvedHardwareDeviceId = input.hardwareDeviceId;
 
     if (!resolvedAccounts) {
-      const result = await this.hardwareWalletService.connectAndSync(HARDWARE_WALLET_TYPES.BSIM, input.connectOptions);
-      const detected = result.accounts.map((account) => ({
-        index: account.index,
-        hexAddress: account.address,
-      }));
-      detected.sort((a, b) => a.index - b.index);
-
-      // create bsim wallet we only get one account from the device
-      resolvedAccounts = detected.slice(0, 1);
+      const result = await this.hardwareWalletService.connectAndList(HARDWARE_WALLET_TYPES.BSIM, input.connectOptions);
+      resolvedAccounts = [...result.accounts].sort((a, b) => a.index - b.index).slice(0, 1);
       resolvedHardwareDeviceId = resolvedHardwareDeviceId ?? result.deviceId;
     }
 
@@ -281,43 +272,51 @@ export class VaultService {
     }
 
     const networks = await this.fetchNetworks();
-    const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.BSIM)]);
     let bsimMarker = 'BSIM Wallet';
     if (typeof input.password === 'string' && input.password.length > 0) {
       bsimMarker = await this.cryptoTool.encrypt('BSIM Wallet', input.password);
     }
 
-    const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
-      record.type = VaultType.BSIM;
-      record.device = VAULT_DEFAULTS.DEVICE;
-      record.hardwareDeviceId = resolvedHardwareDeviceId ?? null;
-      record.data = bsimMarker;
-      record.cfxOnly = false;
-      record.isBackup = false;
-      record.source = VaultSourceType.CREATE_BY_WALLET;
-    });
+    const accountsToImport = resolvedAccounts;
 
-    const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.BSIM, sameTypeCount);
+    const { vaultRecord, accountGroup } = await this.database.write(async () => {
+      const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.BSIM)]);
 
-    const accountRecords: Account[] = [];
-    const addressRecords: Address[] = [];
-
-    for (let idx = 0; idx < resolvedAccounts.length; idx += 1) {
-      const { index, hexAddress } = resolvedAccounts[idx];
-
-      const nickname = getGroupedAccountNickname(index);
-      const account = this.createAccountRecord(accountGroup, nickname, {
-        index,
-        selected: isFirstVault && idx === 0,
+      const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
+        record.type = VaultType.BSIM;
+        record.device = VAULT_DEFAULTS.DEVICE;
+        record.hardwareDeviceId = resolvedHardwareDeviceId ?? null;
+        record.data = bsimMarker;
+        record.cfxOnly = false;
+        record.isBackup = false;
+        record.source = VaultSourceType.CREATE_BY_WALLET;
       });
-      const addresses = await this.prepareAddresses(account, networks, async () => hexAddress);
 
-      accountRecords.push(account);
-      addressRecords.push(...addresses);
-    }
+      const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.BSIM, sameTypeCount);
 
-    await this.database.write(async () => {
+      const accountRecords: Account[] = [];
+      const addressRecords: Address[] = [];
+
+      for (let idx = 0; idx < accountsToImport.length; idx += 1) {
+        const { index, publicKey } = accountsToImport[idx];
+
+        const nickname = getGroupedAccountNickname(index);
+        const account = this.createAccountRecord(accountGroup, nickname, {
+          index,
+          selected: isFirstVault && idx === 0,
+        });
+        const addresses = await this.addressService.prepareAddresses(account, networks, async (chain) => ({
+          address: chain.getAddressFromPublicKey(publicKey),
+          derivationPath: null,
+        }));
+
+        accountRecords.push(account);
+        addressRecords.push(...addresses);
+      }
+
       await this.database.batch(vaultRecord, accountGroup, ...accountRecords, ...addressRecords);
+
+      return { vaultRecord, accountGroup };
     });
 
     return this.toInterface(vaultRecord, accountGroup.id);
@@ -327,31 +326,38 @@ export class VaultService {
    * Import a public address
    */
   async createPublicAddressVault(input: CreatePublicAddressVaultInput): Promise<IVault> {
-    const networks = await this.fetchNetworks();
-    const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.PublicAddress)]);
+    const network = await findNetworkByCaip2ChainId(this.database, input.caip2ChainId);
+    if (!network) throw new Error(`Chain ${input.caip2ChainId} is not configured.`);
 
-    const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
-      record.type = VaultType.PublicAddress;
-      record.device = VAULT_DEFAULTS.DEVICE;
-      record.hardwareDeviceId = null;
-      record.data = input.hexAddress;
-      record.cfxOnly = false;
-      record.isBackup = false;
-      record.source = VaultSourceType.IMPORT_BY_USER;
-    });
+    const { vaultRecord, accountGroup } = await this.database.write(async () => {
+      const [isFirstVault, sameTypeCount] = await Promise.all([this.isFirstVault(), this.countVaultsOfType(VaultType.PublicAddress)]);
 
-    const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.PublicAddress, sameTypeCount);
+      const vaultRecord = this.database.get<Vault>(TableName.Vault).prepareCreate((record) => {
+        record.type = VaultType.PublicAddress;
+        record.device = VAULT_DEFAULTS.DEVICE;
+        record.hardwareDeviceId = null;
+        record.data = input.address;
+        record.cfxOnly = false;
+        record.isBackup = false;
+        record.source = VaultSourceType.IMPORT_BY_USER;
+      });
 
-    const defaultNickname = `${VAULT_ACCOUNT_PREFIX[VaultType.PublicAddress]} - ${sameTypeCount + 1}`;
-    const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
-      index: 0,
-      selected: isFirstVault,
-    });
+      const accountGroup = this.createAccountGroupRecord(vaultRecord, VaultType.PublicAddress, sameTypeCount);
 
-    const addresses = await this.prepareAddresses(account, networks, async () => input.hexAddress);
+      const defaultNickname = `${VAULT_ACCOUNT_PREFIX[VaultType.PublicAddress]} - ${sameTypeCount + 1}`;
+      const account = this.createAccountRecord(accountGroup, input.accountNickname ?? defaultNickname, {
+        index: 0,
+        selected: isFirstVault,
+      });
 
-    await this.database.write(async () => {
+      const addresses = await this.addressService.prepareAddresses(account, [network], async (chain) => ({
+        address: chain.parseAddress(input.address),
+        derivationPath: null,
+      }));
+
       await this.database.batch(vaultRecord, accountGroup, account, ...addresses);
+
+      return { vaultRecord, accountGroup };
     });
 
     return this.toInterface(vaultRecord, accountGroup.id);
@@ -384,23 +390,17 @@ export class VaultService {
     }
 
     if (vault.type === VaultType.PrivateKey) {
-      if (!vault.data) {
-        throw new Error('Vault data is missing.');
-      }
+      if (!vault.data) throw new Error('Vault data is missing.');
       return this.cryptoTool.decrypt<string>(vault.data, password);
     }
 
     if (vault.type === VaultType.HierarchicalDeterministic) {
-      const [mnemonic, network] = await Promise.all([this.getDecryptedMnemonic(vault, password), address.network.fetch()]);
-      const hdPath = await network.hdPath.fetch();
-
-      const { privateKey } = await getNthAccountOfHDKey({
-        mnemonic,
-        hdPath: hdPath.value,
-        nth: account.index,
-      });
-
-      return privateKey;
+      const derivationPath = address.derivationPath;
+      if (!derivationPath) throw new Error('Mnemonic address derivation path is missing.');
+      const mnemonic = await this.getDecryptedMnemonic(vault, password);
+      const chain = this.chainRegistry.getByCaip2ChainId(address.caip2ChainId);
+      if (!chain) throw new Error(`Chain ${address.caip2ChainId} is not registered.`);
+      return chain.derivePrivateKey(mnemonic, derivationPath);
     }
 
     throw new Error(`Vault type ${vault.type} does not expose a private key.`);
@@ -456,10 +456,7 @@ export class VaultService {
     const accounts = await this.queryByIds<Account>(TableName.Account, 'account_group_id', [accountGroup.id]);
     const accountIds = accounts.map((account) => account.id);
 
-    const [permissions, addresses] = await Promise.all([
-      this.queryByIds<Permission>(TableName.Permission, 'account_id', accountIds),
-      this.queryByIds<Address>(TableName.Address, 'account_id', accountIds),
-    ]);
+    const addresses = await this.queryByIds<Address>(TableName.Address, 'account_id', accountIds);
     const addressIds = addresses.map((address) => address.id);
 
     const [signatures, addressBooks, txs] = await Promise.all([
@@ -485,7 +482,6 @@ export class VaultService {
       vault,
       accountGroup,
       accounts,
-      permissions,
       addresses,
       signatures,
       addressBooks,
@@ -499,7 +495,6 @@ export class VaultService {
     return [
       ...plan.signatures.map((signature) => signature.prepareDestroyPermanently()),
       ...plan.addressBooks.map((addressBook) => addressBook.prepareDestroyPermanently()),
-      ...plan.permissions.map((permission) => permission.prepareDestroyPermanently()),
       ...plan.txs.map((tx) => tx.prepareDestroyPermanently()),
       ...plan.txPayloads.map((txPayload) => txPayload.prepareDestroyPermanently()),
       ...plan.txExtras.map((txExtra) => txExtra.prepareDestroyPermanently()),
@@ -511,14 +506,17 @@ export class VaultService {
   }
 
   async deleteVault(vaultId: string): Promise<void> {
-    const vault = await this.database.get<Vault>(TableName.Vault).find(vaultId);
-    const operations = this.toVaultDeletionOperations(await this.buildVaultDeletionPlan(vault));
-
-    await this.database.write(async () => {
-      if (operations.length) {
-        await this.database.batch(...operations);
-      }
+    const removed = await this.database.write(async () => {
+      const vault = await this.database.get<Vault>(TableName.Vault).find(vaultId);
+      const plan = await this.buildVaultDeletionPlan(vault);
+      const accountIds = plan.accounts.map((account) => account.id);
+      const permissions = await this.accountPermissions.prepareAccountRemoval(accountIds);
+      const removal = await this.siteConnections.prepareAccountRemoval(accountIds, permissions.fullyRevokedKeys);
+      await this.database.batch(...this.toVaultDeletionOperations(plan), ...permissions.operations, ...removal.prepareUpdates());
+      return { origins: removal.origins, accountIds, connectionKeys: permissions.connectionKeys };
     });
+    for (const origin of removed.origins) this.eventBus?.emit('site-connection/changed', { origin, disconnected: true });
+    this.eventBus?.emit('account/removed', { accountIds: removed.accountIds, connectionKeys: removed.connectionKeys });
   }
 
   async finishBackup(vaultId: string): Promise<void> {

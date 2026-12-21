@@ -1,5 +1,6 @@
 import type { Logger, RuntimeScheduler } from '@core/runtime/types';
 import type { AccountService } from '@core/services/account';
+import type { AddressService } from '@core/services/address';
 import type { NetworkService } from '@core/services/network';
 import type { IChainProvider } from '@core/types';
 import type { CoreEventMap, EventBus, Subscription } from '../eventBus';
@@ -9,9 +10,10 @@ export type TxSyncKey = { addressId: string; networkId: string };
 
 export type TxSyncSchedulerOptions = {
   eventBus: EventBus<CoreEventMap>;
-  accountService: AccountService;
-  networkService: NetworkService;
-  txSyncService: TxSyncService;
+  accountService: Pick<AccountService, 'getCurrentAccount'>;
+  addressService: Pick<AddressService, 'getAddressByAccountAndChain'>;
+  networkService: Pick<NetworkService, 'getCurrentNetwork'>;
+  txSyncService: Pick<TxSyncService, 'scanActiveKeys' | 'refreshKey'>;
 
   getProvider: (key: TxSyncKey) => Promise<IChainProvider>;
 
@@ -39,9 +41,10 @@ const IDLE_NEXT_AT_MS = Number.POSITIVE_INFINITY;
 
 export class TxSyncScheduler {
   private readonly eventBus: EventBus<CoreEventMap>;
-  private readonly accountService: AccountService;
-  private readonly networkService: NetworkService;
-  private readonly txSyncService: TxSyncService;
+  private readonly accountService: TxSyncSchedulerOptions['accountService'];
+  private readonly addressService: TxSyncSchedulerOptions['addressService'];
+  private readonly networkService: TxSyncSchedulerOptions['networkService'];
+  private readonly txSyncService: TxSyncSchedulerOptions['txSyncService'];
   private readonly getProvider: (key: TxSyncKey) => Promise<IChainProvider>;
   private readonly scheduler: RuntimeScheduler;
   private readonly now: () => number;
@@ -68,10 +71,12 @@ export class TxSyncScheduler {
   private activeCount = 0;
 
   private runGeneration = 0;
+  private selectionRevision = 0;
 
   constructor(options: TxSyncSchedulerOptions) {
     this.eventBus = options.eventBus;
     this.accountService = options.accountService;
+    this.addressService = options.addressService;
     this.networkService = options.networkService;
     this.txSyncService = options.txSyncService;
     this.getProvider = options.getProvider;
@@ -92,17 +97,14 @@ export class TxSyncScheduler {
     this.runGeneration += 1;
 
     this.subs.push(
-      this.eventBus.on('account/current-changed', (payload) => {
-        this.currentAddressId = payload.account.currentAddressId;
-        this.recomputeHighKeyAndPoll('account_changed');
+      this.eventBus.on('account/current-changed', () => {
+        void this.refreshSelectedAddress('account_changed');
       }),
     );
 
     this.subs.push(
-      this.eventBus.on('network/current-changed', (payload) => {
-        const networkId = payload.network.id;
-        this.currentNetworkId = networkId;
-        void this.refreshCurrentAddressIdForSelectedNetwork({ reason: 'network_changed', expectedNetworkId: networkId, gen: this.runGeneration });
+      this.eventBus.on('network/current-changed', () => {
+        void this.refreshSelectedAddress('network_changed');
       }),
     );
 
@@ -128,7 +130,7 @@ export class TxSyncScheduler {
       });
     }, this.scanIntervalMs);
 
-    void this.initHighKeyFromServices(this.runGeneration);
+    void this.refreshSelectedAddress('start');
   }
 
   stop(): void {
@@ -213,13 +215,17 @@ export class TxSyncScheduler {
   private moveHighKeyToBackground(key: TxSyncKey): void {
     const previousNextAtMs = this.highKey.nextAtMs;
     const previousNextPollKind = this.highKey.nextPollKind;
-    const background = this.upsertBackgroundKey(key, previousNextPollKind, previousNextAtMs);
+    const id = this.keyId(key);
+    const background = this.background.get(id);
 
-    if (!background || background.created) return;
+    if (!background) {
+      this.background.set(id, { key, nextAtMs: previousNextAtMs, nextPollKind: previousNextPollKind });
+      return;
+    }
 
-    background.entry.nextAtMs = Math.min(background.entry.nextAtMs, previousNextAtMs);
-    if (this.isMoreUrgentPollKind(previousNextPollKind, background.entry.nextPollKind)) {
-      background.entry.nextPollKind = previousNextPollKind;
+    background.nextAtMs = Math.min(background.nextAtMs, previousNextAtMs);
+    if (this.isMoreUrgentPollKind(previousNextPollKind, background.nextPollKind)) {
+      background.nextPollKind = previousNextPollKind;
     }
   }
 
@@ -241,40 +247,26 @@ export class TxSyncScheduler {
     return true;
   }
 
-  private async initHighKeyFromServices(gen: number): Promise<void> {
+  private async refreshSelectedAddress(reason: string): Promise<void> {
+    const gen = this.runGeneration;
+    const revision = ++this.selectionRevision;
+
     try {
       const [account, network] = await Promise.all([this.accountService.getCurrentAccount(), this.networkService.getCurrentNetwork()]);
+      const address = account ? await this.addressService.getAddressByAccountAndChain({ accountId: account.id, caip2ChainId: network.caip2ChainId }) : null;
 
-      if (!this.started || gen !== this.runGeneration) return;
+      if (!this.started || gen !== this.runGeneration || revision !== this.selectionRevision) return;
 
-      if (!this.currentAddressId) this.currentAddressId = account?.currentAddressId ?? null;
-      if (!this.currentNetworkId) this.currentNetworkId = network?.id ?? null;
-
-      this.recomputeHighKeyAndPoll('start');
+      this.currentAddressId = address?.addressId ?? null;
+      this.currentNetworkId = network.id;
+      this.recomputeHighKeyAndPoll(reason);
     } catch (error) {
-      this.logger?.warn('TxSyncScheduler:init-high-key-failed', { error });
-    }
-  }
-
-  private async refreshCurrentAddressIdForSelectedNetwork(params: { reason: string; expectedNetworkId: string; gen: number }): Promise<void> {
-    try {
-      const account = await this.accountService.getCurrentAccount();
-      if (!this.started || params.gen !== this.runGeneration) return;
-      if (this.currentNetworkId !== params.expectedNetworkId) return;
-
-      this.currentAddressId = account?.currentAddressId ?? null;
-    } catch (error) {
-      this.logger?.warn('TxSyncScheduler:refresh-current-address-failed', { reason: params.reason, error });
-      if (!this.started || params.gen !== this.runGeneration) return;
-      if (this.currentNetworkId !== params.expectedNetworkId) return;
+      this.logger?.warn('TxSyncScheduler:refresh-current-address-failed', { reason, error });
+      if (!this.started || gen !== this.runGeneration || revision !== this.selectionRevision) return;
 
       this.currentAddressId = null;
-    } finally {
-      const shouldRecompute = this.started && params.gen === this.runGeneration && this.currentNetworkId === params.expectedNetworkId;
-
-      if (shouldRecompute) {
-        this.recomputeHighKeyAndPoll(params.reason);
-      }
+      this.currentNetworkId = null;
+      this.recomputeHighKeyAndPoll(reason);
     }
   }
 
@@ -339,7 +331,10 @@ export class TxSyncScheduler {
   private async scanDbAndReconcile(): Promise<void> {
     if (!this.started) return;
 
+    const gen = this.runGeneration;
     const keys = await this.txSyncService.scanActiveKeys();
+    if (!this.started || gen !== this.runGeneration) return;
+
     const seen = new Set<string>();
     let shouldRequestPump = false;
 
@@ -559,22 +554,22 @@ export class TxSyncScheduler {
 
     try {
       const provider = await this.getProvider(key);
-      refreshResult = await this.txSyncService.refreshKey({ ...key, provider, maxResendCount: Number.POSITIVE_INFINITY });
+      refreshResult = await this.txSyncService.refreshKey({ ...key, provider });
     } catch (error) {
       this.logger?.warn('TxSyncScheduler:run-failed', { key, kind, error });
     } finally {
       const shouldReschedule = this.started && gen === this.runGeneration;
 
       if (shouldReschedule) {
-        if (kind === 'high') {
-          const stillHigh = this.isSameKey(this.highKey.value, key);
+        const stillHigh = this.isSameKey(this.highKey.value, key);
+        if (kind === 'high' && stillHigh) {
           const epochOk = typeof highEpochAtStart === 'number' ? highEpochAtStart === this.highEpoch : true;
 
-          if (stillHigh && epochOk) {
+          if (epochOk) {
             this.rescheduleAfterRun(key, kind, refreshResult.nextPollKind);
           }
         } else {
-          this.rescheduleAfterRun(key, kind, refreshResult.nextPollKind);
+          this.rescheduleAfterRun(key, stillHigh ? 'high' : 'background', refreshResult.nextPollKind);
         }
       }
     }

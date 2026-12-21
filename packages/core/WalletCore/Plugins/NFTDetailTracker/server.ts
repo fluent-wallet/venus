@@ -74,7 +74,7 @@ export class NFTDetailTrackerServer implements INFTDetailTrackerServerInterface 
           return;
         }
         setCurrentOpenNFTDetail(params);
-        this.startPolling({ params, accountAddress: address.hex, fetcher });
+        this.startPolling({ params, accountAddress: address.address, fetcher });
       });
     });
   }
@@ -87,7 +87,7 @@ export class NFTDetailTrackerServer implements INFTDetailTrackerServerInterface 
     if (!forceUpdate) {
       this.disposeCurrentPollingSubscription();
     } else {
-      this.cancelCurrentPollingTracker;
+      this.cancelCurrentPollingTracker();
     }
 
     this.cancel$ = new Subject<void>();
@@ -109,17 +109,14 @@ export class NFTDetailTrackerServer implements INFTDetailTrackerServerInterface 
             }
             resolve(true);
           },
-          error: (error) => {
-            // console.log(`Error in trackAssets(network-${network.name} address-${address.hex}):`, error);
+          error: () => {
             reject(false);
           },
           complete: () => {
-            // console.log(`trackAssets(network-${network.name} address-${address.hex}) completed or canceled`);
             reject(false);
           },
         });
     } catch (_) {
-      // console.log()
       reject(false);
     }
 

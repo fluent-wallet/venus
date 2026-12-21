@@ -1,38 +1,18 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb';
 import TableName from '../TableName';
+import * as v5 from './v5';
 
-// WatermelonDB can not define a unique column.
-// We will should do some prevent duplicates manually.
-// see: https://github.com/Nozbe/WatermelonDB/issues/198. https://github.com/Nozbe/WatermelonDB/issues/36
-// isIndexed: true. Indexing makes querying by a column faster.Should add later
+const dappColumns = [
+  { name: 'dapp_origin', type: 'string', isOptional: true },
+  { name: 'dapp_name', type: 'string', isOptional: true },
+  { name: 'dapp_icon', type: 'string', isOptional: true },
+] as const;
+
 const schema = appSchema({
-  version: 4,
+  version: 5,
   tables: [
-    tableSchema({
-      name: TableName.HdPath,
-      columns: [
-        { name: 'name', type: 'string' },
-        { name: 'value', type: 'string' },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Network,
-      columns: [
-        { name: 'name', type: 'string' },
-        { name: 'icon', type: 'string', isOptional: true },
-        { name: 'endpoint', type: 'string' },
-        { name: 'net_identification', type: 'number' },
-        { name: 'gas_buffer', type: 'number' },
-        { name: 'chain_identification', type: 'string' },
-        { name: 'network_type', type: 'string' },
-        { name: 'chain_type', type: 'string' },
-        { name: 'builtin', type: 'boolean', isOptional: true },
-        { name: 'scan_url', type: 'string', isOptional: true },
-        { name: 'selected', type: 'boolean' },
-        { name: 'hd_path_id', type: 'string', isIndexed: true },
-        { name: 'endpoints_list', type: 'string' },
-      ],
-    }),
+    ...v5.siteTables.map(tableSchema),
+    tableSchema(v5.network),
     tableSchema({
       name: TableName.Asset,
       columns: [
@@ -59,12 +39,11 @@ const schema = appSchema({
     tableSchema({
       name: TableName.Signature,
       columns: [
-        { name: 'app_id', type: 'string', isIndexed: true, isOptional: true },
+        ...dappColumns,
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'sign_type', type: 'string' },
         { name: 'message', type: 'string', isOptional: true },
-        { name: 'block_number', type: 'string' },
         { name: 'created_at', type: 'number' },
       ],
     }),
@@ -93,7 +72,7 @@ const schema = appSchema({
         { name: 'resend_count', type: 'number', isOptional: true },
         { name: 'polling_count', type: 'number', isOptional: true },
         { name: 'is_temp_replaced', type: 'boolean', isOptional: true },
-        { name: 'app_id', type: 'string', isIndexed: true, isOptional: true },
+        ...dappColumns,
         { name: 'asset_id', type: 'string', isIndexed: true, isOptional: true },
         { name: 'address_id', type: 'string', isIndexed: true },
         { name: 'tx_extra_id', type: 'string', isIndexed: true },
@@ -172,16 +151,7 @@ const schema = appSchema({
         { name: 'account_group_id', type: 'string', isIndexed: true },
       ],
     }),
-    tableSchema({
-      name: TableName.Address,
-      columns: [
-        { name: 'account_id', type: 'string', isIndexed: true },
-        { name: 'network_id', type: 'string', isIndexed: true },
-        { name: 'asset_rule_id', type: 'string', isIndexed: true },
-        { name: 'base32', type: 'string' },
-        { name: 'hex', type: 'string' },
-      ],
-    }),
+    tableSchema(v5.address),
     tableSchema({
       name: TableName.AddressBook,
       columns: [
@@ -190,36 +160,6 @@ const schema = appSchema({
         { name: 'name', type: 'string' },
         { name: 'address_value', type: 'string' },
         { name: 'type', type: 'string' },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Permission,
-      columns: [
-        { name: 'type', type: 'string' },
-        { name: 'rule', type: 'string' },
-        { name: 'created_at', type: 'number' },
-        { name: 'app_id', type: 'string', isIndexed: true },
-        { name: 'network_id', type: 'string', isIndexed: true },
-        { name: 'account_id', type: 'string', isIndexed: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.App,
-      columns: [
-        { name: 'identity', type: 'string', isIndexed: true },
-        { name: 'origin', type: 'string', isIndexed: true },
-        { name: 'name', type: 'string' },
-        { name: 'icon', type: 'string', isOptional: true },
-      ],
-    }),
-    tableSchema({
-      name: TableName.Request,
-      columns: [
-        { name: 'type', type: 'string' },
-        { name: 'value', type: 'string', isOptional: true },
-        { name: 'status', type: 'string' },
-        { name: 'created_at', type: 'number' },
-        { name: 'app_id', type: 'string', isIndexed: true },
       ],
     }),
   ],

@@ -1,3 +1,4 @@
+import { ZeroAddress } from 'ethers';
 import { atom, useAtomValue } from 'jotai';
 import { atomFamily, atomWithObservable } from 'jotai/utils';
 import { groupBy, sortBy, toPairs } from 'lodash-es';
@@ -6,7 +7,6 @@ import database, { dbRefresh$ } from '../../../../database';
 import type { Account } from '../../../../database/models/Account';
 import VaultType from '../../../../database/models/Vault/VaultType';
 import TableName from '../../../../database/TableName';
-import { zeroAddress } from '../../../../utils/address';
 import { accountGroupsObservable } from './useAccountGroups';
 import { currentNetworkObservable } from './useCurrentNetwork';
 
@@ -22,8 +22,7 @@ export const accountsManageObservable = combineLatest([dbRefresh$.pipe(startWith
           const _accountGroup = await account.accountGroup;
           const accountGroup = accountGroups.find((group) => group.id === _accountGroup.id)! || _accountGroup;
           const addresses = await account.addresses;
-          const networks = await Promise.all(addresses.map((address) => address.network));
-          const currentNetworkAddress = addresses.find((_, index) => networks[index].id === currentNetwork.id);
+          const currentNetworkAddress = addresses.find((address) => address.caip2ChainId === currentNetwork.caip2ChainId);
           return {
             account: {
               key: account.id,
@@ -32,7 +31,7 @@ export const accountsManageObservable = combineLatest([dbRefresh$.pipe(startWith
               index: account.index,
               hidden: account.hidden,
               selected: account.selected,
-              addressValue: currentNetworkAddress ? await currentNetworkAddress.getValue() : zeroAddress,
+              addressValue: currentNetworkAddress ? await currentNetworkAddress.getValue() : ZeroAddress,
             },
             accountGroup,
             vault: await _accountGroup.vault,

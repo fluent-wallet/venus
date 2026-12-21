@@ -1,72 +1,40 @@
-import { SignType } from '@core/database/models/Signature/type';
 import {
+  APPROVAL_CANCELED,
   CoreError,
-  EXTREQ_REQUEST_CANCELED,
-  EXTREQ_REQUEST_TIMEOUT,
-  TX_INVALID_PARAMS,
-  TX_SIGN_ADDRESS_MISMATCH,
-  WC_APPROVE_SESSION_FAILED,
+  DAPP_ACCOUNT_UNAUTHORIZED,
   WC_DISCONNECT_FAILED,
   WC_PAIR_FAILED,
   WC_PAIR_URI_VERSION_NOT_SUPPORTED,
   WC_PAIRING_ALREADY_EXISTS,
-  WC_REJECT_SESSION_FAILED,
-  WC_UNSUPPORTED_CHAINS,
-  WC_UNSUPPORTED_NAMESPACE,
-  WC_UNSUPPORTED_NETWORK,
 } from '@core/errors';
-import type { CoreEventMap, EventBus } from '@core/modules/eventBus';
+import type { CoreEventMap, EventBus, Subscription } from '@core/modules/eventBus';
 import type { Logger } from '@core/runtime/types';
-import {
-  type AccountService,
-  type NetworkService,
-  parseEvmRpcTransactionRequest,
-  parseSignMessageParameters,
-  parseSignTypedDataParameters,
-  type SignatureRecordService,
-  type TransactionService,
-} from '@core/services';
-import type { SigningService } from '@core/services/signing';
+import type { AccountService, NetworkService } from '@core/services';
+import type { AccountPermissionService } from '@core/services/connection/AccountPermissionService';
 import { NetworkType } from '@core/types';
 import type Client from '@reown/walletkit';
 import type { WalletKitTypes } from '@reown/walletkit';
-import { buildApprovedNamespaces, getSdkError, parseUri } from '@walletconnect/utils';
-import { validate as isEvmAddress } from 'ox/Address';
-import type { ExternalRequestSnapshot, ExternalRequestsService, JsonValue } from '../externalRequests';
+import { buildApprovedNamespaces, getChainsFromNamespaces, getSdkError, parseUri } from '@walletconnect/utils';
+import type { ApprovalService } from '../approvals';
+import type { DappRpcService } from '../dappRpc/DappRpcService';
+import { RpcRequestError } from '../dappRpc/errors';
+import type { EthereumOperationApproval } from '../dappRpc/ethereum/approvals';
+import type { RequestApproval, RpcHandler, RpcRequestInfo } from '../dappRpc/types';
+import { getProposalNetworks, walletConnectEvents } from './proposal';
+import { toWalletConnectProposalError, toWalletConnectRpcError, unrecognizedChain, unsupportedMethod } from './rpcErrors';
+import type { WalletConnectProposalApprovalInput, WalletConnectProposalNetworks, WalletConnectProposalRequest, WalletConnectSession } from './types';
+import type { WalletConnectProposalAccounts } from './WalletConnectProposalAccounts';
 
-// White-list for session_request methods.
-const SUPPORTED_SESSION_REQUEST_METHODS = [
-  'personal_sign',
-  'eth_signTypedData',
-  'eth_signTypedData_v3',
-  'eth_signTypedData_v4',
-  'eth_sendTransaction',
-] as const;
-type SupportedSessionRequestMethod = (typeof SUPPORTED_SESSION_REQUEST_METHODS)[number];
-
-const isSupportedSessionRequestMethod = (value: unknown): value is SupportedSessionRequestMethod => {
-  if (typeof value !== 'string') return false;
-  return (SUPPORTED_SESSION_REQUEST_METHODS as readonly string[]).includes(value);
-};
-
-export type WalletConnectSessionSnapshot = {
+type WalletConnectRpcInfo = RpcRequestInfo & { topic: string; chainId: string };
+type SessionProposal = Pick<WalletKitTypes.SessionProposal, 'id' | 'params'> & { verifyContext?: WalletKitTypes.SessionProposal['verifyContext'] };
+type ProposalRecord = { approvalId?: string; result: Promise<void>; reply?: Promise<void> };
+type RequestRecord = {
   topic: string;
-  peer: {
-    metadata: {
-      name: string;
-      url: string;
-      icons?: string[];
-      description?: string;
-    };
-  };
-  namespaces: {
-    eip155?: {
-      accounts: string[];
-      chains?: string[];
-      methods?: string[];
-      events?: string[];
-    };
-  };
+  id: number;
+  accountId?: string;
+  approvalId?: string;
+  result: Promise<unknown>;
+  reply?: Promise<void>;
 };
 
 export type WalletConnectServiceOptions = {
@@ -74,912 +42,462 @@ export type WalletConnectServiceOptions = {
   logger: Logger;
   clientFactory: () => Promise<Client>;
   closeTransportOnStop: boolean;
-
-  /**
-   * Optional allowlist for supported EVM chains (WalletConnect `eip155:<netId>` strings).
-   * When provided, session proposals that require chains outside this list will be rejected.
-   */
-  allowedEip155Chains?: string[];
-
-  externalRequests?: ExternalRequestsService;
-  accountService?: AccountService;
-  networkService?: NetworkService;
-  signingService: SigningService;
-  transactionService?: TransactionService;
-  signatureRecordService?: SignatureRecordService;
+  approvals: ApprovalService;
+  accountService: Pick<AccountService, 'getCurrentAccount' | 'getAccountById'>;
+  networkService: Pick<NetworkService, 'getAvailableNetworks' | 'getAvailableNetworkByCaip2ChainId'>;
+  proposalAccounts: WalletConnectProposalAccounts;
+  permissions: Pick<AccountPermissionService, 'getApprovedAddresses' | 'getConnectionKeys' | 'grant' | 'revoke'>;
+  dappRpc: Pick<DappRpcService, 'createMethods'>;
 };
 
+const requestKey = (topic: string, id: number) => `${topic}:${id}`;
+const permissionKey = (topic: string) => `wc:${topic}`;
+
 export class WalletConnectService {
-  private readonly eventBus: EventBus<CoreEventMap>;
-  private readonly logger: Logger;
-  private readonly clientFactory: () => Promise<Client>;
-  private readonly closeTransportOnStop: boolean;
-
-  private readonly allowedEip155Chains?: string[];
-
-  private readonly externalRequests?: ExternalRequestsService;
-  private readonly accountService?: AccountService;
-  private readonly networkService?: NetworkService;
-  private readonly signingService: SigningService;
-  private readonly transactionService?: TransactionService;
-  private readonly signatureRecordService?: SignatureRecordService;
-
+  private readonly methods: ReadonlyMap<string, RpcHandler<WalletConnectRpcInfo>>;
+  private readonly proposals = new Map<number, ProposalRecord>();
+  // Keep completed operations until the SDK accepts their response.
+  private readonly requests = new Map<string, RequestRecord>();
   private client: Client | null = null;
-  private sessions: WalletConnectSessionSnapshot[] = [];
-  private readonly seenProposalIds = new Set<number>();
-  private readonly seenSessionRequestKeys = new Set<string>();
   private started = false;
   private startInFlight: Promise<void> | null = null;
+  private accountSubscription?: Subscription;
 
-  constructor(options: WalletConnectServiceOptions) {
-    this.eventBus = options.eventBus;
-    this.logger = options.logger;
-    this.clientFactory = options.clientFactory;
-    this.closeTransportOnStop = options.closeTransportOnStop;
-
-    this.allowedEip155Chains = options.allowedEip155Chains;
-
-    this.externalRequests = options.externalRequests;
-    this.accountService = options.accountService;
-    this.networkService = options.networkService;
-    this.signingService = options.signingService;
-    this.transactionService = options.transactionService;
-    this.signatureRecordService = options.signatureRecordService;
+  constructor(private readonly options: WalletConnectServiceOptions) {
+    this.methods = options.dappRpc.createMethods<WalletConnectRpcInfo>(
+      NetworkType.Ethereum,
+      (info) => this.getRequestNetwork(info),
+      (info, address) => this.getAuthorizedRequestAccount(info, address),
+    );
   }
 
-  private readonly onSessionDelete = (event: WalletKitTypes.SessionDelete) => {
-    void this.handleSessionDelete(event);
-  };
-
   private readonly onSessionProposal = (proposal: WalletKitTypes.SessionProposal) => {
-    void this.handleSessionProposal(proposal);
+    this.handleSessionProposal(proposal);
   };
 
   private readonly onSessionRequest = (request: WalletKitTypes.SessionRequest) => {
-    void this.handleSessionRequest(request);
+    this.handleSessionRequest(request);
   };
 
-  public async start(): Promise<void> {
+  private readonly onSessionDelete = ({ topic }: WalletKitTypes.SessionDelete) => {
+    void this.closeSession(topic, 'session_delete').catch((error) => this.options.logger.warn('WalletConnectService:session-delete-failed', { error }));
+  };
+
+  private readonly onProposalExpire = ({ id }: { id: number }) => {
+    const pending = this.proposals.get(id);
+    this.proposals.delete(id);
+    if (pending?.approvalId) this.options.approvals.cancel({ approvalIds: [pending.approvalId], reason: 'expired' });
+  };
+
+  private readonly onSessionRequestExpire = ({ id }: { id: number }) => {
+    const approvalIds: string[] = [];
+    for (const [key, pending] of this.requests) {
+      if (pending.id !== id) continue;
+      this.requests.delete(key);
+      if (pending.approvalId) approvalIds.push(pending.approvalId);
+    }
+    this.options.approvals.cancel({ approvalIds, reason: 'expired' });
+  };
+
+  async start(): Promise<void> {
     if (this.started) {
-      await this.replayPending();
+      this.replayPending();
       return;
     }
     if (this.startInFlight) return this.startInFlight;
 
     const run = (async () => {
-      let client: Client | null = null;
-
-      try {
-        client = await this.clientFactory();
-        this.client = client;
-
-        client.on('session_proposal', this.onSessionProposal);
-        client.on('session_delete', this.onSessionDelete);
-        client.on('session_request', this.onSessionRequest);
-
-        this.started = true;
-        await this.refreshSessions();
-        await this.replayPending();
-
-        this.eventBus.emit('wallet-connect/sessions-changed', { reason: 'init' });
-      } catch (error) {
-        try {
-          if (client) {
-            try {
-              client.off('session_proposal', this.onSessionProposal);
-              client.off('session_delete', this.onSessionDelete);
-              client.off('session_request', this.onSessionRequest);
-            } catch (offError) {
-              this.logger.warn('WalletConnectService:start:cleanup-off-failed', { error: offError });
-            }
-
-            if (this.closeTransportOnStop) {
-              try {
-                const relayer = client.core?.relayer;
-                if (relayer?.transportClose) {
-                  await relayer.transportClose();
-                }
-              } catch (closeError) {
-                this.logger.warn('WalletConnectService:start:cleanup-transport-close-failed', { error: closeError });
-              }
-            }
-          }
-        } finally {
-          if (this.client === client) this.client = null;
-          this.sessions = [];
-          this.seenProposalIds.clear();
-          this.seenSessionRequestKeys.clear();
-          this.started = false;
-        }
-
-        throw error;
-      }
+      const client = await this.options.clientFactory();
+      this.client = client;
+      this.subscribe(client);
+      this.accountSubscription = this.options.eventBus.on('account/removed', ({ accountIds, connectionKeys }) => {
+        void this.updateSessionAccounts(connectionKeys, accountIds).catch((error) =>
+          this.options.logger.warn('WalletConnectService:account-removal-failed', { error }),
+        );
+      });
+      this.started = true;
+      this.replayPending();
+      this.publish('init');
     })();
-
     this.startInFlight = run;
 
     try {
       await run;
+    } catch (error) {
+      await this.stopClient();
+      throw error;
     } finally {
-      if (this.startInFlight === run) this.startInFlight = null;
+      this.startInFlight = null;
     }
   }
 
-  public async stop(): Promise<void> {
-    const inFlight = this.startInFlight;
-    if (inFlight) {
-      try {
-        await inFlight;
-      } catch {
-        // start() may have failed; continue cleanup to ensure stopped state.
-      }
-    }
-
-    if (!this.client) {
-      this.started = false;
-      this.sessions = [];
-      this.seenProposalIds.clear();
-      this.seenSessionRequestKeys.clear();
-      return;
-    }
-
-    const client = this.client;
-    this.client = null;
-    this.started = false;
-
+  async stop(): Promise<void> {
     try {
-      client.off('session_proposal', this.onSessionProposal);
-      client.off('session_delete', this.onSessionDelete);
-      client.off('session_request', this.onSessionRequest);
-    } catch (error) {
-      this.logger.warn('WalletConnectService:stop:off-failed', { error });
+      await this.startInFlight;
+    } catch {
+      // A failed start still needs normal cleanup.
     }
-
-    this.sessions = [];
-    this.seenProposalIds.clear();
-    this.seenSessionRequestKeys.clear();
-
-    if (!this.closeTransportOnStop) return;
-
-    try {
-      const relayer = client.core?.relayer;
-      if (relayer?.transportClose) {
-        await relayer.transportClose();
-      }
-    } catch (error) {
-      this.logger.warn('WalletConnectService:stop:transport-close-failed', { error });
-    }
+    await this.stopClient();
   }
 
-  public getSessions(): WalletConnectSessionSnapshot[] {
-    return this.sessions.slice();
+  async getSessions({ addressId }: { addressId?: string } = {}): Promise<WalletConnectSession[]> {
+    const sessions = Object.values(this.client?.getActiveSessions() ?? {});
+    const connections = new Set(await this.options.permissions.getConnectionKeys({ addressId }));
+    return sessions
+      .filter((session) => connections.has(permissionKey(session.topic)))
+      .map((session) => {
+        const metadata = session.peer.metadata;
+        return { topic: session.topic, name: metadata.name, url: metadata.url, icon: metadata.icons[0] ?? null };
+      })
+      .sort((a, b) => a.topic.localeCompare(b.topic));
   }
 
-  public async pair(uri: string): Promise<void> {
-    if (typeof uri !== 'string' || !uri.startsWith('wc:')) {
-      throw new CoreError({ code: WC_PAIR_FAILED, message: 'WalletConnect URI must start with wc:.' });
-    }
+  getProposalAccounts(networks: WalletConnectProposalNetworks) {
+    return this.options.proposalAccounts.getProposalAccounts(networks);
+  }
 
+  async pair(uri: string): Promise<void> {
+    if (typeof uri !== 'string' || !uri.startsWith('wc:')) throw new CoreError({ code: WC_PAIR_FAILED, message: 'WalletConnect URI must start with wc:.' });
     await this.start();
-
     const client = this.client;
-    if (!client) {
-      throw new CoreError({ code: WC_PAIR_FAILED, message: 'WalletConnect client is not available.' });
-    }
+    if (!client) throw new CoreError({ code: WC_PAIR_FAILED, message: 'WalletConnect client is not available.' });
 
     try {
-      const { version } = parseUri(uri);
-      if (version === 1) {
-        throw new CoreError({ code: WC_PAIR_URI_VERSION_NOT_SUPPORTED, message: 'WalletConnect v1 is not supported.' });
-      }
-
+      if (parseUri(uri).version === 1) throw new CoreError({ code: WC_PAIR_URI_VERSION_NOT_SUPPORTED, message: 'WalletConnect v1 is not supported.' });
       await client.pair({ uri, activatePairing: true });
     } catch (error) {
       if (error instanceof CoreError) throw error;
-
       const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('Pairing already exists')) {
-        throw new CoreError({ code: WC_PAIRING_ALREADY_EXISTS, message: 'WalletConnect pairing already exists.', cause: error });
-      }
-
-      throw new CoreError({ code: WC_PAIR_FAILED, message: 'WalletConnect pair failed.', cause: error });
+      throw new CoreError({
+        code: message.includes('Pairing already exists') ? WC_PAIRING_ALREADY_EXISTS : WC_PAIR_FAILED,
+        message: 'WalletConnect pair failed.',
+        cause: error,
+      });
     }
   }
 
-  public async disconnect(topic: string): Promise<void> {
-    if (typeof topic !== 'string' || topic.length === 0) {
-      throw new CoreError({ code: WC_DISCONNECT_FAILED, message: 'WalletConnect topic is required.' });
-    }
-    await this.start();
-
-    const client = this.client;
-    if (!client) {
-      throw new CoreError({ code: WC_DISCONNECT_FAILED, message: 'WalletConnect client is not available.' });
-    }
-
+  async disconnect(topic: string): Promise<void> {
     try {
-      await client.disconnectSession({ topic, reason: getSdkError('USER_DISCONNECTED') });
-
-      if (!this.started || this.client !== client) {
-        return;
-      }
-
-      await this.refreshSessions();
-      this.eventBus.emit('wallet-connect/sessions-changed', { reason: 'disconnect', topic });
+      const client = this.client;
+      if (client?.getActiveSessions()[topic]) await client.disconnectSession({ topic, reason: getSdkError('USER_DISCONNECTED') });
     } catch (error) {
       throw new CoreError({ code: WC_DISCONNECT_FAILED, message: 'WalletConnect disconnect failed.', cause: error });
+    } finally {
+      await this.closeSession(topic);
     }
   }
 
-  private async handleSessionDelete(event: WalletKitTypes.SessionDelete): Promise<void> {
-    if (!this.started) return;
-
-    await this.refreshSessions();
-
-    this.eventBus.emit('wallet-connect/sessions-changed', {
-      reason: 'session_delete',
-      topic: event.topic,
-    });
-  }
-
-  private async refreshSessions(): Promise<void> {
-    if (!this.client) {
-      this.sessions = [];
-      return;
+  async disconnectAll(): Promise<void> {
+    const topics = Object.keys(this.client?.getActiveSessions() ?? {});
+    const results = await Promise.allSettled(topics.map((topic) => this.disconnect(topic)));
+    for (const result of results) {
+      if (result.status === 'rejected') this.options.logger.warn('WalletConnectService:disconnect-failed', { error: result.reason });
     }
-
-    const active = this.client.getActiveSessions();
-    const snapshots = Object.values(active).map<WalletConnectSessionSnapshot>((session) => {
-      const peerMeta = session.peer?.metadata;
-      const metadata = {
-        name: typeof peerMeta?.name === 'string' ? peerMeta.name : '',
-        url: typeof peerMeta?.url === 'string' ? peerMeta.url : '',
-        icons: Array.isArray(peerMeta?.icons) ? peerMeta.icons.filter((x): x is string => typeof x === 'string') : undefined,
-        description: typeof peerMeta?.description === 'string' ? peerMeta.description : undefined,
-      };
-
-      const eip155 = (session.namespaces as unknown as { eip155?: Record<string, unknown> })?.eip155;
-      const pickStringArray = (value: unknown): string[] | undefined => {
-        if (!Array.isArray(value)) return undefined;
-        const list = value.filter((x): x is string => typeof x === 'string');
-        return list.length > 0 ? list : undefined;
-      };
-
-      return {
-        topic: session.topic,
-        peer: { metadata },
-        namespaces: eip155
-          ? {
-              eip155: {
-                accounts: pickStringArray((eip155 as Record<string, unknown>).accounts) ?? [],
-                chains: pickStringArray((eip155 as Record<string, unknown>).chains),
-                methods: pickStringArray((eip155 as Record<string, unknown>).methods),
-                events: pickStringArray((eip155 as Record<string, unknown>).events),
-              },
-            }
-          : {},
-      };
-    });
-
-    snapshots.sort((a, b) => a.topic.localeCompare(b.topic));
-    this.sessions = snapshots;
+    this.cancelRequests();
   }
 
-  private async replayPending(): Promise<void> {
+  async revokeAccountPermissions(accountIds: string[]): Promise<void> {
+    const connections = (await this.options.permissions.getConnectionKeys({ accountIds })).filter((key) => key.startsWith('wc:'));
+    for (const key of connections) await this.options.permissions.revoke(key, accountIds);
+    await this.updateSessionAccounts(connections, accountIds);
+  }
+
+  private async updateSessionAccounts(connectionKeys: string[], accountIds: string[]): Promise<void> {
     const client = this.client;
-    if (!this.started || !client) return;
+    if (!client) return;
+    const removed = new Set(accountIds);
+    const affected = new Set(connectionKeys);
+    for (const session of Object.values(client.getActiveSessions())) {
+      if (!affected.has(permissionKey(session.topic))) continue;
+      const remaining = await this.options.permissions.getApprovedAddresses(permissionKey(session.topic));
 
-    try {
-      const proposals = client.getPendingSessionProposals?.() ?? {};
-      const requests = client.getPendingSessionRequests?.() ?? [];
+      const approvalIds = [...this.requests.values()]
+        .filter((request) => request.topic === session.topic && request.accountId && removed.has(request.accountId))
+        .flatMap((request) => (request.approvalId ? [request.approvalId] : []));
+      this.options.approvals.cancel({ approvalIds });
 
-      const proposalList = Object.values(proposals);
-
-      for (const proposal of proposalList) {
-        await this.handleSessionProposal(proposal as unknown as WalletKitTypes.SessionProposal);
+      if (!remaining.length) {
+        try {
+          await this.disconnect(session.topic);
+        } catch (error) {
+          this.options.logger.warn('WalletConnectService:removed-account-disconnect-failed', { error });
+        }
+        continue;
       }
 
-      for (const request of requests) {
-        await this.handleSessionRequest(request as unknown as WalletKitTypes.SessionRequest);
-      }
-    } catch (error) {
-      this.logger.warn('WalletConnectService:pending:replay-failed', { error });
-    }
-  }
-
-  private async handleSessionProposal(proposal: WalletKitTypes.SessionProposal): Promise<void> {
-    const client = this.client;
-
-    if (!this.started || !client) return;
-
-    const proposalNumericId = typeof proposal?.params?.id === 'number' ? proposal.params.id : proposal?.id;
-    if (typeof proposalNumericId === 'number') {
-      if (this.seenProposalIds.has(proposalNumericId)) return;
-      this.seenProposalIds.add(proposalNumericId);
-    }
-    const proposalId = `p_${String(proposalNumericId)}`;
-
-    const { metadata, origin, requestedEip155Chains, methods, events } = this.extractProposalInfo(proposal);
-
-    if (requestedEip155Chains.length === 0) {
-      const error = new CoreError({ code: WC_UNSUPPORTED_NAMESPACE, message: 'WalletConnect supports EVM (eip155) only.' });
-      this.logger.warn('WalletConnectService:proposal-rejected', { error });
-
-      await this.safeRejectSession(client, proposalNumericId, getSdkError('UNSUPPORTED_NAMESPACE_KEY'));
-      return;
-    }
-
-    const supportedChains = await this.getSupportedRequiredChains(requestedEip155Chains);
-
-    // Only reject when we support none of the requested chains.
-    if (supportedChains.supported.length === 0) {
-      const error = new CoreError({
-        code: WC_UNSUPPORTED_CHAINS,
-        message: 'No supported requested chains.',
-        context: { requested: requestedEip155Chains },
-      });
-      this.logger.warn('WalletConnectService:proposal-rejected', { error });
-
-      await this.safeRejectSession(client, proposalNumericId, getSdkError('UNSUPPORTED_CHAINS'));
-      return;
-    }
-    const snapshot: ExternalRequestSnapshot = {
-      provider: 'wallet-connect',
-      kind: 'session_proposal',
-      proposalId,
-      origin,
-      metadata,
-      requiredNamespaces: this.toJsonValue(proposal.params?.requiredNamespaces),
-      optionalNamespaces: this.toJsonValue(proposal.params?.optionalNamespaces),
-    };
-
-    if (!this.externalRequests) {
-      const error = new CoreError({ code: WC_REJECT_SESSION_FAILED, message: 'ExternalRequestsService is not available.' });
-      this.logger.error('WalletConnectService:proposal-rejected', { error });
-      await this.safeRejectSession(client, proposalNumericId, getSdkError('USER_REJECTED'));
-      return;
-    }
-
-    this.externalRequests.request({
-      key: proposalId,
-      request: snapshot,
-      handlers: {
-        onApprove: async () => {
-          await this.approveSessionProposal({
-            client,
-            proposal,
-            proposalNumericId,
-            supportedChains: supportedChains.supported,
-            requiredMethods: methods,
-            requiredEvents: events,
-          });
-        },
-        onReject: async (error) => {
-          const reasonKey = typeof error === 'string' ? error : null;
-          const supportedReasonKeys = new Set(['UNSUPPORTED_CHAINS', 'UNSUPPORTED_NAMESPACE_KEY', 'USER_REJECTED'] as const);
-          const reason = reasonKey && supportedReasonKeys.has(reasonKey as any) ? getSdkError(reasonKey as any) : getSdkError('USER_REJECTED');
-          await this.safeRejectSession(client, proposalNumericId, reason);
-        },
-      },
-    });
-  }
-  private async approveSessionProposal(params: {
-    client: Client;
-    proposal: WalletKitTypes.SessionProposal;
-    proposalNumericId: number;
-    supportedChains: string[];
-    requiredMethods: string[];
-    requiredEvents: string[];
-  }): Promise<void> {
-    try {
-      if (!this.networkService || !this.accountService) {
-        throw new CoreError({ code: WC_APPROVE_SESSION_FAILED, message: 'Missing NetworkService/AccountService.' });
-      }
-
-      const currentNetwork = await this.networkService.getCurrentNetwork();
-      if (currentNetwork.networkType !== NetworkType.Ethereum) {
-        throw new CoreError({
-          code: WC_UNSUPPORTED_NETWORK,
-          message: 'Current network is not EVM; user must switch to EVM network before approving.',
-          context: { currentNetworkType: currentNetwork.networkType },
-        });
-      }
-
-      const account = await this.accountService.getCurrentAccount();
-      const address = account?.address;
-      if (!address || typeof address !== 'string' || !address.startsWith('0x')) {
-        throw new CoreError({ code: WC_APPROVE_SESSION_FAILED, message: 'Missing EVM hex address.' });
-      }
-
-      const supportedNamespaces = {
-        eip155: {
-          chains: params.supportedChains,
-          accounts: params.supportedChains.map((chain) => `${chain}:${address}`),
-          methods: params.requiredMethods,
-          events: params.requiredEvents,
-        },
-      };
-
-      const approvedNamespaces = buildApprovedNamespaces({
-        proposal: params.proposal.params,
-        supportedNamespaces: supportedNamespaces,
-      });
-
-      await params.client.approveSession({
-        id: params.proposalNumericId,
-        namespaces: approvedNamespaces,
-      });
-
-      await this.refreshSessions();
-      this.eventBus.emit('wallet-connect/sessions-changed', { reason: 'approve' });
-    } catch (error) {
-      const coreError =
-        error instanceof CoreError ? error : new CoreError({ code: WC_APPROVE_SESSION_FAILED, message: 'approveSession failed.', cause: error });
-
-      this.logger.warn('WalletConnectService:approve-failed', { error: coreError });
-      await this.safeRejectSession(params.client, params.proposalNumericId, getSdkError('USER_REJECTED'));
-    }
-  }
-
-  private async handleSessionRequest(request: WalletKitTypes.SessionRequest): Promise<void> {
-    const client = this.client;
-    if (!this.started || !client) return;
-
-    const topic = request.topic;
-    const id = request.id;
-    const dedupeKey = `${topic}:${String(id)}`;
-    if (this.seenSessionRequestKeys.has(dedupeKey)) return;
-    this.seenSessionRequestKeys.add(dedupeKey);
-
-    const chainId = request.params?.chainId;
-    const rpc = request.params?.request;
-    const method = rpc?.method;
-    const rpcParams = rpc?.params;
-
-    if (typeof chainId !== 'string' || !chainId.startsWith('eip155:')) {
-      await this.safeRespondSessionRequestError({ client, topic, id, code: 4902, message: 'Unrecognized chain ID.' });
-      return;
-    }
-    if (!isSupportedSessionRequestMethod(method)) {
-      await this.safeRespondSessionRequestError({ client, topic, id, code: 4200, message: 'Unsupported method.' });
-      return;
-    }
-    // The old WalletCore WalletConnect plugin validated these before emitting UI events.
-    if (this.networkService && this.accountService) {
-      let currentAddress: string | null = null;
+      const allowed = new Set(remaining.map((address) => `${address.caip2ChainId}:${address.address}`.toLowerCase()));
+      const namespaces = Object.fromEntries(
+        Object.entries(session.namespaces).map(([key, value]) => [
+          key,
+          { ...value, accounts: value.accounts.filter((account) => allowed.has(account.toLowerCase())) },
+        ]),
+      );
       try {
-        const currentNetwork = await this.networkService.getCurrentNetwork();
-        const expectedChainId = `eip155:${currentNetwork.netId}`;
-
-        if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== chainId) {
-          await this.safeRespondSessionRequestError({ client, topic, id, code: 4902, message: 'network is not match' });
-          return;
-        }
-
-        const account = await this.accountService.getCurrentAccount();
-        currentAddress = typeof account?.address === 'string' && account.address ? account.address : null;
-      } catch (error) {
-        const rpcError = this.mapApproveError(error);
-        await this.safeRespondSessionRequestError({ client, topic, id, ...rpcError });
-        return;
-      }
-
-      // Only enforce address mismatch checks when we can reliably extract the "from" and we know the current address.
-      if (currentAddress) {
-        let requestedFrom: string | null = null;
-        try {
-          requestedFrom =
-            method === 'eth_sendTransaction'
-              ? parseEvmRpcTransactionRequest(rpcParams).from
-              : method === 'personal_sign'
-                ? parseSignMessageParameters(rpcParams).from
-                : parseSignTypedDataParameters(rpcParams).from;
-        } catch {
-          requestedFrom = null;
-        }
-
-        if (requestedFrom && requestedFrom.toLowerCase() !== currentAddress.toLowerCase()) {
-          await this.safeRespondSessionRequestError({ client, topic, id, code: 4100, message: 'address is not match' });
-          return;
-        }
-      }
-    }
-
-    if (!this.externalRequests) {
-      await this.safeRespondSessionRequestError({ client, topic, id, code: -32603, message: 'Internal error.' });
-      return;
-    }
-
-    const origin = this.resolveRequestOrigin(topic, request);
-    const metadata = this.resolveRequestMetadata(topic, request);
-
-    const snapshot: ExternalRequestSnapshot = {
-      provider: 'wallet-connect',
-      kind: 'session_request',
-      sessionId: topic,
-      origin,
-      metadata,
-      chainId,
-      method,
-      params: this.toJsonValue(rpcParams),
-    };
-
-    this.externalRequests.request({
-      key: topic,
-      request: snapshot,
-      handlers: {
-        onApprove: async (data) => {
-          // UI-driven flow: UI performs signing/sending, then calls ExternalRequestsService.approve({ data: { result } }).
-          // If `result` is provided, respond immediately without re-signing in core.
-          const maybeResult = (data as { result?: unknown } | null)?.result;
-          if (maybeResult !== undefined) {
-            await this.safeRespondSessionRequestResult({ client, topic, id, result: maybeResult });
-            return;
-          }
-
-          // Backward-compatible fallback: if UI approves without providing a result, core handles the request as before.
-          this.logger.warn('WalletConnectService:session-request:onApprove-fallback-core-handle', {
-            topic,
-            id,
+        await client.updateSession({ topic: session.topic, namespaces });
+        for (const chainId of getChainsFromNamespaces(namespaces)) {
+          const namespace = Object.values(namespaces).find(
+            (value) => value.events.includes('accountsChanged') && value.accounts.some((account) => account.startsWith(`${chainId}:`)),
+          );
+          if (!namespace) continue;
+          await client.emitSessionEvent({
+            topic: session.topic,
             chainId,
-            method,
+            event: {
+              name: 'accountsChanged',
+              data: namespace.accounts.filter((account) => account.startsWith(`${chainId}:`)).map((account) => account.slice(chainId.length + 1)),
+            },
           });
+        }
+      } catch (error) {
+        this.options.logger.warn('WalletConnectService:account-update-failed', { error });
+      }
+      this.publish('update', session.topic);
+    }
+  }
 
+  private async processProposal(client: Client, proposal: SessionProposal, pending: ProposalRecord): Promise<void> {
+    const networks = getProposalNetworks(proposal, await this.getSupportedChains(), [...this.methods.keys()]);
+    if ('reason' in networks) throw networks.reason;
+    const account = await this.options.accountService.getCurrentAccount();
+    if (this.proposals.get(proposal.id) !== pending) return;
+
+    const approval = this.options.approvals.request({
+      request: {
+        provider: 'wallet-connect',
+        type: 'proposal',
+        origin: proposal.verifyContext?.verified?.origin ?? proposal.params.proposer.metadata.url,
+        metadata: proposal.params.proposer.metadata,
+        ...networks,
+        accountId: account?.id ?? null,
+      } satisfies WalletConnectProposalRequest,
+      onApprove: async (data: WalletConnectProposalApprovalInput) => {
+        const prepared = await this.options.proposalAccounts.prepareAccounts(data, networks);
+        const namespaces = buildApprovedNamespaces({
+          proposal: proposal.params,
+          supportedNamespaces: {
+            eip155: {
+              chains: prepared.chains,
+              accounts: prepared.addresses.map((address) => `${address.caip2ChainId}:${address.address}`),
+              methods: [...this.methods.keys()],
+              events: walletConnectEvents,
+            },
+          },
+        });
+        const allowed = new Set(Object.values(namespaces).flatMap((namespace) => namespace.accounts.map((account) => account.toLowerCase())));
+        const approved = prepared.addresses.filter((address) => allowed.has(`${address.caip2ChainId}:${address.address}`.toLowerCase()));
+        const session = await client.approveSession({ id: proposal.id, namespaces });
+        try {
+          await this.options.permissions.grant(permissionKey(session.topic), approved, NetworkType.Ethereum);
+        } catch (error) {
           try {
-            await this.approveSessionRequest({ client, topic, id, chainId, method, rpcParams });
-          } catch (error) {
-            const rpcError = this.mapApproveError(error);
-            this.logger.warn('WalletConnectService:session-request:onApprove-failed', { error });
-            await this.safeRespondSessionRequestError({ client, topic, id, ...rpcError });
+            await client.disconnectSession({ topic: session.topic, reason: getSdkError('USER_DISCONNECTED') });
+          } catch (disconnectError) {
+            this.options.logger.warn('WalletConnectService:approval-cleanup-failed', { error: disconnectError });
           }
-        },
-        onReject: async (error) => {
-          const rpcError = this.mapRejectError(error);
-          await this.safeRespondSessionRequestError({ client, topic, id, ...rpcError });
-        },
+          throw error;
+        }
+        this.publish('approve', session.topic);
       },
+    });
+    pending.approvalId = approval.approvalId;
+    await approval.result;
+  }
+
+  private handleSessionProposal(proposal: SessionProposal): void {
+    const client = this.client;
+    if (!this.started || !client) return;
+    let pending = this.proposals.get(proposal.id);
+    if (!pending) {
+      const { promise: result, resolve, reject } = Promise.withResolvers<void>();
+      pending = { result };
+      this.proposals.set(proposal.id, pending);
+      void this.processProposal(client, proposal, pending).then(resolve, reject);
+    }
+    this.handleProposalResult(client, proposal.id, pending);
+  }
+
+  private handleProposalResult(client: Client, id: number, pending: ProposalRecord): void {
+    if (pending.reply) return;
+    pending.reply = (async () => {
+      try {
+        await pending.result;
+        if (this.proposals.get(id) === pending) this.proposals.delete(id);
+      } catch (error) {
+        if (this.proposals.get(id) !== pending || this.client !== client) return;
+
+        // The SDK removes an approved proposal before local permissions are saved.
+        if (!Object.values(client.getPendingSessionProposals()).some((proposal) => proposal.id === id)) {
+          this.proposals.delete(id);
+          return;
+        }
+
+        try {
+          await client.rejectSession({ id, reason: toWalletConnectProposalError(error) });
+          this.proposals.delete(id);
+        } catch (replyError) {
+          this.options.logger.warn('WalletConnectService:proposal-reply-failed', { error: replyError });
+        }
+      }
+    })().finally(() => {
+      pending.reply = undefined;
     });
   }
 
-  private async approveSessionRequest(params: {
-    client: Client;
-    topic: string;
-    id: number;
-    chainId: string;
-    method: SupportedSessionRequestMethod;
-    rpcParams: unknown;
-  }): Promise<void> {
-    if (!this.started || this.client !== params.client) return;
+  private handleSessionRequest(request: WalletKitTypes.SessionRequest): void {
+    const client = this.client;
+    if (!this.started || !client) return;
+    const {
+      topic,
+      id,
+      params: { chainId, request: rpc },
+    } = request;
+    const key = requestKey(topic, id);
+    let pending = this.requests.get(key);
+    if (!pending) {
+      const session = client.getActiveSessions()[topic];
+      if (!session) return;
+      const info: WalletConnectRpcInfo = {
+        origin: request.verifyContext?.verified?.origin ?? session.peer.metadata.url,
+        metadata: session.peer.metadata,
+        topic,
+        chainId,
+      };
+      const { promise: result, resolve, reject } = Promise.withResolvers<unknown>();
+      pending = { topic, id, result };
+      this.requests.set(key, pending);
+      void this.executeRequest(rpc, info, pending).then(resolve, reject);
+    }
+    this.replyToRequest(client, key, pending);
+  }
 
-    try {
-      if (!this.networkService || !this.accountService) {
-        this.logger.warn('WalletConnectService:session-request:missing-services', {
-          hasNetworkService: Boolean(this.networkService),
-          hasAccountService: Boolean(this.accountService),
-        });
-        await this.safeRespondSessionRequestError({
-          client: params.client,
-          topic: params.topic,
-          id: params.id,
-          code: -32603,
-          message: 'Internal error.',
-        });
-        return;
+  private async executeRequest(rpc: WalletKitTypes.SessionRequest['params']['request'], info: WalletConnectRpcInfo, pending: RequestRecord): Promise<unknown> {
+    const handler = this.methods.get(rpc.method);
+    if (!handler) throw new RpcRequestError(unsupportedMethod);
+
+    const key = requestKey(pending.topic, pending.id);
+    const requestApproval: RequestApproval = (input) => {
+      if (this.requests.get(key) !== pending) {
+        throw new CoreError({ code: APPROVAL_CANCELED, message: 'Approval canceled.', context: { reason: 'source-closed' } });
       }
 
-      const currentNetwork = await this.networkService.getCurrentNetwork();
-      const expectedChainId = `eip155:${currentNetwork.netId}`;
+      const operation = input.request as EthereumOperationApproval;
+      pending.accountId = operation.account.id;
 
-      if (currentNetwork.networkType !== NetworkType.Ethereum || expectedChainId !== params.chainId) {
-        this.logger.warn('WalletConnectService:session-request:chain-mismatch', {
-          requestChainId: params.chainId,
-          expectedChainId,
-          currentNetworkType: currentNetwork.networkType,
-          currentNetId: currentNetwork.netId,
-          currentChainId: currentNetwork.chainId,
-        });
-        await this.safeRespondSessionRequestError({
-          client: params.client,
-          topic: params.topic,
-          id: params.id,
-          code: 4902,
-          message: 'Unrecognized chain ID.',
-        });
-        return;
-      }
-
-      const account = await this.accountService.getCurrentAccount();
-      const accountId = account?.id;
-      const addressId = account?.currentAddressId;
-
-      if (!accountId || !addressId) {
-        this.logger.warn('WalletConnectService:session-request:unauthorized', { topic: params.topic, id: params.id, hasAccountId: Boolean(accountId) });
-        await this.safeRespondSessionRequestError({ client: params.client, topic: params.topic, id: params.id, code: 4100, message: 'Unauthorized.' });
-        return;
-      }
-
-      if (params.method === 'personal_sign') {
-        const request = parseSignMessageParameters(params.rpcParams);
-        const signature = await this.signingService.signPersonalMessage({ accountId, addressId, request });
-
-        try {
-          const message = this.extractSignatureRecordMessage(params.rpcParams);
-          await this.signatureRecordService?.createRecord({ addressId, signType: SignType.STR, message });
-        } catch {
-          // do not block WC response
-        }
-
-        await this.safeRespondSessionRequestResult({ client: params.client, topic: params.topic, id: params.id, result: signature });
-        return;
-      }
-
-      if (params.method === 'eth_signTypedData' || params.method === 'eth_signTypedData_v3' || params.method === 'eth_signTypedData_v4') {
-        const request = parseSignTypedDataParameters(params.rpcParams);
-        const signature = await this.signingService.signTypedDataV4({ accountId, addressId, request });
-
-        try {
-          const message = this.extractSignatureRecordMessage(params.rpcParams);
-          await this.signatureRecordService?.createRecord({ addressId, signType: SignType.JSON, message });
-        } catch {
-          //  do not block WC response
-        }
-
-        await this.safeRespondSessionRequestResult({ client: params.client, topic: params.topic, id: params.id, result: signature });
-        return;
-      }
-
-      // eth_sendTransaction
-      if (!this.transactionService) {
-        this.logger.warn('WalletConnectService:session-request:missing-transaction-service', { topic: params.topic, id: params.id });
-        await this.safeRespondSessionRequestError({ client: params.client, topic: params.topic, id: params.id, code: -32603, message: 'Internal error.' });
-        return;
-      }
-
-      const request = parseEvmRpcTransactionRequest(params.rpcParams);
-      const tx = await this.transactionService.sendDappTransaction({ addressId, request });
-      await this.safeRespondSessionRequestResult({ client: params.client, topic: params.topic, id: params.id, result: tx.hash });
-    } catch (error) {
-      const rpcError = this.mapApproveError(error);
-      this.logger.warn('WalletConnectService:session-request:approve-failed', { error });
-      await this.safeRespondSessionRequestError({ client: params.client, topic: params.topic, id: params.id, ...rpcError });
-    }
-  }
-
-  private mapRejectError(error: unknown): { code: number; message: string } {
-    if (error instanceof CoreError) {
-      if (error.code === EXTREQ_REQUEST_TIMEOUT) return { code: 4001, message: 'Request expired.' };
-
-      if (error.code === EXTREQ_REQUEST_CANCELED) {
-        const reason = error.context?.reason;
-        if (reason === 'stopped') return { code: 4001, message: 'Request canceled.' };
-        return { code: 4001, message: 'User rejected the request.' };
-      }
-    }
-
-    if (typeof error === 'string' && error.trim() !== '') {
-      return { code: 4001, message: error };
-    }
-
-    if (error instanceof Error && typeof error.message === 'string' && error.message.trim() !== '') {
-      return { code: 4001, message: error.message };
-    }
-
-    return { code: 4001, message: 'User rejected the request.' };
-  }
-
-  private mapApproveError(error: unknown): { code: number; message: string } {
-    if (error instanceof CoreError) {
-      if (error.code === TX_INVALID_PARAMS) return { code: -32602, message: 'Invalid params.' };
-      if (error.code === TX_SIGN_ADDRESS_MISMATCH) return { code: 4100, message: 'Unauthorized.' };
-    }
-    return { code: -32603, message: 'Internal error.' };
-  }
-
-  private resolveRequestOrigin(topic: string, request: WalletKitTypes.SessionRequest): string {
-    const verifiedOrigin = request.verifyContext?.verified?.origin;
-    if (typeof verifiedOrigin === 'string') return verifiedOrigin;
-
-    const active = this.client?.getActiveSessions?.();
-    const peerUrl = active && typeof active === 'object' ? active[topic]?.peer?.metadata?.url : undefined;
-    if (typeof peerUrl === 'string') return peerUrl;
-
-    const cached = this.sessions.find((s) => s.topic === topic)?.peer?.metadata?.url;
-    return typeof cached === 'string' ? cached : '';
-  }
-
-  private resolveRequestMetadata(
-    topic: string,
-    _request: WalletKitTypes.SessionRequest,
-  ): {
-    name: string;
-    url: string;
-    icons?: string[];
-    description?: string;
-  } {
-    type MetadataLike = { name?: unknown; url?: unknown; icons?: unknown; description?: unknown };
-
-    const active = this.client?.getActiveSessions?.() as unknown as Record<string, { peer?: { metadata?: MetadataLike } }> | undefined;
-    const peer = active?.[topic]?.peer?.metadata;
-    const cached = this.sessions.find((s) => s.topic === topic)?.peer?.metadata as unknown as MetadataLike | undefined;
-    const meta: MetadataLike = peer ?? cached ?? {};
-
-    return {
-      name: typeof meta.name === 'string' ? meta.name : '',
-      url: typeof meta.url === 'string' ? meta.url : '',
-      icons: Array.isArray(meta.icons) ? (meta.icons as unknown[]).filter((x): x is string => typeof x === 'string') : undefined,
-      description: typeof meta.description === 'string' ? (meta.description as string) : undefined,
-    };
-  }
-
-  private extractSignatureRecordMessage(rpcParams: unknown): string | null {
-    if (!Array.isArray(rpcParams) || rpcParams.length < 2) return null;
-
-    const first = rpcParams[0];
-    const second = rpcParams[1];
-
-    const firstIsAddress = typeof first === 'string' && isEvmAddress(first, { strict: false });
-    const secondIsAddress = typeof second === 'string' && isEvmAddress(second, { strict: false });
-
-    if (firstIsAddress === secondIsAddress) return null;
-
-    const payload = firstIsAddress ? second : first;
-
-    if (typeof payload === 'string') return payload;
-
-    if (payload && typeof payload === 'object' && typeof (payload as { raw?: unknown }).raw === 'string') {
-      return (payload as { raw: string }).raw;
-    }
-
-    try {
-      return JSON.stringify(payload);
-    } catch {
-      return null;
-    }
-  }
-  private async safeRespondSessionRequestResult(params: { client: Client; topic: string; id: number; result: unknown }): Promise<void> {
-    if (!this.started || this.client !== params.client) return;
-
-    try {
-      await params.client.respondSessionRequest({
-        topic: params.topic,
-        response: { id: params.id, jsonrpc: '2.0', result: params.result },
-      });
-    } catch (error) {
-      this.logger.warn('WalletConnectService:respondSessionRequest:result-failed', { error });
-    }
-  }
-
-  private async safeRespondSessionRequestError(params: { client: Client; topic: string; id: number; code: number; message: string }): Promise<void> {
-    if (!this.started || this.client !== params.client) return;
-
-    try {
-      await params.client.respondSessionRequest({
-        topic: params.topic,
-        response: { id: params.id, jsonrpc: '2.0', error: { code: params.code, message: params.message } },
-      });
-    } catch (error) {
-      this.logger.warn('WalletConnectService:respondSessionRequest:error-failed', { error });
-    }
-  }
-
-  private async safeRejectSession(client: Client, proposalNumericId: number, reason: { code: number; message: string }): Promise<void> {
-    try {
-      await client.rejectSession({ id: proposalNumericId, reason });
-    } catch (error) {
-      const coreError = new CoreError({ code: WC_REJECT_SESSION_FAILED, message: 'rejectSession failed.', cause: error });
-      this.logger.warn('WalletConnectService:reject-failed', { error: coreError });
-    }
-  }
-  private extractProposalInfo(proposal: WalletKitTypes.SessionProposal): {
-    metadata: { name: string; url: string; icons?: string[]; description?: string };
-    origin: string;
-    requestedEip155Chains: string[];
-    methods: string[];
-    events: string[];
-  } {
-    const proposer = proposal.params?.proposer;
-    const meta = proposer?.metadata ?? {};
-    const icons = Array.isArray(meta.icons) ? meta.icons.filter((x: unknown): x is string => typeof x === 'string') : undefined;
-
-    const origin =
-      typeof proposal.verifyContext?.verified?.origin === 'string' ? proposal.verifyContext.verified.origin : typeof meta.url === 'string' ? meta.url : '';
-
-    const required = proposal.params?.requiredNamespaces ?? {};
-    const optional = proposal.params?.optionalNamespaces ?? {};
-
-    const requestedEip155ChainsSet = new Set<string>();
-
-    const requiredMethodsSet = new Set<string>();
-    const requiredEventsSet = new Set<string>();
-    const optionalMethodsSet = new Set<string>();
-    const optionalEventsSet = new Set<string>();
-
-    let hasRequiredEip155 = false;
-
-    const collect = (namespaces: Record<string, any>, options: { markRequired?: boolean; methods: Set<string>; events: Set<string> }) => {
-      for (const key of Object.keys(namespaces)) {
-        if (!key.startsWith('eip155')) continue;
-
-        if (options.markRequired) hasRequiredEip155 = true;
-
-        if (key.includes(':')) {
-          requestedEip155ChainsSet.add(key);
-          const ns = namespaces[key] ?? {};
-          if (Array.isArray(ns.methods))
-            ns.methods.forEach((m: unknown) => {
-              typeof m === 'string' && options.methods.add(m);
-            });
-          if (Array.isArray(ns.events))
-            ns.events.forEach((e: unknown) => {
-              typeof e === 'string' && options.events.add(e);
-            });
-          continue;
-        }
-
-        const ns = namespaces[key] ?? {};
-        if (Array.isArray(ns.chains))
-          ns.chains.forEach((c: unknown) => {
-            typeof c === 'string' && requestedEip155ChainsSet.add(c);
-          });
-        if (Array.isArray(ns.methods))
-          ns.methods.forEach((m: unknown) => {
-            typeof m === 'string' && options.methods.add(m);
-          });
-        if (Array.isArray(ns.events))
-          ns.events.forEach((e: unknown) => {
-            typeof e === 'string' && options.events.add(e);
-          });
-      }
+      const approval = this.options.approvals.request(input);
+      pending.approvalId = approval.approvalId;
+      return approval.result;
     };
 
-    collect(required as any, { markRequired: true, methods: requiredMethodsSet, events: requiredEventsSet });
-    collect(optional as any, { methods: optionalMethodsSet, events: optionalEventsSet });
-
-    const methods = hasRequiredEip155 ? requiredMethodsSet : optionalMethodsSet;
-    const events = hasRequiredEip155 ? requiredEventsSet : optionalEventsSet;
-
-    return {
-      metadata: {
-        name: typeof meta.name === 'string' ? meta.name : '',
-        url: typeof meta.url === 'string' ? meta.url : '',
-        icons,
-        description: typeof meta.description === 'string' ? meta.description : undefined,
-      },
-      origin,
-      requestedEip155Chains: Array.from(requestedEip155ChainsSet).filter((c) => c.startsWith('eip155:')),
-      methods: Array.from(methods),
-      events: Array.from(events),
-    };
+    return handler(rpc.params, info, requestApproval);
   }
 
-  private async getSupportedRequiredChains(requiredEip155Chains: string[]): Promise<{ supported: string[]; unsupported: string[] }> {
-    if (!this.networkService) {
-      return { supported: [], unsupported: requiredEip155Chains };
-    }
-
-    const networks = await this.networkService.getAllNetworks();
-    const supportedByWallet = new Set(networks.filter((n) => n.networkType === NetworkType.Ethereum).map((n) => `eip155:${n.netId}`));
-    const supported =
-      Array.isArray(this.allowedEip155Chains) && this.allowedEip155Chains.length > 0
-        ? new Set(this.allowedEip155Chains.filter((chain) => supportedByWallet.has(chain)))
-        : supportedByWallet;
-
-    const ok: string[] = [];
-    const bad: string[] = [];
-
-    for (const chain of requiredEip155Chains) {
-      if (supported.has(chain)) ok.push(chain);
-      else bad.push(chain);
-    }
-
-    return { supported: ok, unsupported: bad };
+  private replyToRequest(client: Client, key: string, pending: RequestRecord): void {
+    if (pending.reply) return;
+    pending.reply = (async () => {
+      const response = await pending.result.then(
+        (result) => ({ id: pending.id, jsonrpc: '2.0' as const, result }),
+        (error) => ({ id: pending.id, jsonrpc: '2.0' as const, error: toWalletConnectRpcError(error) }),
+      );
+      if (this.requests.get(key) !== pending || this.client !== client) return;
+      try {
+        await client.respondSessionRequest({ topic: pending.topic, response });
+        this.requests.delete(key);
+      } catch (error) {
+        this.options.logger.warn('WalletConnectService:request-reply-failed', { error });
+      }
+    })().finally(() => {
+      pending.reply = undefined;
+    });
   }
 
-  private toJsonValue(value: unknown): JsonValue {
-    try {
-      return JSON.parse(JSON.stringify(value ?? null)) as JsonValue;
-    } catch {
-      return null;
+  private async getRequestNetwork({ chainId }: WalletConnectRpcInfo) {
+    const network = await this.options.networkService.getAvailableNetworkByCaip2ChainId(chainId);
+    if (!network?.endpoint || network.networkType !== NetworkType.Ethereum) throw new RpcRequestError(unrecognizedChain);
+    return network;
+  }
+
+  private async getAuthorizedRequestAccount(info: WalletConnectRpcInfo, requestedAddress: string) {
+    const approved = await this.options.permissions.getApprovedAddresses(permissionKey(info.topic));
+    const address = approved.find((address) => address.caip2ChainId === info.chainId && address.address.toLowerCase() === requestedAddress.toLowerCase());
+    const account = address ? await this.options.accountService.getAccountById(address.accountId) : null;
+    if (!address || !account) throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The requested account is not authorized for this session.' });
+    const session = this.client?.getActiveSessions()[info.topic];
+    const accountId = `${info.chainId}:${requestedAddress}`.toLowerCase();
+    if (!session || !Object.values(session.namespaces).some((namespace) => namespace.accounts.some((account) => account.toLowerCase() === accountId))) {
+      throw new CoreError({ code: DAPP_ACCOUNT_UNAUTHORIZED, message: 'The requested account is not authorized for this session.' });
+    }
+    return { account, address, network: await this.getRequestNetwork(info) };
+  }
+
+  private async getSupportedChains(): Promise<string[]> {
+    const networks = await this.options.networkService.getAvailableNetworks();
+    return networks.filter((network) => network.endpoint && network.networkType === NetworkType.Ethereum).map((network) => network.caip2ChainId);
+  }
+
+  private replayPending(): void {
+    const client = this.client;
+    if (!client) return;
+    // Stored proposals are params; SDK events wrap them in an envelope.
+    for (const proposal of Object.values(client.getPendingSessionProposals())) {
+      this.handleSessionProposal({ id: proposal.id, params: proposal });
+    }
+    for (const request of client.getPendingSessionRequests()) {
+      this.handleSessionRequest(request);
+    }
+  }
+
+  private cancelRequests(topic?: string): void {
+    const approvalIds: string[] = [];
+    for (const [key, pending] of this.requests) {
+      if (topic && pending.topic !== topic) continue;
+      if (pending.approvalId) approvalIds.push(pending.approvalId);
+      this.requests.delete(key);
+    }
+    if (!topic) {
+      for (const pending of this.proposals.values()) if (pending.approvalId) approvalIds.push(pending.approvalId);
+      this.proposals.clear();
+    }
+    this.options.approvals.cancel({ approvalIds });
+  }
+
+  private async closeSession(topic: string, reason: 'disconnect' | 'session_delete' = 'disconnect'): Promise<void> {
+    this.cancelRequests(topic);
+    await this.options.permissions.revoke(permissionKey(topic));
+    this.publish(reason, topic);
+  }
+
+  private publish(reason: CoreEventMap['wallet-connect/sessions-changed']['reason'], topic?: string): void {
+    this.options.eventBus.emit('wallet-connect/sessions-changed', topic ? { reason, topic } : { reason });
+  }
+
+  private subscribe(client: Client): void {
+    client.on('session_proposal', this.onSessionProposal);
+    client.on('session_request', this.onSessionRequest);
+    client.on('session_delete', this.onSessionDelete);
+    client.on('proposal_expire', this.onProposalExpire);
+    client.on('session_request_expire', this.onSessionRequestExpire);
+  }
+
+  private async stopClient(): Promise<void> {
+    this.started = false;
+    this.cancelRequests();
+    this.accountSubscription?.unsubscribe();
+    this.accountSubscription = undefined;
+    const client = this.client;
+    this.client = null;
+    if (!client) return;
+
+    client.off('session_proposal', this.onSessionProposal);
+    client.off('session_request', this.onSessionRequest);
+    client.off('session_delete', this.onSessionDelete);
+    client.off('proposal_expire', this.onProposalExpire);
+    client.off('session_request_expire', this.onSessionRequestExpire);
+    if (this.options.closeTransportOnStop) {
+      try {
+        await client.core.relayer.transportClose();
+      } catch (error) {
+        this.options.logger.warn('WalletConnectService:transport-close-failed', { error });
+      }
     }
   }
 }

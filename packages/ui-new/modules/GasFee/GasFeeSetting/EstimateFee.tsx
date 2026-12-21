@@ -5,7 +5,8 @@ import { ASSET_TYPE } from '@core/types';
 import { trimDecimalZeros } from '@core/utils/balance';
 import TokenIcon from '@modules/AssetsList/TokensList/TokenIcon';
 import { useTheme } from '@react-navigation/native';
-import { useAssetsOfCurrentAddress } from '@service/asset';
+import { useCurrentAddress } from '@service/account';
+import { useAssetsOfAddress } from '@service/asset';
 import Decimal from 'decimal.js';
 import type React from 'react';
 import { useEffect, useMemo } from 'react';
@@ -14,13 +15,15 @@ import { type GasSettingWithLevel, getGasSettingPrimaryFee } from './gasSetting'
 import { type AdvanceSetting, OptionLevel } from './index';
 
 const EstimateFee: React.FC<{
+  addressId?: string;
   gasSetting?: GasSettingWithLevel | null;
   advanceSetting?: AdvanceSetting;
   onPressSettingIcon: () => void;
   onGasCostChange?: (gasCost: string) => void;
-}> = ({ gasSetting, advanceSetting, onPressSettingIcon, onGasCostChange }) => {
+}> = ({ addressId, gasSetting, advanceSetting, onPressSettingIcon, onGasCostChange }) => {
   const { colors } = useTheme();
-  const { data: assets } = useAssetsOfCurrentAddress();
+  const { data: currentAddress } = useCurrentAddress();
+  const { data: assets } = useAssetsOfAddress(addressId ?? currentAddress?.id ?? '');
   const currentNativeAsset = useMemo(() => assets?.find((a) => a.type === ASSET_TYPE.Native) ?? null, [assets]);
 
   const gasCostAndPriceInUSDT = useMemo(() => {

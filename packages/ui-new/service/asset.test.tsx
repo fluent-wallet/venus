@@ -45,7 +45,7 @@ describe('asset service hooks', () => {
     jest.clearAllMocks();
   });
 
-  it('useAssetsOfAddress caches by address key', async () => {
+  it('useAssetsOfAddress caches by address id', async () => {
     service.getAssetsByAddress.mockResolvedValue([mockAsset]);
     const { result } = renderHook(() => useAssetsOfAddress('addr_1'), { wrapper });
 
@@ -56,32 +56,33 @@ describe('asset service hooks', () => {
 
   it('useAssetsOfCurrentAddress uses current address id and disables when empty', async () => {
     service.getAssetsByAddress.mockResolvedValue([mockAsset]);
-    const { result } = renderHook(() => useAssetsOfCurrentAddress(), { wrapper });
+    const { result, rerender } = renderHook(() => useAssetsOfCurrentAddress(), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(service.getAssetsByAddress).toHaveBeenCalledWith('addr_1');
+
+    (useCurrentAddress as jest.Mock).mockReturnValue({ data: null });
+    rerender({});
+    expect(result.current.fetchStatus).toBe('idle');
+    expect(result.current.data).toBeUndefined();
+    expect(service.getAssetsByAddress).toHaveBeenCalledTimes(1);
   });
 
   it('useAssetsSummaryOfAddress maps totals and flags', async () => {
     service.getAssetsByAddress.mockResolvedValue([mockAsset, { ...mockAsset, id: 'asset_2', type: AssetType.ERC721, priceValue: '5' }]);
 
-    const { result } = renderHook(() => useAssetsSummaryOfAddress('addr_1'), { wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const { result } = renderHook(() => ({ explicit: useAssetsSummaryOfAddress('addr_1'), current: useAssetsSummaryOfCurrentAddress() }), { wrapper });
+    await waitFor(() => expect(result.current.explicit.isSuccess && result.current.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toEqual({ totalValue: '7', hasTokens: true, hasNFTs: true });
-  });
-
-  it('useAssetsSummaryOfCurrentAddress reuses derived address', async () => {
-    service.getAssetsByAddress.mockResolvedValue([mockAsset]);
-
-    const { result } = renderHook(() => useAssetsSummaryOfCurrentAddress(), { wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(service.getAssetsByAddress).toHaveBeenCalledWith('addr_1');
+    expect(result.current.explicit.data).toEqual({ totalValue: '7', hasTokens: true, hasNFTs: true });
+    expect(result.current.current.data).toEqual(result.current.explicit.data);
+    expect(service.getAssetsByAddress).toHaveBeenCalledTimes(1);
   });
 
   it('useAddCustomToken invalidates asset caches and returns service result', async () => {
     const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
+    queryClient.setQueryData(getAssetsByAddressKey('addr_1'), []);
+    queryClient.setQueryData(getAssetsByAddressKey('addr_2'), []);
     const { result } = renderHook(() => useAddCustomToken(), { wrapper });
 
     let added: IAsset | undefined;
@@ -91,17 +92,10 @@ describe('asset service hooks', () => {
 
     expect(service.addCustomToken).toHaveBeenCalled();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAssetRootKey() });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: getAssetsByAddressKey('addr_1') });
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryState(getAssetsByAddressKey('addr_1'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(getAssetsByAddressKey('addr_2'))?.isInvalidated).toBe(true);
     expect(added).toEqual(mockAsset);
-  });
-
-  it('useAssetsOfCurrentAddress disables query when no current address', async () => {
-    (useCurrentAddress as jest.Mock).mockReturnValue({ data: null });
-    const { result } = renderHook(() => useAssetsOfCurrentAddress(), { wrapper });
-
-    await waitFor(() => expect(result.current.fetchStatus).toBe('idle'));
-    expect(service.getAssetsByAddress).not.toHaveBeenCalled();
-    expect(result.current.data).toBeUndefined();
   });
 
   describe('error handling', () => {

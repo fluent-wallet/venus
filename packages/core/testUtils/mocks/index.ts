@@ -1,6 +1,6 @@
 export { mockDatabase } from '@core/database/testUtils/mockDatabases';
 export {
-  createMockConfluxSdk,
+  createMockConfluxRpc,
   createMockConfluxUnsignedTx,
   createMockEthersProvider,
   createMockEvmUnsignedTx,
@@ -13,5 +13,5 @@ export {
   DEFAULT_TEST_NFT_721_CONTRACT,
 } from './chainProviders';
 export { createPassthroughTestCryptoTool, createStrictTestCryptoTool } from './cryptoTool';
-export { createMockHardwareWallet } from './hardware';
+export { createMockHardwareSigner, createMockHardwareWallet, MOCK_HARDWARE_PUBLIC_KEY } from './hardware';
 export { createSilentLogger } from './logger';

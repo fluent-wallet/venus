@@ -1,4 +1,4 @@
-export type AssetsSyncKey = { addressId: string; networkId: string };
+export type AssetsSyncKey = { addressId: string };
 export type AssetsSyncReason = 'manual' | 'poll' | 'start';
 
 export type AssetsSyncErrorSnapshot = {

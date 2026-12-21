@@ -2,8 +2,7 @@ import { getESpaceChainConfig } from '@core/chains/eSpaceConfig';
 import ESpaceWalletABI from '@core/contracts/ABI/ESpaceWallet';
 import { ASSET_TYPE, type AssetTypeValue, type Hex } from '@core/types';
 import { Networks, NetworkType } from '@core/utils/consts';
-import { Interface } from '@ethersproject/abi';
-import { getAddress as toChecksumAddress } from 'ethers';
+import { Interface, getAddress as toChecksumAddress } from 'ethers';
 import { injectable } from 'inversify';
 import type { AssetDiscoveryInput, DiscoveredFungibleAsset, IAssetDiscoveryProvider } from '../types';
 
@@ -53,7 +52,7 @@ export class ESpaceAssetDiscoveryProvider implements IAssetDiscoveryProvider {
     let response: Response;
     try {
       const url = new URL('/account/tokens', config.scanOpenApiBaseUrl);
-      url.searchParams.set('account', input.address.hex);
+      url.searchParams.set('account', input.address);
       response = await fetchFn(url.toString(), { method: 'GET' });
     } catch {
       return null;
@@ -110,7 +109,7 @@ export class ESpaceAssetDiscoveryProvider implements IAssetDiscoveryProvider {
     }
 
     if (tokenContracts.length === 0) {
-      const nativeBalance = await input.chainProvider.getBalance(input.address.hex);
+      const nativeBalance = await input.chainProvider.getBalance(input.address);
       const nativeAsset = this.createNativeAsset(nativeBalance, scanInfoByKey.get(NATIVE_ASSET_KEY));
       return [nativeAsset];
     }
@@ -120,7 +119,7 @@ export class ESpaceAssetDiscoveryProvider implements IAssetDiscoveryProvider {
     try {
       [nativeBalance, raw] = await this.batchReadNativeBalanceAndCall(input, {
         to: config.walletContract,
-        data: eSpaceWalletIface.encodeFunctionData('assetsOf', [input.address.hex, tokenContracts]) as Hex,
+        data: eSpaceWalletIface.encodeFunctionData('assetsOf', [input.address, tokenContracts]) as Hex,
       });
     } catch {
       return null;
@@ -140,7 +139,7 @@ export class ESpaceAssetDiscoveryProvider implements IAssetDiscoveryProvider {
   private async fetchFromChain(input: AssetDiscoveryInput, config: { walletContract: string; scanOpenApiBaseUrl: string }): Promise<DiscoveredFungibleAsset[]> {
     const [nativeBalance, raw] = await this.batchReadNativeBalanceAndCall(input, {
       to: config.walletContract,
-      data: eSpaceWalletIface.encodeFunctionData('assets', [input.address.hex, 20n, 0n, 100n]) as Hex,
+      data: eSpaceWalletIface.encodeFunctionData('assets', [input.address, 20n, 0n, 100n]) as Hex,
     });
 
     const nativeAsset = this.createNativeAsset(nativeBalance);
@@ -185,13 +184,13 @@ export class ESpaceAssetDiscoveryProvider implements IAssetDiscoveryProvider {
   private async batchReadNativeBalanceAndCall(input: AssetDiscoveryInput, call: { to: string; data: Hex }): Promise<[Hex, Hex]> {
     try {
       const [nativeBalance, raw] = await input.chainProvider.rpc.batch<Hex>([
-        { method: 'eth_getBalance', params: [input.address.hex, 'latest'] },
+        { method: 'eth_getBalance', params: [input.address, 'latest'] },
         { method: 'eth_call', params: [{ to: call.to, data: call.data }, 'latest'] },
       ]);
 
       return [nativeBalance, raw];
     } catch {
-      const [nativeBalance, raw] = await Promise.all([input.chainProvider.getBalance(input.address.hex), input.chainProvider.call(call)]);
+      const [nativeBalance, raw] = await Promise.all([input.chainProvider.getBalance(input.address), input.chainProvider.call(call)]);
       return [nativeBalance, raw];
     }
   }

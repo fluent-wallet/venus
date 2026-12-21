@@ -333,6 +333,7 @@
   },
   "tab" : {
     "activity" : "Activity",
+    "dapp" : "DAPP",
     "content" : {
       "depositToken" : "Deposit tokens to your wallet",
       "noActivity" : "No Activity",
@@ -347,6 +348,62 @@
   "tabs" : {
     "mywallet" : "My Wallets",
     "recently" : "Recently"
+  },
+  "dappConnection" : {
+    "authorized" : "Authorized",
+    "accountSelected" : "Account selected",
+    "connectedAccount" : "Connected account",
+    "disconnectAllAccounts" : "Disconnect all accounts",
+    "allAccountsDisconnected" : "All accounts have been disconnected.",
+    "multipleAccountsHint" : "You can authorize multiple accounts at once.",
+    "accountsCount_one" : "{{count}} Account",
+    "accountsCount_other" : "{{count}} Accounts",
+    "selectAccount" : "Select Account",
+    "selectNetwork" : "Select Network",
+    "defaultNetworks" : "Default Networks",
+    "customNetworks" : "Custom Networks",
+    "testnets" : "Testnets"
+  },
+  "browser" : {
+    "switchNetwork" : "Switch",
+    "switchNetworkDescription" : "Wants to switch to this network",
+    "authorizeNetworkDescription" : "Allow access to {{network}} with your authorized accounts?",
+    "notConnected" : "Wallet not connected",
+    "openTabs" : "Open tabs",
+    "newTab" : "New tab",
+    "closeTab" : "Close tab",
+    "tabsCount" : "{{count}} tabs",
+    "tabLimit" : "You can open up to {{count}} tabs. Close a tab to continue.",
+    "searchMore" : "Search More",
+    "addressPlaceholder" : "Search or enter DApp website",
+    "historyTitle" : "History",
+    "emptyHistory" : "No history yet.\nYour recent activity will show up here.",
+    "invalidAddress" : "Enter a valid website address.",
+    "externalWebsite" : {
+      "title" : "Risk Warning",
+      "supportedNetworks" : "Supported Networks",
+      "expand" : "Expand",
+      "expandNetworks" : "Show all supported networks",
+      "disclaimerTitle" : "Disclaimer",
+      "shortDisclaimer" : "You are accessing a third-party link. Please proceed with caution. BIM Wallet is not liable for any consequences arising from your access to or use of third-party applications and website.",
+      "acceptRisk" : "Read and accept the <notice>risk notice</notice>",
+      "acceptRiskLabel" : "Read and accept the risk notice",
+      "continue" : "Continue",
+      "dontRemind" : "Don't remind me again",
+      "riskNotice" : "Risk Notice",
+      "agree" : "I Agree",
+      "terms" : "When you use or invest through a third-party platform via BIM Wallet, you must comply with the terms of that platform. Any information you provide to the third-party platform will also be subject to its privacy and security policies.",
+      "disclaimer" : "Unless expressly stated otherwise in writing, the BIM Wallet App and its affiliates (collectively, “BIM Wallet”) are not affiliated with any third-party platform. BIM Wallet shall not be liable for any loss, damage, or other consequence arising directly or indirectly from your use of a third-party platform. BIM Wallet does not endorse, review, or approve any third-party platform or its content, products, or services, nor does it make any warranties, representations, or commitments regarding them.",
+      "risks" : "Before connecting to or using a third-party platform, you should conduct your own due diligence and carefully review the relevant project’s background, terms, and risks. Third-party platforms and the activities they offer may involve significant risks and could result in the partial or total loss of your assets. Such risks include, but are not limited to, smart contract risk, oracle risk, market risk, liquidity risk, technical risk, and regulatory risk."
+    },
+    "dapps" : {
+      "swappi" : "The first DEX on Conflux eSpace, offering fast, low-cost swaps, with LP staking to earn yield.",
+      "meson" : "Meson is the most widely used bridge in the Conflux ecosystem.",
+      "wallfreex" : "A DEX built on Uniswap V3, offering low-slippage swaps.",
+      "dforce" : "A permissionless liquidity network offering lending, yield, and RWA products.",
+      "abcPool" : "Conflux’s largest PoS staking pool, offering coin-based yields.",
+      "bitunion" : "A PayFi solution built on Conflux, designed to make digital assets easier to use and circulate."
+    }
   },
   "tx" : {
     "action" : {
@@ -438,11 +495,11 @@
       "balanceNotEnough" : "Insufficient CFX for gas fee.",
       "chainIdMismatch" : "Unable to find chain information.",
       "contractExecuteFailed" : "Contract execution failed, info: {{msg}}",
-      "gasExceedsLimit" : "Gas limit is too large, reset to < 15000000",
+      "gasExceedsLimit" : "Gas limit exceeds the block limit.",
+      "gasLimitTooLow" : "Gas limit is too low. Increase it and try again.",
       "gasPriceTooLow" : "Gas price is too low.",
       "nodeInCatchUp" : "Node is not working, change the node or waiting.",
       "nonceTooHigh" : "Nonce is too large, change it to the latest one.",
-      "notEnoughBaseGas" : "Gas limit is invalid, reset to >= {{gasLimit}}",
       "signatureError" : "Signature Error.",
       "tooStaleNonce" : "The nonce transaction has been executed, change it to the latest one.",
       "txPoolFull" : "Transactions are too crowded, please increase gas price.",
@@ -454,7 +511,7 @@
       "advanceSetting" : {
         "gasLimit" : "Gas Limit",
         "lowWarning" : "Your offer is lower than the estimated gas limit and may cause a transaction failure.",
-        "miniumGasLimit" : "{{network}} requires a minimum gasLimit of {{gasLimit}}.",
+        "invalidGasLimit" : "Enter a positive whole number.",
         "nonce" : "Nonce",
         "title" : "Advance Setting"
       },

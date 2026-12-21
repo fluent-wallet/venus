@@ -5,28 +5,26 @@ import Sheet, { SheetBody, SheetFooter, SheetHeader } from '@components/Sheet';
 import Text from '@components/Text';
 import _TextInput from '@components/TextInput';
 import { useTheme } from '@react-navigation/native';
+import type { INetwork } from '@service/core';
 import { getTransactionService } from '@service/core';
 import { useCurrentNetwork } from '@service/network';
-import Decimal from 'decimal.js';
-/* eslint-disable react-hooks/exhaustive-deps */
-/* eslint-disable @typescript-eslint/no-non-null-assertion */
+import * as OxHex from 'ox/Hex';
+import * as Value from 'ox/Value';
 import type React from 'react';
-import { type ComponentProps, memo, useCallback, useMemo } from 'react';
+import { type ComponentProps, memo, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
-import { buildGasSetting, type GasSetting, isEip1559GasSetting } from './gasSetting';
+import { buildGasSetting, type GasSetting, getGasSettingPrimaryFee, isEip1559GasSetting } from './gasSetting';
 
 interface Props {
+  network?: INetwork;
   isOpen: boolean;
   customizeGasSetting: GasSetting;
   estimateCurrentGasPrice: string;
   onConfirm: (customizeGasSetting: GasSetting) => void;
   onClose: () => void;
-  force155?: boolean;
 }
-
-const Gwei = new Decimal(10).pow(9);
 
 const GweiSuffix = memo(() => {
   const { colors } = useTheme();
@@ -57,20 +55,18 @@ export const TextInput: React.FC<
 );
 
 type FormData = {
-  gasPrice: string;
-  maxFeePerGas: string;
-  maxPriorityFeePerGas: string;
+  primaryFee: string;
+  priorityFee: string;
 };
 
-export const controlRule = {
-  required: true,
-  pattern: /^[0-9]*\.?[0-9]+$/,
-  validate: (value: string) => Number.parseFloat(value) >= 0 || 'should be greater than 0',
-};
+// Allow trailing zeros, but never a fraction of one wei.
+const gweiPattern = /^(?:\d+|\d*\.\d{1,9}0*)$/;
+const toGwei = (wei: string) => Value.formatGwei(BigInt(wei));
+const toWeiHex = (gwei: string) => OxHex.fromNumber(Value.fromGwei(gwei));
 
 const CustomizeGasSetting: React.FC<Props> = ({ isOpen, ...props }) => {
   const { colors } = useTheme();
-  const height = isEip1559GasSetting(props.customizeGasSetting) && !props.force155 ? 500 : 368;
+  const height = isEip1559GasSetting(props.customizeGasSetting) ? 500 : 368;
 
   return (
     <Sheet isPresented={isOpen} height={{ height }} containerColor={colors.bgFourth} onDismiss={props.onClose}>
@@ -79,21 +75,16 @@ const CustomizeGasSetting: React.FC<Props> = ({ isOpen, ...props }) => {
   );
 };
 
-const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customizeGasSetting, estimateCurrentGasPrice, onClose, onConfirm, force155 }) => {
+const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customizeGasSetting, estimateCurrentGasPrice, onClose, onConfirm, network }) => {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { data: currentNetwork } = useCurrentNetwork();
+  const { data: homeNetwork } = useCurrentNetwork();
+  const currentNetwork = network ?? homeNetwork;
+  const is1559 = isEip1559GasSetting(customizeGasSetting);
   const minGasPrice = useMemo(
     () => (currentNetwork ? getTransactionService().getMinGasPriceWei({ chainId: currentNetwork.chainId, networkType: currentNetwork.networkType }) : null),
     [currentNetwork],
   );
-
-  const validateMinGasPrice = (gasPriceGwei: string): boolean | 'less-than-min' => {
-    if (minGasPrice === null) return false;
-
-    const gasPriceWei = new Decimal(gasPriceGwei || '0').mul(Gwei);
-    return gasPriceWei.greaterThanOrEqualTo(minGasPrice) ? true : 'less-than-min';
-  };
 
   const {
     control,
@@ -102,49 +93,25 @@ const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customize
     formState: { errors },
   } = useForm<FormData>({
     defaultValues: {
-      ...(!isEip1559GasSetting(customizeGasSetting)
-        ? {
-            gasPrice: new Decimal(customizeGasSetting.suggestedGasPrice).div(Gwei).toString(),
-          }
-        : null),
-      ...(isEip1559GasSetting(customizeGasSetting)
-        ? {
-            maxFeePerGas: new Decimal(customizeGasSetting.suggestedMaxFeePerGas).div(Gwei).toString(),
-          }
-        : null),
-      ...(isEip1559GasSetting(customizeGasSetting)
-        ? {
-            maxPriorityFeePerGas: new Decimal(customizeGasSetting.suggestedMaxPriorityFeePerGas).div(Gwei).toString(),
-          }
-        : null),
+      primaryFee: toGwei(getGasSettingPrimaryFee(customizeGasSetting)),
+      priorityFee: is1559 ? toGwei(customizeGasSetting.suggestedMaxPriorityFeePerGas) : '',
     },
   });
 
-  const currentPriceGwei = useMemo(() => new Decimal(estimateCurrentGasPrice).div(Gwei).toString(), [estimateCurrentGasPrice]);
-  const gasPriceInputVal = watch('gasPrice');
-  const maxFeePerGasInputVal = watch('maxFeePerGas');
-  const isPriceLowerThanCurrent = useMemo(
-    () => Number.parseFloat(isEip1559GasSetting(customizeGasSetting) ? maxFeePerGasInputVal : gasPriceInputVal) < Number.parseFloat(currentPriceGwei),
-    [maxFeePerGasInputVal, gasPriceInputVal, currentPriceGwei, customizeGasSetting],
-  );
+  const currentPriceGwei = toGwei(estimateCurrentGasPrice);
+  const primaryFee = watch('primaryFee');
+  const isPriceLowerThanCurrent = gweiPattern.test(primaryFee) && Value.fromGwei(primaryFee) < BigInt(estimateCurrentGasPrice);
 
-  const handleConfirm = useCallback(
-    (data: FormData) => {
-      const res = isEip1559GasSetting(customizeGasSetting)
-        ? buildGasSetting({
-            pricingKind: 'eip1559',
-            primaryFee: new Decimal(data.maxFeePerGas).mul(Gwei).toHex(),
-            priorityFee: new Decimal(data.maxPriorityFeePerGas).mul(Gwei).toHex(),
-          })
-        : buildGasSetting({
-            pricingKind: 'legacy',
-            primaryFee: new Decimal(data.gasPrice).mul(Gwei).toHex(),
-          });
-      onConfirm(res);
-      onClose();
-    },
-    [customizeGasSetting, onConfirm, onClose],
-  );
+  const handleConfirm = (data: FormData) => {
+    onConfirm(
+      buildGasSetting({
+        pricingKind: is1559 ? 'eip1559' : 'legacy',
+        primaryFee: toWeiHex(data.primaryFee),
+        priorityFee: is1559 ? toWeiHex(data.priorityFee) : undefined,
+      }),
+    );
+    onClose();
+  };
 
   const LessThanMinTip = useMemo(() => {
     if (minGasPrice === null) return null;
@@ -155,15 +122,15 @@ const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customize
         <Text style={[styles.tooLowTip, { color: colors.down }]}>
           {t('tx.gasFee.customizeGasSetting.minimumGasPrice', {
             network: currentNetwork?.name,
-            gasPriceType: !isEip1559GasSetting(customizeGasSetting) || force155 ? 'gas price' : 'base fee',
-            gasPrice: new Decimal(minGasPrice).div(Gwei).toString(),
+            gasPriceType: is1559 ? 'base fee' : 'gas price',
+            gasPrice: toGwei(minGasPrice),
           })}
         </Text>
       </View>
     );
-  }, [colors, currentNetwork?.name, minGasPrice, customizeGasSetting, force155, t]);
+  }, [colors, currentNetwork?.name, minGasPrice, is1559, t]);
 
-  const GreatThanMaxFeeTip = useMemo(
+  const PriorityAboveMaxTip = useMemo(
     () => (
       <View style={styles.tooLowTipWrapper}>
         <Failed color={colors.down} />
@@ -187,66 +154,37 @@ const CustomizeGasSettingContent: React.FC<Omit<Props, 'isOpen'>> = ({ customize
     <>
       <SheetHeader title={t('tx.gasFee.customizeGasSetting.title')} />
       <SheetBody style={styles.contentStyle}>
-        {!isEip1559GasSetting(customizeGasSetting) && (
+        <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>
+          {is1559 ? t('tx.gasFee.customizeGasSetting.maxFee') : t('tx.gasFee.customizeGasSetting.gasPrice')} ({t('tx.gasFee.customizeGasSetting.current')}:{' '}
+          <Text style={{ fontWeight: '600', color: colors.textPrimary }}>{currentPriceGwei}</Text> Gwei)
+        </Text>
+        <Controller
+          control={control}
+          name="primaryFee"
+          rules={{ required: true, pattern: gweiPattern, validate: (fee) => minGasPrice !== null && Value.fromGwei(fee) >= BigInt(minGasPrice) }}
+          render={({ field: { onChange, onBlur, value } }) => (
+            <TextInput error={!!errors.primaryFee} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} />
+          )}
+        />
+        {errors.primaryFee?.type === 'validate' && LessThanMinTip}
+        {!errors.primaryFee && isPriceLowerThanCurrent && LowerTip}
+
+        {is1559 && (
           <>
-            <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>
-              {t('tx.gasFee.customizeGasSetting.gasPrice')} ({t('tx.gasFee.customizeGasSetting.current')}:{' '}
-              <Text style={{ fontWeight: '600', color: colors.textPrimary }}>{currentPriceGwei}</Text> Gwei)
-            </Text>
+            <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.customizeGasSetting.priorityFee')}</Text>
             <Controller
               control={control}
+              name="priorityFee"
               rules={{
-                ...controlRule,
-                validate: validateMinGasPrice,
+                required: true,
+                pattern: gweiPattern,
+                validate: (priority, { primaryFee }) => !gweiPattern.test(primaryFee) || Value.fromGwei(priority) <= Value.fromGwei(primaryFee),
               }}
               render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput error={!!errors?.gasPrice} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} />
+                <TextInput error={!!errors.priorityFee} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} />
               )}
-              name="gasPrice"
             />
-            {errors?.gasPrice?.type === 'validate' && LessThanMinTip}
-            {!errors?.gasPrice && isPriceLowerThanCurrent && LowerTip}
-          </>
-        )}
-
-        {isEip1559GasSetting(customizeGasSetting) && (
-          <>
-            <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>
-              {!force155 ? t('tx.gasFee.customizeGasSetting.maxFee') : t('tx.gasFee.customizeGasSetting.gasPrice')} (
-              {t('tx.gasFee.customizeGasSetting.current')}: <Text style={{ fontWeight: '600', color: colors.textPrimary }}>{currentPriceGwei}</Text> Gwei)
-            </Text>
-            <Controller
-              control={control}
-              rules={{
-                ...controlRule,
-                validate: validateMinGasPrice,
-              }}
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput error={!!errors?.maxFeePerGas} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} />
-              )}
-              name="maxFeePerGas"
-            />
-            {errors?.maxFeePerGas?.type === 'validate' && LessThanMinTip}
-            {!errors?.maxFeePerGas && isPriceLowerThanCurrent && LowerTip}
-
-            {!force155 && (
-              <>
-                <Text style={[styles.inputTitle, { color: colors.textSecondary }]}>{t('tx.gasFee.customizeGasSetting.priorityFee')}</Text>
-                <Controller
-                  control={control}
-                  rules={{
-                    ...controlRule,
-                    validate: (newMaxPriorityFeePerGas, value) =>
-                      new Decimal(newMaxPriorityFeePerGas || '0').lessThanOrEqualTo(value.maxFeePerGas || '0') || 'great-than-max-fee',
-                  }}
-                  render={({ field: { onChange, onBlur, value } }) => (
-                    <TextInput error={!!errors?.maxPriorityFeePerGas} colors={colors} onBlur={onBlur} onChangeText={onChange} value={value} />
-                  )}
-                  name="maxPriorityFeePerGas"
-                />
-                {errors?.maxPriorityFeePerGas?.type === 'validate' && GreatThanMaxFeeTip}
-              </>
-            )}
+            {errors.priorityFee?.type === 'validate' && PriorityAboveMaxTip}
           </>
         )}
       </SheetBody>

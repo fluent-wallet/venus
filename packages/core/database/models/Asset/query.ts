@@ -1,6 +1,4 @@
-import type { Query } from '@nozbe/watermelondb';
 import { convertToChecksum } from '../../../utils/account';
-import database from '../..';
 import { createModel, type ModelFields } from '../../helper/modelHelper';
 import TableName from '../../TableName';
 import type { Asset } from '.';
@@ -15,5 +13,3 @@ export function createAsset(params: AssetParams, prepareCreate?: true) {
     prepareCreate,
   });
 }
-
-export const queryAllAssets = () => database.get(TableName.Request).query() as unknown as Query<Asset>;

@@ -11,13 +11,11 @@ import { SERVICE_IDENTIFIER } from '../service';
 import { AccountGroupMethod } from './accountGroupMethod';
 import { AccountMethod } from './accountMethod';
 import { AddAccountMethod, type Params as AddAccountParams } from './addAccount';
-import { AppMethod } from './appMethod';
 import { AssetMethod, type AssetParams } from './assetMethod';
 import { CreateVaultMethod } from './createVault';
 import { DatabaseMethod } from './databaseMethod';
 import { GetDecryptedVaultDataMethod } from './getDecryptedVaultData';
 import { NetworkMethod } from './networkMethod';
-import { RequestMethod } from './requestMethod';
 import { SignatureMethod } from './signatureMethod';
 import { TxMethod } from './txMethod';
 import { VaultMethod } from './vaultMethod';
@@ -146,28 +144,6 @@ export class Methods {
     return this.AssetMethod.prepareUpdateAsset(...args);
   }
 
-  @inject(AppMethod) private AppMethod!: AppMethod;
-  public createApp(...args: Parameters<AppMethod['createApp']>) {
-    return this.AppMethod.createApp(...args);
-  }
-  public isAppExist(...args: Parameters<AppMethod['queryAppByIdentity']>) {
-    return this.AppMethod.queryAppByIdentity(...args);
-  }
-  public queryAppByIdentity(...args: Parameters<AppMethod['queryAppByIdentity']>) {
-    return this.AppMethod.queryAppByIdentity(...args);
-  }
-
-  @inject(RequestMethod) private RequestMethod!: RequestMethod;
-  public createRequest(...args: Parameters<RequestMethod['createRequest']>) {
-    return this.RequestMethod.createRequest(...args);
-  }
-  public getRequestById(...args: Parameters<RequestMethod['getRequestById']>) {
-    return this.RequestMethod.getRequestById(...args);
-  }
-  public rejectAllPendingRequests(...args: Parameters<RequestMethod['rejectAllPendingRequests']>) {
-    return this.RequestMethod.rejectAllPendingRequests(...args);
-  }
-
   @inject(SignatureMethod) private SignatureMethod!: SignatureMethod;
   public createSignature(...args: Parameters<SignatureMethod['createSignature']>) {
     return this.SignatureMethod.createSignature(...args);
@@ -191,8 +167,6 @@ container.bind(DatabaseMethod).to(DatabaseMethod).inSingletonScope();
 
 container.bind(AssetMethod).to(AssetMethod).inSingletonScope();
 container.bind(Methods).to(Methods).inSingletonScope();
-container.bind(AppMethod).to(AppMethod).inSingletonScope();
-container.bind(RequestMethod).to(RequestMethod).inSingletonScope();
 container.bind(SignatureMethod).to(SignatureMethod).inSingletonScope();
 
 export default container.get(Methods) as Methods;

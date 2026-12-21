@@ -121,5 +121,5 @@ export function parseTxData({ data, to }: ParseTxDataParameters): ParseTxDataRet
 }
 
 export function isApproveMethod(args: ParseTxDataReturnType): args is FunctionNameApprove {
-  return args.functionName === 'approve';
+  return args.functionName === 'approve' && 'address' in args;
 }

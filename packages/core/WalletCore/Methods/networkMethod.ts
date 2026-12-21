@@ -1,7 +1,10 @@
-import { fetchChain } from '@cfx-kit/dapp-utils/dist/fetch';
+import { createChainProvider } from '@core/chains/createChainProvider';
+import { HttpJsonRpcClient } from '@core/rpc';
+import type { Address as Base32Address } from 'cive';
+import { decodeBase32Address, isAddress } from 'cive/utils';
 import { inject, injectable } from 'inversify';
 import { memoize } from 'lodash-es';
-import { concatMap, firstValueFrom, from, toArray } from 'rxjs';
+import { validate as isHexAddress } from 'ox/Address';
 import database from '../../database';
 import type { Account } from '../../database/models/Account';
 import { createAddress } from '../../database/models/Address/query';
@@ -19,9 +22,6 @@ import {
 } from '../../database/models/Network/query';
 import VaultType from '../../database/models/Vault/VaultType';
 import TableName from '../../database/TableName';
-import { fromPrivate } from '../../utils/account';
-import { type Base32Address, convertBase32ToHex, validateCfxAddress, validateHexAddress } from '../../utils/address';
-import { getNthAccountOfHDKey } from '../../utils/hdkey';
 import { GetDecryptedVaultDataMethod } from './getDecryptedVaultData';
 
 const getNetwork = async (targetNetworkOrIdOrChainIdOrNetId: Network | string | number): Promise<Network | undefined> => {
@@ -42,7 +42,6 @@ export class NetworkMethod {
   @inject(GetDecryptedVaultDataMethod) private getDecryptedVaultDataMethod!: GetDecryptedVaultDataMethod;
 
   async createNetwork(params: NetworkParams & { nativeAsset?: { name?: string; symbol?: string; decimals?: number; icon?: string } }, prepareCreate?: true) {
-    if (!params.hdPath) throw new Error('HdPath is required in createNetwork.');
     const accounts = await database.get<Account>(TableName.Account).query().fetch();
     const network = _createNetwork(params, true);
 
@@ -62,45 +61,38 @@ export class NetworkMethod {
       true,
     );
 
-    const hdPathValue = params.hdPath?.value;
-    const newAddresses = await Promise.all(
-      accounts.map(async (account) => {
-        const addresses = await account.addresses.fetch();
-        const allAddressHdPaths = await firstValueFrom(
-          from(addresses).pipe(
-            concatMap((address) => from(address.network.fetch())), // Get network for each address
-            concatMap((network) => from(network.hdPath.fetch())), // Get HdPath for each network
-            toArray(),
-          ),
-        );
-        const sameHdPathIndex = allAddressHdPaths.findIndex((hdPath) => hdPath.value === hdPathValue);
-        let hex: string;
-        if (sameHdPathIndex !== -1) {
-          hex = addresses[sameHdPathIndex].hex;
-        } else {
+    const chain = createChainProvider(network);
+    const newAddresses = (
+      await Promise.all(
+        accounts.map(async (account) => {
           const vault = await (await account.accountGroup).vault;
-          if (vault.type === VaultType.Hardware || vault.type === VaultType.BSIM) {
-            hex = '';
-          } else if (vault.type === VaultType.PublicAddress) {
-            hex = vault.data!;
-          } else {
+          if (vault.type === VaultType.PublicAddress) return [];
+          const addresses = await account.addresses.fetch();
+          const candidates = new Map<string, { address: string; derivationPath: string | null }>();
+          for (const address of addresses) {
+            const nativeAddress = chain.getAddressForChain({ caip2ChainId: address.caip2ChainId, address: address.address });
+            if (nativeAddress === null) continue;
+            candidates.set(JSON.stringify([nativeAddress, address.derivationPath]), { address: nativeAddress, derivationPath: address.derivationPath });
+          }
+          if (candidates.size === 0) {
             if (vault.type === VaultType.PrivateKey) {
-              hex = fromPrivate(await this.getDecryptedVaultDataMethod.getPrivateKeyOfVault(vault)).address;
-            } else {
+              const privateKey = await this.getDecryptedVaultDataMethod.getPrivateKeyOfVault(vault);
+              const address = chain.getAddressFromPrivateKey(privateKey);
+              candidates.set(address, { address, derivationPath: null });
+            } else if (vault.type === VaultType.HierarchicalDeterministic) {
               const mnemonic = await this.getDecryptedVaultDataMethod.getMnemonicOfVault(vault);
-              const ret = await getNthAccountOfHDKey({
-                mnemonic,
-                hdPath: hdPathValue,
-                nth: account.index,
-              });
-              hex = ret.hexAddress;
+              const address = await chain.deriveMnemonicAccount(mnemonic, account.index);
+              candidates.set(address.address, address);
+            } else {
+              throw new Error('No compatible hardware address is available for the new chain.');
             }
           }
-        }
-
-        return createAddress({ network, assetRule: defaultAssetRule, account, hex }, true);
-      }),
-    );
+          return [...candidates.values()].map((address) =>
+            createAddress({ ...address, caip2ChainId: network.caip2ChainId, assetRule: defaultAssetRule, account }, true),
+          );
+        }),
+      )
+    ).flat();
 
     if (prepareCreate) return [network, ...newAddresses, defaultAssetRule, nativeAsset];
     return await database.write(async () => {
@@ -157,10 +149,10 @@ export class NetworkMethod {
   _checkIsValidAddress({ networkType, addressValue }: { networkType: NetworkType; addressValue: string }) {
     if (!addressValue) return false;
     if (networkType === NetworkType.Conflux) {
-      return validateCfxAddress(addressValue);
+      return isAddress(addressValue);
     }
     if (networkType === NetworkType.Ethereum) {
-      return validateHexAddress(addressValue);
+      return isHexAddress(addressValue, { strict: false });
     }
     return false;
   }
@@ -186,25 +178,17 @@ export class NetworkMethod {
   private _checkIsContractAddress({ networkType, endpoint, addressValue }: { networkType: NetworkType; endpoint: string; addressValue: string }) {
     if (networkType === NetworkType.Conflux) {
       try {
-        const hex = convertBase32ToHex(addressValue as Base32Address);
-        return hex.startsWith('0x8');
+        return decodeBase32Address({ address: addressValue as Base32Address }).type === 'contract';
       } catch (_) {
         return false;
       }
     } else {
       const rpcPrefix = networkRpcPrefixMap[networkType];
       const rpcSuffix = networkRpcSuffixMap[networkType];
-      return new Promise((resolve, reject) =>
-        fetchChain<string>({ url: endpoint, method: `${rpcPrefix}_getCode`, params: [addressValue, rpcSuffix] })
-          .then(() => resolve(true))
-          .catch((err) => {
-            if (String(err)?.includes('timed out')) {
-              reject(err);
-            } else {
-              resolve(false);
-            }
-          }),
-      );
+      return new HttpJsonRpcClient(endpoint).request<string>(`${rpcPrefix}_getCode`, [addressValue, rpcSuffix]).then((code) => {
+        if (typeof code !== 'string') throw new Error('Invalid eth_getCode response type.');
+        return code !== '0x';
+      });
     }
   }
 

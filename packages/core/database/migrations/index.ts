@@ -1,6 +1,7 @@
 import { addColumns, schemaMigrations, unsafeExecuteSql } from '@nozbe/watermelondb/Schema/migrations';
 import { TxStatus } from '../models/Tx/type';
 import TableName from '../TableName';
+import { migrationV5 } from './v5';
 
 const migrations = schemaMigrations({
   migrations: [
@@ -37,6 +38,7 @@ const migrations = schemaMigrations({
         }),
       ],
     },
+    migrationV5,
   ],
 });
 

@@ -1,4 +1,5 @@
 import type { Address } from '@core/database/models/Address';
+import { queryNetworkByCaip2ChainId } from '@core/database/models/Network/query';
 import type { EventBus } from '@core/WalletCore/Events';
 import { SERVICE_IDENTIFIER } from '@core/WalletCore/service';
 import { inject, injectable } from 'inversify';
@@ -42,7 +43,7 @@ export class NextNonceTrackerServer {
       this._pollingSub = interval(10000)
         .pipe(
           startWith(0),
-          switchMap(() => Promise.all([address.getValue(), address.network])),
+          switchMap(() => Promise.all([address.getValue(), queryNetworkByCaip2ChainId(address.caip2ChainId)])),
           switchMap(([addressValue, network]) =>
             Transaction.getTransactionCount({
               network,
@@ -68,7 +69,7 @@ export class NextNonceTrackerServer {
     if (this._address?.id === address.id && this._nextNonce && !forceUpdate) {
       return this._nextNonce;
     }
-    const [addressValue, network] = await Promise.all([address.getValue(), address.network]);
+    const [addressValue, network] = await Promise.all([address.getValue(), queryNetworkByCaip2ChainId(address.caip2ChainId)]);
     const nextNonce = await Transaction.getTransactionCount({
       network,
       addressValue,

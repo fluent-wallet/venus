@@ -1,8 +1,10 @@
 import Copy from '@assets/icons/copy.svg';
 import { PlaintextMessage } from '@components/PlaintextMessage';
 import Text from '@components/Text';
-import type { ISignatureRecord } from '@core/services/signing/types';
+import { parseTypedDataV4 } from '@core/chains/utils/ethereumTypedData';
+import type { ISigningHistoryEntry } from '@core/services/signing/types';
 import { SignType } from '@core/services/signing/types';
+import type { EvmTypedDataV4 } from '@core/types';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useTheme } from '@react-navigation/native';
 import dayjs from 'dayjs';
@@ -35,40 +37,26 @@ const substrWithChinese = (str: string, start: number, n: number, suffix = '...'
   return result;
 };
 
-export const SignatureItem: React.FC<{ item: ISignatureRecord; maxMessageLength: number }> = ({ item, maxMessageLength }) => {
+export const SignatureItem: React.FC<{ item: ISigningHistoryEntry; maxMessageLength: number }> = ({ item, maxMessageLength }) => {
   const [folded, setFolded] = useState(true);
   const { t } = useTranslation();
   const { colors } = useTheme();
   const time = dayjs(item.createdAt).format('YYYY/MM/DD HH:mm:ss');
   const isTxSignature = item.signType === SignType.TX;
   const { shownMessage, jsonMessage } = useMemo(() => {
-    let jsonMessage: Record<string, unknown> | Array<unknown> | object = {};
-    let shownMessage = item.message ?? '';
+    const raw = item.message ?? '';
+    if (item.signType !== SignType.JSON) return { shownMessage: raw };
+
     try {
-      if (item.signType === SignType.TX) {
-        shownMessage = '';
-      } else if (item.signType === SignType.JSON) {
-        const parsed = JSON.parse(shownMessage) as { message?: unknown };
-        const msg = parsed?.message;
-        if (msg && (typeof msg === 'object' || Array.isArray(msg))) {
-          jsonMessage = msg as object;
-        } else {
-          jsonMessage = {};
-        }
-        shownMessage = JSON.stringify(jsonMessage) ?? '';
-      }
-      return {
-        shownMessage,
-        jsonMessage,
-      };
-    } catch (error) {
-      console.log('parse message error:', error);
-      return {
-        shownMessage,
-        jsonMessage,
-      };
+      const data = JSON.parse(raw) as Partial<EvmTypedDataV4>;
+      if (!data.message || typeof data.message !== 'object') return { shownMessage: raw };
+      const jsonMessage = data.types && data.primaryType ? parseTypedDataV4(data).message : data.message;
+      return { shownMessage: JSON.stringify(jsonMessage) ?? '', jsonMessage };
+    } catch {
+      // Older records may not satisfy the current signing rules.
+      return { shownMessage: raw };
     }
-  }, [item]);
+  }, [item.message, item.signType]);
   const ellipsisMessage = useMemo(() => {
     return substrWithChinese(shownMessage, 0, maxMessageLength);
   }, [shownMessage, maxMessageLength]);
@@ -91,7 +79,7 @@ export const SignatureItem: React.FC<{ item: ISignatureRecord; maxMessageLength:
           <View style={[styles.message, isFolded ? { display: 'flex', flexDirection: 'row', alignItems: 'flex-end' } : {}]}>
             {isFolded ? (
               <Text style={[styles.messageText, { color: colors.textPrimary }]}>{ellipsisMessage}</Text>
-            ) : item.signType === SignType.JSON ? (
+            ) : jsonMessage ? (
               <PlaintextMessage data={jsonMessage} />
             ) : (
               <Text style={[styles.messageText, { color: colors.textPrimary }]}>{shownMessage}</Text>
@@ -109,10 +97,10 @@ export const SignatureItem: React.FC<{ item: ISignatureRecord; maxMessageLength:
           )}
         </View>
       )}
-      {item.app && (
-        <View style={styles.app}>
-          {item.app.icon ? <Image style={styles.icon} source={item.app.icon} contentFit="contain" /> : <View style={styles.icon} />}
-          <Text style={[styles.url, { color: colors.textPrimary }]}>{item.app.origin}</Text>
+      {!!item.dapp?.origin && (
+        <View style={styles.source}>
+          {item.dapp.icon ? <Image style={styles.icon} source={item.dapp.icon} contentFit="contain" /> : <View style={styles.icon} />}
+          <Text style={[styles.url, { color: colors.textPrimary }]}>{item.dapp.origin}</Text>
         </View>
       )}
     </View>
@@ -163,7 +151,7 @@ export const styles = StyleSheet.create({
     width: 24,
     height: 24,
   },
-  app: {
+  source: {
     display: 'flex',
     flexDirection: 'row',
     gap: 4,

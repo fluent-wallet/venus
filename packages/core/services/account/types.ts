@@ -7,7 +7,6 @@ import type { VaultType } from '@core/types/vault';
 export interface IAccount {
   id: string;
   nickname: string;
-  address: Address;
   balance: string;
   formattedBalance: string;
   isHardwareWallet: boolean;
@@ -16,7 +15,12 @@ export interface IAccount {
   index: number;
   hidden: boolean;
   selected: boolean;
-  currentAddressId: string | null;
+}
+
+export interface AccountPreview {
+  index: number;
+  address: Address;
+  derivationPath: string | null;
 }
 
 /**

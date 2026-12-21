@@ -2,12 +2,12 @@ import Copy from '@assets/icons/copy.svg';
 import More from '@assets/icons/more.svg';
 import Checkbox from '@components/Checkbox';
 import Text from '@components/Text';
-import { shortenAddress } from '@core/utils/address';
 import { useTheme } from '@react-navigation/native';
+import { shortenAddress } from '@utils/address';
 import { toDataUrl } from '@utils/blockies';
 import { Image } from 'expo-image';
 import type React from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, type PressableProps, View } from 'react-native';
 import { styles } from './styles';
 
 const AccountItemView: React.FC<{
@@ -16,17 +16,22 @@ const AccountItemView: React.FC<{
   showCopy?: boolean;
   addressValue: string;
   nickname?: string;
+  nameAccessory?: React.ReactNode;
   shorten?: boolean;
   onPress?: () => void;
   children?: React.ReactNode;
   disabled?: boolean;
   showUnderlay?: boolean;
   innerPaddingHorizontal?: boolean;
+  accessibilityRole?: PressableProps['accessibilityRole'];
+  accessibilityState?: PressableProps['accessibilityState'];
+  testID?: string;
 }> = ({
   showSelect,
   showMore,
   addressValue,
   nickname,
+  nameAccessory,
   children,
   shorten = true,
   showUnderlay = true,
@@ -34,6 +39,9 @@ const AccountItemView: React.FC<{
   showCopy,
   onPress,
   innerPaddingHorizontal = true,
+  accessibilityRole,
+  accessibilityState,
+  testID,
 }) => {
   const { colors } = useTheme();
 
@@ -51,13 +59,19 @@ const AccountItemView: React.FC<{
       pointerEvents={!onPress ? 'none' : 'auto'}
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
+      testID={testID}
     >
       <Image style={styles.accountImage} source={{ uri: toDataUrl(addressValue) }} recyclingKey={addressValue} />
       <View style={{ flex: 1 }}>
         {nickname && (
-          <Text style={[styles.accountName, { color: colors.textPrimary, paddingRight: 16 }]} numberOfLines={1}>
-            {nickname}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 16 }}>
+            <Text style={[styles.accountName, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+              {nickname}
+            </Text>
+            {nameAccessory}
+          </View>
         )}
         <View style={styles.accountAddressWrapper}>
           <Text

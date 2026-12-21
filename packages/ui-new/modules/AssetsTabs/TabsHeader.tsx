@@ -12,6 +12,7 @@ const TabI18nMap = {
   Tokens: 'tab.tokens' as const,
   NFTs: 'tab.nfts' as const,
   Activity: 'tab.activity' as const,
+  DApp: 'tab.dapp' as const,
 };
 const TAB_WIDTH = 64;
 

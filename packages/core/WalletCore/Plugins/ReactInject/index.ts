@@ -27,7 +27,6 @@ export {
 } from './data/useAssets';
 export { useCurrentAccount } from './data/useCurrentAccount';
 export { getCurrentAddress, getCurrentAddressValue, useCurrentAddress, useCurrentAddressValue } from './data/useCurrentAddress';
-export { useCurrentHdPath } from './data/useCurrentHdPath';
 export {
   getCurrentNetwork,
   getCurrentNetworkNativeAsset,
@@ -41,7 +40,6 @@ export { useHasBSIMVaultCreated } from './data/useHasBSIMVaultCreated';
 export { useHasVault } from './data/useHasVault';
 export { useNetworks } from './data/useNetworks';
 export { useTokenListOfCurrentNetwork, useTokenListOfNetwork } from './data/useReceiveAssets';
-export { useAllRequests, usePendingRequests } from './data/useRequests';
 export { useTxFromId } from './data/useTxFromId';
 export { isPendingTxsFull, RecentlyType, useAssetOfTx, useFinishedTxs, usePayloadOfTx, useRecentlyAddress, useUnfinishedTxs } from './data/useTxs';
 export { useVaultFromId } from './data/useVaultFromId';

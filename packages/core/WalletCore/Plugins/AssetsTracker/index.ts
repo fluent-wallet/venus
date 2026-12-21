@@ -68,7 +68,7 @@ export const AssetsTrackerPlugin: IPlugin = {
       networkType: NetworkType.Ethereum,
       chainId: Networks['eSpace Testnet'].chainId,
       fetcher: {
-        fetchFromServer: ({ address, network }) => fetchESpaceServer({ hexAddress: address.hex, chainType: ChainType.Testnet, network }),
+        fetchFromServer: ({ address, network }) => fetchESpaceServer({ hexAddress: address.address, chainType: ChainType.Testnet, network }),
       },
     });
 
@@ -76,7 +76,7 @@ export const AssetsTrackerPlugin: IPlugin = {
       networkType: NetworkType.Ethereum,
       chainId: Networks['Conflux eSpace'].chainId,
       fetcher: {
-        fetchFromServer: ({ address, network }) => fetchESpaceServer({ hexAddress: address.hex, chainType: ChainType.Mainnet, network }),
+        fetchFromServer: ({ address, network }) => fetchESpaceServer({ hexAddress: address.address, chainType: ChainType.Mainnet, network }),
       },
     });
     assetsTracker.setup();

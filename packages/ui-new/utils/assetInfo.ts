@@ -1,6 +1,7 @@
 import type { AssetTypeValue } from '@core/types';
 
 export interface AssetInfo {
+  assetId: string | null;
   type: AssetTypeValue | string;
   contractAddress?: string;
   name?: string;

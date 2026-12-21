@@ -1,5 +1,5 @@
+import type { AccountListItem } from '@service/account';
 import type { AccountSection } from '@service/accountSections';
-import type { IAccount } from '@service/core';
 import type React from 'react';
 import { useCallback } from 'react';
 import { SectionList, type SectionListProps, type SectionListRenderItemInfo, View } from 'react-native';
@@ -12,7 +12,7 @@ export { styles } from './styles';
 
 export type AccountPress = { accountId: string; addressValue: string; isCurrent: boolean };
 
-type NativeListProps = SectionListProps<IAccount, AccountSection>;
+type NativeListProps = SectionListProps<AccountListItem, AccountSection>;
 type Props = Pick<NativeListProps, 'style' | 'contentContainerStyle' | 'nestedScrollEnabled' | 'renderSectionFooter'> & {
   sections: readonly AccountSection[];
   currentAccountId?: string;
@@ -34,12 +34,12 @@ export default function AccountsList({
   disabledCurrent,
   onPressAccount,
   onPressGroup,
-  ListComponent = SectionList<IAccount, AccountSection>,
+  ListComponent = SectionList<AccountListItem, AccountSection>,
   renderSectionFooter,
   ...listProps
 }: Props) {
   const renderItem = useCallback(
-    ({ item }: SectionListRenderItemInfo<IAccount, AccountSection>) => {
+    ({ item }: SectionListRenderItemInfo<AccountListItem, AccountSection>) => {
       const isCurrent = currentAccountId === item.id;
       return (
         <AccountItemView

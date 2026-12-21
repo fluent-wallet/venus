@@ -47,16 +47,11 @@ export const fetchSignatureRecords = async (
   const data = await querySignatureRecords(addressId, {
     count: pageSize,
     skip: current * pageSize + offset,
-    sortBy: ['block_number', 'created_at'],
+    sortBy: ['created_at', 'id'],
     filter,
   });
   return data;
 };
-
-const appAtomFamilyOfSignature = atomFamily((signatureId: string) =>
-  atomWithObservable(() => observeSignatureById(signatureId).pipe(switchMap((s) => s.observeApp())), { initialValue: null }),
-);
-export const useAppOfSignature = (signatureId: string) => useAtomValue(appAtomFamilyOfSignature(signatureId));
 
 const txAtomFamilyOfSignature = atomFamily((signatureId: string) =>
   atomWithObservable(() => observeSignatureById(signatureId).pipe(switchMap((s) => s.observeTx())), { initialValue: null }),

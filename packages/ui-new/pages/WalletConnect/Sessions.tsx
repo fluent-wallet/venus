@@ -7,17 +7,18 @@ import { useTheme } from '@react-navigation/native';
 import type { StackScreenProps, WalletConnectSessionsStackName } from '@router/configs';
 import { useCurrentAddress } from '@service/account';
 import { useDisconnectWalletConnectSession, useWalletConnectSessions } from '@service/walletConnect';
+import matchRPCErrorMessage from '@utils/matchRPCErrorMssage';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { showMessage } from 'react-native-flash-message';
 
 function WalletConnectSessions({ navigation }: StackScreenProps<typeof WalletConnectSessionsStackName>) {
   const { colors } = useTheme();
   const { t } = useTranslation();
 
   const { data: currentAddress } = useCurrentAddress();
-  const currentAddressValue = currentAddress?.value ?? null;
-  const sessionsQuery = useWalletConnectSessions(currentAddressValue);
+  const sessionsQuery = useWalletConnectSessions(currentAddress?.id);
   const sessions = sessionsQuery.data ?? [];
   const disconnectSession = useDisconnectWalletConnectSession();
 
@@ -25,8 +26,13 @@ function WalletConnectSessions({ navigation }: StackScreenProps<typeof WalletCon
   const handleDisconnect = useCallback(
     async (topic: string) => {
       setInDesconnect((prev) => ({ ...prev, [topic]: true }));
-      await disconnectSession(topic);
-      setInDesconnect((prev) => ({ ...prev, [topic]: false }));
+      try {
+        await disconnectSession(topic);
+      } catch (error) {
+        showMessage({ message: matchRPCErrorMessage(error as Parameters<typeof matchRPCErrorMessage>[0]), type: 'danger' });
+      } finally {
+        setInDesconnect((prev) => ({ ...prev, [topic]: false }));
+      }
     },
     [disconnectSession],
   );
@@ -34,7 +40,7 @@ function WalletConnectSessions({ navigation }: StackScreenProps<typeof WalletCon
   const isUnsafe = useCallback((url: string) => {
     try {
       return new URL(url).protocol === 'http';
-    } catch (error) {
+    } catch {
       return true;
     }
   }, []);
@@ -45,29 +51,26 @@ function WalletConnectSessions({ navigation }: StackScreenProps<typeof WalletCon
       <SheetBody style={styles.container}>
         <Text style={[styles.title, styles.font14, { color: colors.textSecondary }]}>{t('wc.dapp.connectTo')}</Text>
         <SheetScrollView>
-          {sessions?.map(
-            ({
-              peer: {
-                metadata: { url = '', icons = [] },
-              },
-              topic,
-            }) => (
-              <View key={topic} style={styles.connect}>
-                <View style={styles.connectLeft}>
-                  <Icon rounded source={icons[0]} width={24} height={24} />
-                  <Text style={[styles.font16, { color: isUnsafe(url) ? colors.down : colors.up, flex: 1 }]} numberOfLines={1}>
-                    {url}
-                  </Text>
-                </View>
-                {inDisconnect[topic] && <HourglassLoading style={styles.inDisconnectLoading} />}
-                {!inDisconnect[topic] && (
-                  <Pressable testID="disconnect" onPress={() => handleDisconnect(topic)} disabled={inDisconnect[topic]}>
-                    <Text style={[styles.font14, { color: isUnsafe(url) ? colors.down : colors.textPrimary }]}>{t('common.disconnect')}</Text>
-                  </Pressable>
-                )}
+          {sessions?.map(({ url, icon, topic }) => (
+            <View key={topic} style={styles.connect}>
+              <View style={styles.connectLeft}>
+                <Icon rounded source={icon ?? undefined} width={24} height={24} />
+                <Text
+                  testID={`wallet-connect-session-${topic}`}
+                  style={[styles.font16, { color: isUnsafe(url) ? colors.down : colors.up, flex: 1 }]}
+                  numberOfLines={1}
+                >
+                  {url}
+                </Text>
               </View>
-            ),
-          )}
+              {inDisconnect[topic] && <HourglassLoading style={styles.inDisconnectLoading} />}
+              {!inDisconnect[topic] && (
+                <Pressable testID={`wallet-connect-disconnect-${topic}`} onPress={() => handleDisconnect(topic)} disabled={inDisconnect[topic]}>
+                  <Text style={[styles.font14, { color: isUnsafe(url) ? colors.down : colors.textPrimary }]}>{t('common.disconnect')}</Text>
+                </Pressable>
+              )}
+            </View>
+          ))}
         </SheetScrollView>
       </SheetBody>
       <SheetFooter>

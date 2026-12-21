@@ -3,6 +3,7 @@
   "files": {
     "includes": [
       "**/packages/**/*",
+      "!**/packages/providers/dist",
       "**/index.ts",
       "modules/BSIM/src/**",
       "!**/welcome.json",

@@ -7,9 +7,10 @@ interface Props extends PressableProps {
   checked: boolean;
   onChange?: (checked: boolean) => void;
   showBorder?: boolean;
+  checkColor?: string;
 }
 
-const Checkbox: React.FC<Props> = ({ checked, onChange, style, showBorder = true, ...props }) => {
+const Checkbox: React.FC<Props> = ({ checked, onChange, style, showBorder = true, checkColor, ...props }) => {
   const { colors } = useTheme();
 
   return (
@@ -18,7 +19,7 @@ const Checkbox: React.FC<Props> = ({ checked, onChange, style, showBorder = true
       onPress={!onChange ? undefined : () => onChange?.(!checked)}
       {...props}
     >
-      <Check color={checked ? colors.up : 'transparent'} />
+      <Check color={checked ? (checkColor ?? colors.up) : 'transparent'} />
     </Pressable>
   );
 };

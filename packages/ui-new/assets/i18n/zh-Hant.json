@@ -333,6 +333,7 @@
   },
   "tab" : {
     "activity" : "記錄",
+    "dapp" : "DAPP",
     "content" : {
       "depositToken" : "快存入資產吧",
       "noActivity" : "還沒有交易",
@@ -347,6 +348,61 @@
   "tabs" : {
     "mywallet" : "我的錢包",
     "recently" : "最近交易"
+  },
+  "dappConnection" : {
+    "authorized" : "已授權",
+    "accountSelected" : "已選帳戶",
+    "connectedAccount" : "已連接帳戶",
+    "disconnectAllAccounts" : "斷開所有帳戶的連接",
+    "allAccountsDisconnected" : "已斷開所有帳戶的連接。",
+    "multipleAccountsHint" : "您可以一次授權多個帳戶。",
+    "accountsCount_other" : "{{count}} 個帳戶",
+    "selectAccount" : "選擇帳戶",
+    "selectNetwork" : "選擇網路",
+    "defaultNetworks" : "預設網路",
+    "customNetworks" : "自訂網路",
+    "testnets" : "測試網路"
+  },
+  "browser" : {
+    "switchNetwork" : "切換",
+    "switchNetworkDescription" : "想要切換至此網路",
+    "authorizeNetworkDescription" : "允許此網站使用已授權的帳戶存取 {{network}}？",
+    "notConnected" : "錢包未連接",
+    "openTabs" : "已開啟的分頁",
+    "newTab" : "新分頁",
+    "closeTab" : "關閉分頁",
+    "tabsCount" : "{{count}} 個分頁",
+    "tabLimit" : "最多可開啟 {{count}} 個分頁，請先關閉一個分頁再繼續。",
+    "searchMore" : "搜尋更多",
+    "addressPlaceholder" : "搜尋或輸入 DApp 網址",
+    "historyTitle" : "瀏覽紀錄",
+    "emptyHistory" : "暫無瀏覽紀錄。\n您最近瀏覽的網站會顯示在這裡。",
+    "invalidAddress" : "請輸入有效的網站網址。",
+    "externalWebsite" : {
+      "title" : "風險警告",
+      "supportedNetworks" : "支援的網路",
+      "expand" : "展開",
+      "expandNetworks" : "顯示所有支援的網路",
+      "disclaimerTitle" : "免責聲明",
+      "shortDisclaimer" : "您即將造訪第三方連結，請謹慎操作。BIM Wallet 不對您造訪或使用第三方應用程式及網站所產生的任何後果承擔責任。",
+      "acceptRisk" : "已閱讀並接受<notice>風險提示</notice>",
+      "acceptRiskLabel" : "已閱讀並接受風險提示",
+      "continue" : "繼續",
+      "dontRemind" : "不再提醒",
+      "riskNotice" : "風險提示",
+      "agree" : "我同意",
+      "terms" : "當您透過 BIM Wallet 使用或投資第三方平台時，須遵守該平台的條款。您向第三方平台提供的資料，亦受其隱私及安全政策約束。",
+      "disclaimer" : "除非另有書面明確說明，BIM Wallet App 及其關聯方（下稱「BIM Wallet」）與第三方平台並無關聯。對於因您使用第三方平台而直接或間接產生的任何損失、損害或其他後果，BIM Wallet 概不承擔任何責任。BIM Wallet 不認可、審核或批准任何第三方平台及其內容、產品或服務，亦不對其作出任何保證、陳述或承諾。",
+      "risks" : "在連接或使用第三方平台之前，請自行進行充分的盡職調查，並詳細了解相關項目的背景、條款及風險。第三方平台及其所提供的活動可能涉及重大風險，並可能導致您的資產部分或全部損失。此類風險包括但不限於智能合約風險、預言機風險、市場風險、流動性風險、技術風險及監管風險。"
+    },
+    "dapps" : {
+      "swappi" : "Conflux eSpace 上首個去中心化交易所，提供快速、低成本的兌換，並可透過流動性提供者（LP）質押賺取收益。",
+      "meson" : "Meson 是 Conflux 生態中使用最廣泛的跨鏈橋。",
+      "wallfreex" : "基於 Uniswap V3 建立的去中心化交易所，提供低滑價兌換。",
+      "dforce" : "無需許可的流動性網路，提供借貸、收益及真實世界資產（RWA）產品。",
+      "abcPool" : "Conflux 最大的 PoS 質押池，提供幣本位收益。",
+      "bitunion" : "基於 Conflux 建立的 PayFi 解決方案，讓數位資產更易於使用與流通。"
+    }
   },
   "tx" : {
     "action" : {
@@ -438,11 +494,11 @@
       "balanceNotEnough" : "CFX 餘額不足以支付燃氣費",
       "chainIdMismatch" : "無法檢索到鏈信息",
       "contractExecuteFailed" : "合約執行失敗，詳情：",
-      "gasExceedsLimit" : "燃氣限制過大，請重新設置為 < 15000000",
+      "gasExceedsLimit" : "燃氣限制超過區塊上限。",
+      "gasLimitTooLow" : "燃氣限制過低，請提高後重試。",
       "gasPriceTooLow" : "燃气价格太低",
       "nodeInCatchUp" : "此節點不在工作，等待或換一個節點",
       "nonceTooHigh" : "使用的隨機數過大，請設置為最新的數值",
-      "notEnoughBaseGas" : "燃氣限制無效，建議重置為 >= {{gasLimit}}",
       "signatureError" : "簽名錯誤",
       "tooStaleNonce" : "此隨機數 (Nonce) 的交易已被執行，請切換至最新的",
       "txPoolFull" : "交易擁堵，請嘗試提高燃氣價格",
@@ -454,7 +510,7 @@
       "advanceSetting" : {
         "gasLimit" : "燃氣限制 (Gas Limit)",
         "lowWarning" : "您填寫的 gas limit 低於預估值，可能會導致交易失敗",
-        "miniumGasLimit" : "{{network}} 需要的最低 gasLimit 值為 {{gasLimit}}",
+        "invalidGasLimit" : "請輸入正整數。",
         "nonce" : "隨機數 (Nonce)",
         "title" : "進階設定"
       },

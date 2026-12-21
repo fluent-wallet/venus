@@ -1,17 +1,16 @@
 import { Model, Q, type Query, type Relation } from '@nozbe/watermelondb';
 import { children, date, field, immutableRelation, lazy, reader, readonly, text, writer } from '@nozbe/watermelondb/decorators';
-import { firstValueFrom, map } from 'rxjs';
+import { firstValueFrom, map, of, switchMap } from 'rxjs';
 import TableName from '../../TableName';
 import type { AccountGroup } from '../AccountGroup';
 import type { Address } from '../Address';
-import type { Permission } from '../Permission';
+import type { Network } from '../Network';
 
 export class Account extends Model {
   static table = TableName.Account;
   static associations = {
     [TableName.AccountGroup]: { type: 'belongs_to', key: 'account_group_id' },
     [TableName.Address]: { type: 'has_many', foreignKey: 'account_id' },
-    [TableName.Permission]: { type: 'has_many', foreignKey: 'account_id' },
   } as const;
 
   @field('index') index!: number;
@@ -20,13 +19,16 @@ export class Account extends Model {
   @field('selected') selected!: boolean;
   @readonly @date('created_at') createdAt!: Date;
   @children(TableName.Address) addresses!: Query<Address>;
-  @children(TableName.Permission) permissions!: Query<Permission>;
   @immutableRelation(TableName.AccountGroup, 'account_group_id') accountGroup!: Relation<AccountGroup>;
 
-  @lazy currentNetworkAddressObservable = this.addresses
-    .extend(Q.on(TableName.Network, Q.where('selected', true)))
+  @lazy currentNetworkAddressObservable = this.database
+    .get<Network>(TableName.Network)
+    .query(Q.where('selected', true))
     .observe()
-    .pipe(map((addresses) => addresses?.[0]));
+    .pipe(
+      switchMap(([network]) => (network ? this.addresses.extend(Q.where('caip2_chain_id', network.caip2ChainId)).observe() : of([]))),
+      map((addresses) => addresses[0]),
+    );
 
   @reader async getCurrentNetworkAddress(): Promise<Address | undefined> {
     return await firstValueFrom(this.currentNetworkAddressObservable);

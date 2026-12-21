@@ -10,6 +10,7 @@ import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reani
 import { type SceneRendererProps, TabView } from 'react-native-tab-view';
 import { CurrentAddress, TotalPrice } from './Address&TotalPrice';
 import { HomeActivityTab } from './HomeActivityTab';
+import { HomeDappsTab } from './HomeDappsTab';
 import { HomeNftsTab } from './HomeNftsTab';
 import { HomePullToRefresh } from './HomePullToRefresh';
 import { HomeTokensTab } from './HomeTokensTab';
@@ -40,7 +41,11 @@ export const HomeTabsPager: React.FC<{
   const tokensScroll = useHomeTabScroll('Tokens', coordinator);
   const nftsScroll = useHomeTabScroll('NFTs', coordinator);
   const activityScroll = useHomeTabScroll('Activity', coordinator);
-  const scrollBindings = useMemo(() => ({ Tokens: tokensScroll, NFTs: nftsScroll, Activity: activityScroll }), [tokensScroll, nftsScroll, activityScroll]);
+  const dappsScroll = useHomeTabScroll('DApp', coordinator);
+  const scrollBindings = useMemo(
+    () => ({ Tokens: tokensScroll, NFTs: nftsScroll, Activity: activityScroll, DApp: dappsScroll }),
+    [tokensScroll, nftsScroll, activityScroll, dappsScroll],
+  );
 
   const topInset = topSectionHeight + tabsHeaderHeight;
   // Short pages need enough scroll range to keep the header collapsed.
@@ -93,9 +98,11 @@ export const HomeTabsPager: React.FC<{
           );
         case 'Activity':
           return <HomeActivityTab scroll={activityScroll} onPressTx={onPressTx} topInset={topInset} minimumContentHeight={minimumContentHeight} />;
+        case 'DApp':
+          return <HomeDappsTab scroll={dappsScroll} topInset={topInset} minimumContentHeight={minimumContentHeight} />;
       }
     },
-    [activityScroll, currentTab, minimumContentHeight, nftsScroll, onPressTx, tabsHeaderHeight, tokensScroll, topInset],
+    [activityScroll, currentTab, dappsScroll, minimumContentHeight, nftsScroll, onPressTx, tabsHeaderHeight, tokensScroll, topInset],
   );
   const handleIndexChange = useCallback(
     (index: number) => {
